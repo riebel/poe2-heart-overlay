@@ -72,14 +72,14 @@ internal static class Native
         return picture;
     }
 
-    public static void Present(IntPtr window, Bitmap picture, Point position)
+    public static void Present(IntPtr window, Bitmap picture, Point position, byte alpha = 255)
     {
         IntPtr screen = GetDC(IntPtr.Zero), memory = CreateCompatibleDC(screen), bitmap = picture.GetHbitmap(Color.FromArgb(0)), old = SelectObject(memory, bitmap);
         try
         {
             var size = picture.Size;
             var origin = Point.Empty;
-            var blend = new Blend { Alpha = 255, Format = 1 };
+            var blend = new Blend { Alpha = alpha, Format = 1 };
             if (!UpdateLayeredWindow(window, screen, ref position, ref size, memory, ref origin, 0, ref blend, 2)) throw new System.ComponentModel.Win32Exception();
         }
         finally { SelectObject(memory, old); DeleteObject(bitmap); DeleteDC(memory); ReleaseDC(IntPtr.Zero, screen); }

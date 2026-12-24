@@ -77,13 +77,15 @@ internal sealed class OverlayApp : ApplicationContext
         _session = slot == 1 ? Restore() : new(slot);
         _listener = new(OnClick, OnKey);
         var menu = new ContextMenuStrip();
+        menu.Items.Add(new ToolStripMenuItem($"Heart Overlay v{Updates.Current}") { Enabled = false });
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_update);
         _update.Click += (_, _) => _ = LookForUpdate(true);
         var reset = menu.Items.Add("", null, (_, _) => Reset());
         menu.Opening += (_, _) =>
         {
             reset.Text = $"New Heart ({Settings.Name(_settings.NewHeart)})";
-            _update.Text = _installing is { } next ? $"Installing version {next} …" : _newVersion is { } found ? $"Install version {found}" : "Check for updates";
+            _update.Text = _installing is { } next ? $"Installing v{next} …" : _newVersion is { } found ? $"Install v{found}" : "Check for updates";
             _update.Enabled = _installing is null;
         };
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
@@ -93,7 +95,7 @@ internal sealed class OverlayApp : ApplicationContext
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _icon = new() { Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, SystemInformation.SmallIconSize.Width) ?? SystemIcons.Application, Text = "Heart Overlay", ContextMenuStrip = menu, Visible = true };
         if (_session.Slot > 1) _busyAt = DateTime.Now;
-        _messages.Enqueue(updated ? new($"Updated to version {Updates.Current}", 6) : new("Heart Overlay is running", 5, true));
+        _messages.Enqueue(updated ? new($"Updated to v{Updates.Current}", 6) : new($"Heart Overlay v{Updates.Current} is running", 5, true));
         Updates.CleanUp();
         _icon.DoubleClick += (_, _) => OpenSettings();
         _pricer.Answered += ShowPrices;
@@ -122,17 +124,17 @@ internal sealed class OverlayApp : ApplicationContext
     private async Task LookForUpdate(bool asked = false)
     {
         if (!Updates.Possible) return;
-        if (_updating) { if (asked) Tell(_installing is { } version ? $"Version {version} is being installed. The overlay restarts when it is done." : "Still checking. Try again in a moment."); return; }
+        if (_updating) { if (asked) Tell(_installing is { } version ? $"v{version} is being installed. The overlay restarts when it is done." : "Still checking. Try again in a moment."); return; }
         _updating = true;
         try
         {
-            if (await Updates.NewerAsync() is not { } release) { if (asked) Tell($"You have the latest version: {Updates.Current}."); return; }
+            if (await Updates.NewerAsync() is not { } release) { if (asked) Tell($"You have the latest version: v{Updates.Current}."); return; }
             if (asked && release.Download is null)
             {
-                if (Ask($"Version {release.Version} is out. Open the download page?")) Open(Updates.Page);
+                if (Ask($"v{release.Version} is out. Open the download page?")) Open(Updates.Page);
                 return;
             }
-            if (release.Download is not null && (asked ? Ask($"Version {release.Version} is out. Install it now? The overlay will restart.") : _settings.AutoUpdate && !Updates.TriedToday(release.Version)))
+            if (release.Download is not null && (asked ? Ask($"v{release.Version} is out. Install it now? The overlay will restart.") : _settings.AutoUpdate && !Updates.TriedToday(release.Version)))
             {
                 _installing = release.Version;
                 await Install(release, asked);
@@ -140,7 +142,7 @@ internal sealed class OverlayApp : ApplicationContext
             }
             if (release.Version == _newVersion) return;
             _newVersion = release.Version;
-            if (!asked) _messages.Enqueue(new($"Version {release.Version} is out · right-click the tray icon", 8));
+            if (!asked) _messages.Enqueue(new($"v{release.Version} is out · right-click the tray icon", 8));
             Log(new { type = "update", version = release.Version.ToString() });
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -170,8 +172,9 @@ internal sealed class OverlayApp : ApplicationContext
             while (!now && !Idle) await Task.Delay(5000);
             _messages.Clear();
             _messageUntil = null;
-            _messages.Enqueue(new($"Updating to {release.Version} · back in a moment", 3));
-            await Task.Delay(3000);
+            _messages.Enqueue(new($"Updating to v{release.Version} · back in a moment", 3));
+            // The three seconds, two looks at the game and the fading.
+            await Task.Delay(4000);
             // A click on Reveal in the meantime goes first.
             if (now || Idle) break;
         }
@@ -242,15 +245,18 @@ internal sealed class OverlayApp : ApplicationContext
         // Always asked, so that an Escape from before the options is not taken for a new one.
         if (Native.EscapePressed() && active) { _wellOpen = false; if (_shown) Leave(); }
         if (active && (_shown || _wellOpen)) _busyAt = DateTime.Now;
-        if (_messages.TryPeek(out var first) && (_shown ? first.Greeting : DateTime.Now > _messageUntil)) { _messages.Dequeue(); _messageUntil = null; }
-        var message = active && !_shown && _messages.TryPeek(out var next) ? next : null;
+        var ended = _messages.TryPeek(out var first) && (_shown ? first.Greeting : DateTime.Now > _messageUntil);
+        if (ended) { _messages.Dequeue(); _messageUntil = null; }
+        // The next line waits until this one has faded out.
+        var message = active && !_shown && !ended && _messages.TryPeek(out var next) ? next : null;
         if (message is not null) _messageUntil ??= DateTime.Now.AddSeconds(message.Seconds);
-        var line = !active || _shown ? null : message?.Text ?? (_wellOpen ? _notice.Line(DateTimeOffset.Now) : null);
+        var line = !active || _shown || ended ? null : message?.Text ?? (_wellOpen ? _notice.Line(DateTimeOffset.Now) : null);
         if (line is not null && line != _noticeLine && Native.GameInFront() is { } client)
             if (message is not null) _window.Message(new(client), line); else _window.Display(new(client), "", [], false, line);
         _noticeLine = line;
         var visible = active && (_shown || line is not null);
-        if (_window.Visible != visible) _window.Visible = visible;
+        // Over another program it must be gone at once.
+        if (_window.Visible != visible && !(active && _window.EndMessage())) _window.Visible = visible;
         // The game may have been installed or started for the first time after the overlay.
         if (active && !_keys && _gameLog is null) FollowGameLog();
         HoldKeys(active);

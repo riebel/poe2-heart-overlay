@@ -16,8 +16,8 @@ internal sealed class Layout(Rectangle client)
 
     public double Scale => _scale;
     public Rectangle Options => ToScreen(OptionsRef);
-    /// <summary>Top middle of a message that has nothing to do with the Well: above the experience bar, between flasks and skills.</summary>
-    public Point Message => new(client.X + client.Width / 2, client.Y + (int)Math.Round(2020 * _scale));
+    /// <summary>Middle of a message that has nothing to do with the Well: at the bottom, level with the buttons above flasks and skills.</summary>
+    public Point Message => new(client.X + client.Width / 2, client.Y + (int)Math.Round(1959 * _scale));
     public Rectangle Button => ToScreen(ButtonRef);
     /// <summary>Around the button with the two arrows, there only with an active Omen of Abyssal Echoes.</summary>
     public Rectangle Reroll => ToScreen(RerollRef);
