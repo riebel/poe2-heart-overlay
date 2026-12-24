@@ -50,6 +50,8 @@ internal sealed partial class OverlayApp : ApplicationContext
     /// <summary>What to warn of while no reveal is shown, and the line on the screen for it.</summary>
     private Notice _notice = new();
     private string? _noticeLine;
+    /// <summary>The keys to walk with that were down at the last look at them.</summary>
+    private int _walkKeys;
     /// <summary>As far as the user's own clicks have shown it.</summary>
     private bool _wellOpen;
     /// <summary>Time for the window to appear after a click.</summary>
@@ -296,6 +298,10 @@ internal sealed partial class OverlayApp : ApplicationContext
         var active = Native.GameInFront() is not null;
         // Always asked, so that an Escape from before the options is not taken for a new one.
         if (Native.EscapePressed() && active) { _wellOpen = false; if (_shown || Reading) Leave(); }
+        // Walking away closes the Well. The same letters may be written in the chat, so the title decides: one look for each key pressed or let go.
+        var keys = Native.WalkKeys();
+        if (keys != _walkKeys && active && (_shown || _wellOpen)) _ = LookForWell();
+        _walkKeys = keys;
         var ended = _messages.TryPeek(out var first) && (_shown ? first.Greeting : Clock.Now > _messageUntil);
         if (ended) { _messages.Dequeue(); _messageUntil = null; }
         // The next line waits until this one has faded out.
@@ -380,7 +386,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         void MayBeNew() { if (layout.Reroll.Contains(point)) _session.MayBeNew(); }
     }
 
-    /// <summary>One look at the title's place for one click, only while there is something to say at the open Well or something shown that belongs to it.
+    /// <summary>One look at the title's place for one click or one key to walk with, only while the Well counts as open or there is something to say once it is.
     /// Putting the Heart into the Well is such a click.</summary>
     private async Task LookForWell()
     {
@@ -389,13 +395,13 @@ internal sealed partial class OverlayApp : ApplicationContext
         {
             await Clock.Delay(WellDelayMs);
             // What was read in the meantime may show the Well from before the click.
-            var shown = _shown;
-            if (request != _request || !(shown || WaitsForWell) || Native.GameInFront() is not { } client) return;
+            var known = _shown || _wellOpen;
+            if (request != _request || !(known || WaitsForWell) || Native.GameInFront() is not { } client) return;
             var layout = new Layout(client);
             using var title = Native.Photo(layout.Title);
             var open = await _reader.IsWellAsync(title);
-            if (request != _request || _shown != shown || open == shown) return;
-            if (shown) { Leave(); return; }
+            if (request != _request || (_shown || _wellOpen) != known || open == known) return;
+            if (known) { Leave(); return; }
             (_wellOpen, _busyAt) = (true, Clock.Now);
             Log(new { type = "well-open" });
             if (OmenDue) AskOmen(layout);

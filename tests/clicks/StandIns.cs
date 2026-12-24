@@ -38,6 +38,7 @@ internal static class Native
     public static bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key) => true;
     public static bool UnregisterHotKey(IntPtr window, int id) => true;
     public static bool EscapePressed() { var pressed = Game.Escape; Game.Escape = false; return pressed; }
+    public static int WalkKeys() => Game.AskWalk();
     public static Rectangle? GameInFront() => Game.Away ? null : Game.Client;
     /// <summary>The picture is what the game shows at this moment.</summary>
     public static Bitmap Photo(Rectangle area) => new(1, 1) { Tag = Game.Look() };

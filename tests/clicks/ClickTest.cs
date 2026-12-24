@@ -29,7 +29,7 @@ internal sealed partial class OverlayApp
 /// </summary>
 internal static class ClickTest
 {
-    private enum Kind { Button, Row, ReadAgain, Reroll, Beside, Leave, NewHeart, Away, Move, Warning }
+    private enum Kind { Button, Row, ReadAgain, Reroll, Beside, Leave, NewHeart, Away, Move, Warning, Type }
     /// <summary>Apply: how long the game takes for a confirmation. Ocr, Unread, Misread: how the reads from here on go. Omen: it is active.</summary>
     private sealed record Step(Kind Kind, int Which, int WaitMs, int ApplyMs, int OcrMs, int Unread, int Misread, bool Omen)
     {
@@ -84,8 +84,8 @@ internal static class ClickTest
     }
 
     private static readonly int[] Waits = [150, 200, 300, 500, 800, 1200, 1700, 2200, 2800, 3600, 5000];
-    private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Beside, Kind.Leave, Kind.Away, Kind.Away, Kind.Move, Kind.Warning, Kind.NewHeart];
-    private static Step Make(Random random, Kind kind) => new(kind, kind is Kind.Away ? random.Next(300, 6000) : random.Next(kind is Kind.Leave ? 5 : 3), Waits[random.Next(Waits.Length)] + random.Next(100),
+    private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Beside, Kind.Leave, Kind.Away, Kind.Away, Kind.Move, Kind.Warning, Kind.Type, Kind.NewHeart];
+    private static Step Make(Random random, Kind kind) => new(kind, kind is Kind.Away ? random.Next(300, 6000) : random.Next(kind is Kind.Leave ? 6 : 3), Waits[random.Next(Waits.Length)] + random.Next(100),
         random.Next(100, 900), random.Next(30, 400), random.Next(kind is Kind.Reroll ? 4 : 12) == 0 ? random.Next(1, 8) : 0, random.Next(8) == 0 ? random.Next(1, 8) : 0, random.Next(2) == 0);
 
     /// <summary>Every third sequence is wild. The others reveal, mark and confirm in turn, as a player does, with something else in between now and then.</summary>
@@ -193,13 +193,16 @@ internal static class ClickTest
                 break;
             // Known and accepted: who leaves before the last click was read loses that one.
             case Kind.Leave when Game.CanLeave && Clock.Ms - Math.Max(_lastButton, _lastReroll) >= 3000:
+                // The game closes the Well only after some steps.
+                if (step.Which == 5) { Game.Walk = 1; Pass(step.ApplyMs); }
                 Game.Leave();
                 (_expected, _idle) = (false, 2);
                 // Without a word on the omen so far it is due again, and so it is after coming back.
                 if (_omenDue) Pricer.Omens = 0;
-                // Escape, the X, the world beside it, by a key and then a click on something at the right, or away to another area.
+                // Escape, the X, the world beside it, unnoticed and then a click on something at the right, away to another area, or walking with a key.
                 if (step.Which == 0) Game.Escape = true;
                 else if (step.Which == 4) _overlay.Prices.Say(new Notice(Away: true));
+                else if (step.Which == 5) { Pass(step.OcrMs); Game.Walk = 2; Pass(step.OcrMs); Game.Walk = 0; }
                 else _overlay.Click(At(step.Which == 1 ? new(1495, 444) : step.Which == 2 ? new(300, 1000) : new(2434, 270)));
                 Pass(1000);
                 if (_overlay.Shown) _fault = "still shown although the Well is closed";
@@ -222,6 +225,12 @@ internal static class ClickTest
                 // A look that had to wait for the game comes only now.
                 _lastButton = Math.Max(_lastButton, Clock.Ms - 2000);
                 _lastReroll = Math.Max(_lastReroll, Clock.Ms - 2000);
+                break;
+            // Written in the chat: the same keys, but the Well stays open.
+            case Kind.Type:
+                Game.Walk = 1 << step.Which;
+                Pass(step.OcrMs);
+                Game.Walk = 0;
                 break;
             case Kind.Move:
                 Game.Move(step.Which * 90);

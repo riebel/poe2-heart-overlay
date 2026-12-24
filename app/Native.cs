@@ -51,6 +51,12 @@ internal static class Native
     /// <summary>Escape is down or was pressed since the last call. Only looks, the game still gets the key.</summary>
     public static bool EscapePressed() => GetAsyncKeyState((int)Keys.Escape) != 0;
 
+    [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint kind);
+    /// <summary>W, A, S and D by their place on the keyboard, whatever is printed on them, and the arrows.</summary>
+    private static readonly int[] Walking = [.. new uint[] { 0x11, 0x1E, 0x1F, 0x20 }.Select(place => (int)MapVirtualKey(place, 1)), (int)Keys.Up, (int)Keys.Left, (int)Keys.Down, (int)Keys.Right];
+    /// <summary>Which keys to walk with are down or were pressed since the last call, one bit each. Asks for no other key.</summary>
+    public static int WalkKeys() => Walking.Select((key, i) => GetAsyncKeyState(key) != 0 ? 1 << i : 0).Sum();
+
     /// <summary>Client area of the game in screen pixels, or null while another window is in front.</summary>
     public static Rectangle? GameInFront()
     {

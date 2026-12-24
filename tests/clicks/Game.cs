@@ -16,6 +16,11 @@ internal static class Game
     public static bool Away;
     /// <summary>Escape was pressed since the overlay last asked.</summary>
     public static bool Escape;
+    /// <summary>The keys to walk with that are held down, one bit each.</summary>
+    public static int Walk { get => _walk; set { _walk = value; _pressed |= value; } }
+    private static int _walk, _pressed;
+    /// <summary>As Windows answers: also keys pressed and let go since the last question.</summary>
+    public static int AskWalk() { var keys = _walk | _pressed; _pressed = 0; return keys; }
     /// <summary>How long the next reads take, and in which rows they read nothing certain or another number (one bit each).</summary>
     public static int OcrMs, Unread, Misread;
 
@@ -30,7 +35,7 @@ internal static class Game
     private static bool _omen;
     private static int _names;
 
-    public static void Start() { Move(0); (Away, Escape, OcrMs, Unread, Well, Rows, Selected, _applied, _omen, _names) = (false, false, 100, 0, true, null, -1, 0, false, 0); Taken.Clear(); }
+    public static void Start() { Move(0); (Away, Escape, _walk, _pressed, OcrMs, Unread, Well, Rows, Selected, _applied, _omen, _names) = (false, false, 0, 0, 100, 0, true, null, -1, 0, false, 0); Taken.Clear(); }
 
     /// <summary>Confirmed, but the options are still there for a moment.</summary>
     public static bool Applying { get { Settle(); return _applied > 0; } }
