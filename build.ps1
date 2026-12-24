@@ -24,7 +24,7 @@ Invoke-Checked { & $Dotnet publish (Join-Path $root 'app\HeartOverlay.csproj') -
 $prices = New-Item -ItemType Directory (Join-Path $folder 'prices')
 Copy-Item (Join-Path $root 'prices\dist\overlay.mjs') $prices
 Copy-Item (Get-Command node).Source (Join-Path $prices 'node.exe')
-Copy-Item (Join-Path $root 'THIRD-PARTY.md') $folder
+Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY.md') $folder
 Copy-Item (Join-Path $root 'licenses') $folder -Recurse
 if (-not (Test-Path (Join-Path $root 'licenses\node-LICENSE.txt'))) { Write-Warning 'licenses\node-LICENSE.txt is missing: needed before publishing.' }
 

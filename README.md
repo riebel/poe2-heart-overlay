@@ -12,7 +12,7 @@
 
 ## Get started
 
-1. **Download** the latest version from the Releases page:
+1. **Download** the latest version from the [Releases page](https://github.com/riebel/poe2-heart-overlay/releases/latest):
    - **Setup** (`...-setup.exe`): installs the overlay and can put an icon on your desktop. Best for most people.
    - **Portable** (`...-portable.zip`): unpack it anywhere and start `HeartOverlay.exe`. Nothing gets installed.
 2. **Start** Heart Overlay. You will find its icon next to the Windows clock.
@@ -96,4 +96,4 @@ Setup: uninstall it like any other Windows program. Portable: delete the folder.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
-Want to build it yourself or see how it works? Read [the developer notes](docs/DEVELOPMENT.md). Software used: [THIRD-PARTY.md](THIRD-PARTY.md).
+Want to build it yourself or see how it works? Read [the developer notes](docs/DEVELOPMENT.md). Software used: [THIRD-PARTY.md](THIRD-PARTY.md). The code is under the [MIT License](LICENSE); pictures from the game belong to Grinding Gear Games.
