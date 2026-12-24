@@ -70,8 +70,11 @@ internal sealed partial class OverlayApp : ApplicationContext
     private int _unproven;
     /// <summary>Clicks on the button over options that had been read, without a choice known for certain. If the options are gone at the next look, one was taken.</summary>
     private int _over;
-    /// <summary>The third choice was counted without a word on the omen so far.</summary>
+    /// <summary>The third choice was counted, but the word on the omen is not on the screen: not said yet, or the Well was closed over it.</summary>
     private bool _omenOpen;
+    private bool OmenDue => _omenOpen && _session.Slot == 4 && _pricer.Running;
+    /// <summary>Nothing is shown, but there would be something to say at the open Well.</summary>
+    private bool WaitsForWell => !_shown && !_wellOpen && !Reading && (_notice.Line(Clock.Now) is not null || (OmenDue && !_notice.Away));
     /// <summary>When the last choice was confirmed. The game shows the options a moment longer.</summary>
     private DateTime _confirmedAt;
     private const int AppliedMs = 1000;
@@ -82,7 +85,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private bool Reading => _readingFor == _request;
     private string _asked = "";
 
-    private void Clear() { _shown = false; _current = null; _countdown.Stop(); _noticeLine = null; _window.Hide(); }
+    private void Clear() { _omenOpen |= _current is { Omen: true } && _session.Slot == 4; _shown = false; _current = null; _countdown.Stop(); _noticeLine = null; _window.Hide(); }
     private void Draw(PriceAnswer answer)
     {
         var pause = answer.Pause(Clock.Now);
@@ -124,7 +127,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         Updates.CleanUp();
         _icon.DoubleClick += (_, _) => OpenSettings();
         _pricer.Answered += ShowPrices;
-        _pricer.Noticed += notice => { _notice = notice; if (notice.Away) _wellOpen = false; Log(new { type = "notice", line = notice.Line(Clock.Now) }); };
+        _pricer.Noticed += notice => { _notice = notice; if (notice.Away) { if (_shown || Reading) Leave(); _wellOpen = false; } Log(new { type = "notice", line = notice.Line(Clock.Now) }); };
         _pricer.Stopped += () => { _stopped = true; if (_shown && _current is { Final: false } open) Draw(open with { Header = "No prices · please restart the overlay", Tags = [.. open.Tags.Select(t => t.Title == "…" ? new("…", "prices unavailable", false) : t with { Best = false })], Final = true }); };
         // Starting or ready again: another league has begun, with other prices.
         _pricer.StatusChanged += _ => _answered = null;
@@ -313,7 +316,7 @@ internal sealed partial class OverlayApp : ApplicationContext
 
     private void OnClick(Point point)
     {
-        if (Native.GameInFront() is not { } client) return;
+        if (Native.GameInFront() is not { } client || !client.Contains(point)) return;
         var layout = new Layout(client);
         if (_shown || _wellOpen) _busyAt = Clock.Now;
         if (layout.Button.Contains(point))
@@ -356,38 +359,46 @@ internal sealed partial class OverlayApp : ApplicationContext
             else if (layout.RowAt(point) is >= 0 and var early) (_early, _over) = (early, _over > 1 ? _over : 0);
             // The picture may show the options from before.
             else if (layout.MayReroll(point)) { MayBeNew(); _ = ReadOnce(layout, _delayMs, "reroll", _earlyConfirm ? _early : -1, _unproven, layout.Reroll.Contains(point) ? -1 : _early, _over); }
+            else _ = LookForWell();
             return;
         }
         if (!_shown)
         {
             if (_wellOpen) _wellOpen = !layout.Leaves(point);
-            else if (_notice.Line(Clock.Now) is not null) _ = LookForWell(layout);
+            else if (WaitsForWell) _ = LookForWell();
             return;
         }
         if (layout.Leaves(point)) { Leave(); return; }
         // Rerolling with the omen needs no key: one read for this click. Without a reroll the same options simply come back.
         if (_session.Options is not null && layout.MayReroll(point)) { MayBeNew(); _ = ReadOnce(layout, _delayMs, "reroll"); return; }
         var row = layout.RowAt(point);
-        if (!_session.Pick(row)) return;
+        // Nothing of the Well: it may have been closed in a way that no click shows, such as walking with a key.
+        if (!_session.Pick(row)) { _ = LookForWell(); return; }
         Log(new { type = "pick", slot = _session.Slot, row = row + 1, mod = _session.Options![row].Text });
         return;
         // Beside the button most likely nothing was rerolled: a look, but no reason to doubt the choice.
         void MayBeNew() { if (layout.Reroll.Contains(point)) _session.MayBeNew(); }
     }
 
-    /// <summary>One look at the title's place for one click, only while there is something to warn of. Putting the Heart into the Well is such a click.</summary>
-    private async Task LookForWell(Layout layout)
+    /// <summary>One look at the title's place for one click, only while there is something to say at the open Well or something shown that belongs to it.
+    /// Putting the Heart into the Well is such a click.</summary>
+    private async Task LookForWell()
     {
         var request = _request;
         try
         {
             await Clock.Delay(WellDelayMs);
-            if (request != _request || _shown || _wellOpen || Native.GameInFront() is not { } client) return;
-            layout = new(client);
+            // What was read in the meantime may show the Well from before the click.
+            var shown = _shown;
+            if (request != _request || !(shown || WaitsForWell) || Native.GameInFront() is not { } client) return;
+            var layout = new Layout(client);
             using var title = Native.Photo(layout.Title);
-            if (!await _reader.IsWellAsync(title) || request != _request) return;
+            var open = await _reader.IsWellAsync(title);
+            if (request != _request || _shown != shown || open == shown) return;
+            if (shown) { Leave(); return; }
             (_wellOpen, _busyAt) = (true, Clock.Now);
             Log(new { type = "well-open" });
+            if (OmenDue) AskOmen(layout);
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
     }
@@ -429,7 +440,7 @@ internal sealed partial class OverlayApp : ApplicationContext
 
     private void AskOmen(Layout layout)
     {
-        (_shown, _shownFor, _omenOpen) = (true, layout, false);
+        (_shown, _shownFor, _omenOpen, _wellOpen) = (true, layout, false, true);
         Draw(new(_request, "Omen of Abyssal Echoes · checking", [], false, true));
         _pricer.AskOmen(_request, _session.Taken);
     }
@@ -455,7 +466,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             using var picture = Native.Photo(layout.Options);
             _lookAhead = false;
             // In the middle of a fight the same clicks mean nothing.
-            using var title = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 ? Native.Photo(layout.Title) : null;
+            using var title = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 || OmenDue ? Native.Photo(layout.Title) : null;
             var timer = Stopwatch.StartNew();
             var options = await _reader.ReadAsync(picture);
             if (request != _request) return;
@@ -467,7 +478,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             {
                 if (title is not null) open = await _reader.IsWellAsync(title);
                 if (request != _request) return;
-                var waiting = unproven + (_earlyConfirm ? 1 : 0);
+                var (well, waiting) = (open, unproven + (_earlyConfirm ? 1 : 0));
                 if (open && waiting + _over > 0)
                 {
                     if (_over > 0) ConfirmOver();
@@ -476,7 +487,7 @@ internal sealed partial class OverlayApp : ApplicationContext
                     (_early, _earlyConfirm, _over, open) = (-1, false, 0, false);
                 }
                 // As after a Confirm noticed at once.
-                if (_omenOpen && _wellOpen && _session.Slot == 4 && _pricer.Running) { AskOmen(layout); return; }
+                if (OmenDue && well) { AskOmen(layout); return; }
                 if (trigger != "key") { _pricer.Done(); Log(new { type = "read-nothing" }); return; }
             }
             // Nothing else that may lie over the options, such as the chat, is kept.

@@ -41,6 +41,8 @@ internal static class ClickTest
     private static bool _expected;
     /// <summary>The third choice is confirmed and the fourth reveal still to come: time for a word on the omen.</summary>
     private static bool _omenDue;
+    /// <summary>What was wrong in the middle of a step.</summary>
+    private static string? _fault;
     /// <summary>Clicks on the button since a reroll, with nothing marked.</summary>
     private static int _idle;
     private static long _lastButton, _lastReroll, _nextTick;
@@ -83,7 +85,7 @@ internal static class ClickTest
 
     private static readonly int[] Waits = [150, 200, 300, 500, 800, 1200, 1700, 2200, 2800, 3600, 5000];
     private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Beside, Kind.Leave, Kind.Away, Kind.Away, Kind.Move, Kind.Warning, Kind.NewHeart];
-    private static Step Make(Random random, Kind kind) => new(kind, kind is Kind.Away ? random.Next(300, 6000) : random.Next(3), Waits[random.Next(Waits.Length)] + random.Next(100),
+    private static Step Make(Random random, Kind kind) => new(kind, kind is Kind.Away ? random.Next(300, 6000) : random.Next(kind is Kind.Leave ? 5 : 3), Waits[random.Next(Waits.Length)] + random.Next(100),
         random.Next(100, 900), random.Next(30, 400), random.Next(kind is Kind.Reroll ? 4 : 12) == 0 ? random.Next(1, 8) : 0, random.Next(8) == 0 ? random.Next(1, 8) : 0, random.Next(2) == 0);
 
     /// <summary>Every third sequence is wild. The others reveal, mark and confirm in turn, as a player does, with something else in between now and then.</summary>
@@ -124,10 +126,11 @@ internal static class ClickTest
         Clock.Clear();
         Game.Start();
         _overlay.Fresh();
-        (_expected, _omenDue, _idle, _lastButton, _lastReroll, _nextTick, Pricer.Asked) = (false, false, 2, -10000, -10000, 0, null);
+        (_fault, _expected, _omenDue, _idle, _lastButton, _lastReroll, _nextTick, Pricer.Asked) = (null, false, false, 2, -10000, -10000, 0, null);
         foreach (var step in steps)
         {
             Do(step);
+            if (_fault is not null) return _fault;
             Pass(step.WaitMs);
             if (step.WaitMs >= 3500 && Difference() is { } early) return early;
         }
@@ -191,10 +194,16 @@ internal static class ClickTest
             // Known and accepted: who leaves before the last click was read loses that one.
             case Kind.Leave when Game.CanLeave && Clock.Ms - Math.Max(_lastButton, _lastReroll) >= 3000:
                 Game.Leave();
-                _expected = _omenDue = false;
-                _idle = 2;
-                if (step.Which == 0) Game.Escape = true; else _overlay.Click(At(step.Which == 1 ? new(1495, 444) : new(300, 1000)));
+                (_expected, _idle) = (false, 2);
+                // Without a word on the omen so far it is due again, and so it is after coming back.
+                if (_omenDue) Pricer.Omens = 0;
+                // Escape, the X, the world beside it, by a key and then a click on something at the right, or away to another area.
+                if (step.Which == 0) Game.Escape = true;
+                else if (step.Which == 4) _overlay.Prices.Say(new Notice(Away: true));
+                else _overlay.Click(At(step.Which == 1 ? new(1495, 444) : step.Which == 2 ? new(300, 1000) : new(2434, 270)));
                 Pass(1000);
+                if (_overlay.Shown) _fault = "still shown although the Well is closed";
+                if (step.Which == 4) _overlay.Prices.Say(new Notice());
                 Game.Open();
                 _overlay.Click(At(new(2800, 1200)));
                 Pass(1000);
@@ -230,7 +239,7 @@ internal static class ClickTest
         if (heart.Slot != Game.Slot) return $"the overlay is at reveal {heart.Slot}, the game at {Game.Slot}";
         if (heart.Taken.Where((t, i) => t.Text is not "" && Name(t.Text) != Game.Taken[i]).Any()) return $"taken: {string.Join(", ", heart.Taken.Select(t => t.Text))} instead of {string.Join(", ", Game.Taken)}";
         var options = _overlay.Shown ? heart.Options : null;
-        if (_omenDue && Pricer.Omens == 0) return "no word on the omen before reveal 4";
+        if (_omenDue && (Pricer.Omens == 0 || !_overlay.Shown)) return "no word on the omen before reveal 4";
         if (_overlay.Shown && OverlayWindow.At!.Button != Places.Button) return "the prices are not where the game is";
         if (Game.Rows is not { } rows) return options?.Any(o => o.Ok) == true ? "options on the screen that are gone" : null;
         if (options is null) return _expected && !_overlay.AsksForKey ? "the options are not shown" : null;

@@ -81,7 +81,7 @@ Check the three game settings above. Then press `F7` while the three options are
 Prices come from what other players are asking, not from finished sales. Treat them as a good guide, not a promise.
 
 **Does it play for me?**
-No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click in the Well or press `F7`, and it reads in the game's log file which area you enter. Your chat is not saved or sent anywhere, and it never asks for your account.
+No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well or press `F7`, and it reads in the game's log file which area you enter. Your chat is not saved or sent anywhere, and it never asks for your account.
 
 **Is it allowed?**
 It is not an official tool, and Grinding Gear Games has not approved it. Use it at your own risk.

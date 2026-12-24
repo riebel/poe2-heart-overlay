@@ -80,6 +80,8 @@ export class OverlayService {
   private resumes = 0;
   private noticed = '';
   private atWell = false;
+  /** Leaving was told, coming back not yet. */
+  private toldAway = false;
   /** The pause is our own short break, not a refusal. */
   private resting = false;
   /** Set while an omen was advised for the Heart in progress: average value of reveal 4 and the first options seen there. */
@@ -113,8 +115,8 @@ export class OverlayService {
     const key = lockedUntil ? `lock ${rest} ${Math.round(lockedUntil / 5000)}` : text ?? '';
     const away = this.atWell && !atWell;
     this.atWell = atWell;
-    if (key === this.noticed && !away) return;
-    this.noticed = key;
+    if (key === this.noticed && !away && !(atWell && this.toldAway)) return;
+    [this.noticed, this.toldAway] = [key, away];
     this.send({ type: 'notice', ...(lockedUntil ? { lockedUntil } : {}), ...(rest ? { rest } : {}), ...(text ? { text } : {}), ...(away ? { away } : {}) });
   }
   /** Live searches and the user's own price checks in the game can both have caused the pause. */

@@ -18,7 +18,7 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 
 ## Reading the screen
 
-One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes or press of `F7`. If another program is in front by then, the read waits until the game is back. While it has to warn that searches are used up, it also looks once per click whether the Well is open. The overlay sends no input to the game.
+One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes or press of `F7`. If another program is in front by then, the read waits until the game is back. While it has to warn that searches are used up, it also looks once per click whether the Well is open. The same while something is shown and a click means nothing at the Well (it may be closed), and after the third choice until the word on the omen is back on the screen. The overlay sends no input to the game.
 
 ## Connections
 

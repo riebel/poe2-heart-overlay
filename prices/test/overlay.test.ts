@@ -368,6 +368,11 @@ test('at the Well a pause or too few searches are announced before the first rev
   await service.notice(false); await service.notice(false);
   assert.deepEqual(notices(), [{ away: true }]);
   sent.length = 0;
+  // So is coming back.
+  const { search } = state.retryAfterSecondsByEndpoint; Object.assign(state.retryAfterSecondsByEndpoint, { search: 0 }); state.requestsLeft.search = 20;
+  await service.notice(true); await service.notice(true);
+  assert.deepEqual(notices(), [{}]);
+  state.retryAfterSecondsByEndpoint.search = search; state.requestsLeft.search = 0; sent.length = 0;
   await service.notice(true); await service.notice(true);
   assert.deepEqual(notices(), [{ lockedUntil: clock.now + 200000 }]);
   // The own short break is no lock.
