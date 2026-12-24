@@ -55,6 +55,7 @@ internal sealed class SettingsWindow : Form
         var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, Margin = new(0, 6, 0, 0) };
         buttons.Controls.AddRange(standard, cancel, save);
         Wide(buttons);
+        Wide(new Label { Text = $"Heart Overlay {Updates.Current} · by Riebel", AutoSize = true, ForeColor = SystemColors.GrayText, Font = new("Segoe UI", 8), Margin = new(3, 8, 3, 0) });
         Controls.Add(grid);
         CancelButton = cancel;
         ActiveControl = save;

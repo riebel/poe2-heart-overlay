@@ -11,6 +11,8 @@
     <RootNamespace>HeartOverlay</RootNamespace>
     <Version>0.1.0</Version>
     <Product>Heart Overlay</Product>
+    <Company>Riebel</Company>
+    <Copyright>© 2026 Riebel</Copyright>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>

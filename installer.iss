@@ -11,7 +11,7 @@
 AppId={{6E0B5C0D-6A53-4B7C-9C1B-2D1F7B8E4A31}
 AppName=Heart Overlay
 AppVersion={#AppVersion}
-AppPublisher=Heart Overlay
+AppPublisher=Riebel
 AppComments=This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 DefaultDirName={localappdata}\Programs\Heart Overlay
 DisableProgramGroupPage=yes

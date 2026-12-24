@@ -97,3 +97,5 @@ Setup: uninstall it like any other Windows program. Portable: delete the folder.
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
 Want to build it yourself or see how it works? Read [the developer notes](docs/DEVELOPMENT.md). Software used: [THIRD-PARTY.md](THIRD-PARTY.md). The code is under the [MIT License](LICENSE); pictures from the game belong to Grinding Gear Games.
+
+Made by Riebel.
