@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildPool } from '../../src/poe2/heart-pool.js';
+import { PairTable } from '../../src/poe2/heart-table.js';
+import { TableDownload, webCall } from '../../src/poe2/table-sync.js';
+
+const entries = JSON.parse(await readFile(new URL('../../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
+const { pool } = buildPool(entries);
+const by = (short: string) => pool.find(m => m.short === short)!;
+const entry = (at: number, chaos: number) => ({ at, offers: 100, chaos });
+
+test('the overlay downloads the newer prices only and notices a missing server', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sync-')), clock = { now: 1_000_000_000 };
+  const table = (name: string) => new PairTable(join(directory, name), 'Season', pool, () => clock.now);
+  const pc = table('pc.json'), server = table('server.json'), asked: number[] = [];
+  let league = 'Season', up = true;
+  const download = new TableDownload(async since => {
+    asked.push(since);
+    if (!up) throw new Error('offline');
+    return JSON.stringify({ league, entries: server.since(since) });
+  }, 'Season', pc, () => clock.now);
+  const [chaos, rage, fire, cold] = ['Extra Chaos', 'Rage on Hit', 'Extra Fire', 'Extra Cold'].map(by) as any[];
+  await pc.set(chaos, rage, entry(clock.now - 5000, 100)); await server.set(chaos, rage, entry(clock.now - 9000, 50));
+  await server.set(fire, cold, entry(clock.now - 1000, 300)); await server.store([chaos, fire, rage], entry(clock.now - 1000, 900));
+  assert.deepEqual([download.due, await download.load(), download.due], [true, 2, false]);
+  assert.deepEqual([pc.get(chaos, rage)!.chaos, pc.get(fire, cold)!.chaos, pc.getTriple([chaos, fire, rage])!.chaos, server.get(chaos, rage)!.chaos], [100, 300, 900, 50]);
+  // Prices of modifiers this version does not know are left out.
+  assert.equal(await pc.merge({ 'prefix:unknown+prefix:other': entry(clock.now, 1) }), 0);
+  const first = clock.now;
+  clock.now += 3600000;
+  assert.equal(download.due, true);
+  await server.set(chaos, cold, entry(clock.now, 70));
+  assert.deepEqual([await download.load(), await download.load(), asked], [1, 0, [0, first - 1800000, clock.now - 1800000]]);
+  up = false;
+  await assert.rejects(download.load(), /offline/);
+  // The last table stays, the next try waits its turn.
+  assert.deepEqual([download.due, pc.get(chaos, cold)!.chaos], [false, 70]);
+  up = true; league = 'Next';
+  await assert.rejects(download.load(), /Next/);
+  await rm(directory, { recursive: true });
+});
+test('the web API is asked for what is new, an error answer is no table', async () => {
+  const asked: string[] = [];
+  const web = (status: number) => webCall('https://example.test/v1/table', (async (url: string) => { asked.push(url); return new Response('{"league":"Season","entries":{}}', { status }); }) as any);
+  assert.equal(await web(200)(42), '{"league":"Season","entries":{}}');
+  await assert.rejects(web(502)(0), /HTTP 502/);
+  assert.deepEqual(asked, ['https://example.test/v1/table?since=42', 'https://example.test/v1/table?since=0']);
+});

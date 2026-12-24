@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>heart.ico</ApplicationIcon>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>HeartOverlay</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>Heart Overlay</Product>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="Repository" Value="$(Repository)" />
+    <!-- Both only for trying out the update itself. -->
+    <AssemblyMetadata Include="UpdateServer" Value="$(UpdateServer)" />
+    <AssemblyMetadata Include="InstanceName" Value="$(InstanceName)" />
+    <Content Include="data\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

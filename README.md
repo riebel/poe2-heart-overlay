@@ -1,0 +1,99 @@
+# Heart Overlay
+
+**Crafting a Heart of the Well in Path of Exile 2? This overlay shows you which option to take and what your Heart is worth.**
+
+![The overlay marks the best of three options](docs/images/reveal.png)
+
+- **Marks the best option** after every reveal at the Well of Souls
+- **Knows the prices** from the official trade site
+- **Checks whether the modifiers fit together**, so you don't mix caster and attack stats
+- **Tells you if the omen is worth it** before the last reveal
+- **Suggests a price** for the finished Heart, or tells you to reforge it
+
+## Get started
+
+1. **Download** the latest version from the Releases page:
+   - **Setup** (`...-setup.exe`): installs the overlay and can put an icon on your desktop. Best for most people.
+   - **Portable** (`...-portable.zip`): unpack it anywhere and start `HeartOverlay.exe`. Nothing gets installed.
+2. **Start** Heart Overlay. You will find its icon next to the Windows clock.
+3. **Play.** Put a Heart into the Well and click Reveal. The rest happens by itself.
+
+> Windows may say it doesn't know this program, because it isn't signed. Click **More info**, then **Run anyway**.
+
+### Your game needs to be set to
+
+- **English**
+- **Windowed** or **Windowed Fullscreen**
+- a **16:9** resolution, such as 1920x1080, 2560x1440 or 3840x2160
+
+Ultrawide and other game languages are planned. You need Windows 10 or 11. The standalone version and the Steam version of the game both work.
+
+## What you see
+
+### After each reveal
+
+The green frame is the option to take. Next to every option:
+
+- **The big number** is what your Heart is worth right now with this option.
+- **max** is the best you can still hit, and which modifier you need for it.
+- **avg** is what such a Heart ends up at on average.
+
+A **+** means it may be worth even more, because some prices are still missing. A **dashed frame** means the overlay is still checking prices, so wait a moment.
+
+### Before the last reveal
+
+![Advice on the omen](docs/images/omen.png)
+
+Is an Omen of Abyssal Echoes worth it? The overlay compares what it adds with what it costs.
+
+### When the Heart is done
+
+![The final price of the Heart](docs/images/final-price.png)
+
+**List at** is the price to ask. If you see **Reforge** instead, selling is hardly worth it.
+
+## Keys
+
+| Key | |
+|---|---|
+| `F7` | Read the options again |
+| `F8` | Start over with a new Heart |
+
+## Settings
+
+Right-click the icon next to the clock and choose **Settings**.
+
+![The settings](docs/images/settings.png)
+
+- **Keys:** click a field, press the key you like, save.
+- **Folder of Path of Exile 2:** found by itself, for the standalone version and for Steam. Only choose it yourself if it says "Not found".
+- **Updates:** new versions install themselves and the overlay restarts. It waits until you are done at the Well. Turn it off and you will only get a message.
+
+## Questions
+
+**It says "Short break" or "Live search locked". Is it broken?**
+No. The trade site only allows a certain number of searches. The overlay waits and carries on by itself, and the timer shows how long.
+
+**The overlay doesn't show up.**
+Check the three game settings above. Then press `F7` while the three options are visible.
+
+**Why didn't my Heart sell for that price?**
+Prices come from what other players are asking, not from finished sales. Treat them as a good guide, not a promise.
+
+**Does it play for me?**
+No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click in the Well or press `F7`, and it reads in the game's log file which area you enter. Your chat is not saved or sent anywhere, and it never asks for your account.
+
+**Is it allowed?**
+It is not an official tool, and Grinding Gear Games has not approved it. Use it at your own risk.
+
+**Something is wrong. How do I report it?**
+Open an issue here and describe what you saw, best with a screenshot. It helps a lot to add the file `overlay-log.jsonl`: right-click the icon next to the clock, choose **Data folder** and open the folder `log`. The file lists the options the overlay read, the prices it showed and where your game is installed. It contains no chat.
+
+**How do I remove it?**
+Setup: uninstall it like any other Windows program. Portable: delete the folder.
+
+---
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+
+Want to build it yourself or see how it works? Read [the developer notes](docs/DEVELOPMENT.md). Software used: [THIRD-PARTY.md](THIRD-PARTY.md).

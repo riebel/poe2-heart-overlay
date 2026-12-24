@@ -1,0 +1,42 @@
+namespace HeartOverlay;
+
+/// <summary>Places of the Well of Souls window inside the game, measured at 3840x2160 with the inventory open.</summary>
+internal sealed class Layout(Rectangle client)
+{
+    private readonly double _scale = client.Height / 2160.0;
+    private static readonly Rectangle OptionsRef = new(730, 971, 1051, 510);
+    private static readonly Rectangle ButtonRef = new(1075, 1470, 366, 106);
+    private static readonly Rectangle RerollRef = new(1692, 1478, 94, 94);
+    private static readonly Rectangle TitleRef = new(1080, 410, 355, 68);
+    private static readonly Rectangle CloseRef = new(1465, 414, 60, 60);
+    /// <summary>The whole window with its frame, and where the game world is visible beside it (the inventory starts further right).</summary>
+    private static readonly Rectangle WellRef = new(600, 320, 1270, 1300);
+    private const int WorldRight = 2350;
+    private const int Border = 12;
+
+    public double Scale => _scale;
+    public Rectangle Options => ToScreen(OptionsRef);
+    public Rectangle Button => ToScreen(ButtonRef);
+    /// <summary>Around the button with the two arrows, there only with an active Omen of Abyssal Echoes.</summary>
+    public Rectangle Reroll => ToScreen(RerollRef);
+    /// <summary>The words "The Well of Souls", there as long as the window is open.</summary>
+    public Rectangle Title => ToScreen(TitleRef);
+    public Rectangle Row(int index)
+    {
+        var height = (OptionsRef.Height - 2 * Border) / 3;
+        return ToScreen(new(OptionsRef.X + Border, OptionsRef.Y + Border + index * height, OptionsRef.Width - 2 * Border, height));
+    }
+    /// <summary>Index of the option under a point, or -1.</summary>
+    public int RowAt(Point point)
+    {
+        for (var i = 0; i < 3; i++) if (Row(i).Contains(point)) return i;
+        return -1;
+    }
+    /// <summary>The X of the Well, or the game world beside it: walking away closes the Well.</summary>
+    public bool Leaves(Point point) => ToScreen(CloseRef).Contains(point)
+        || (client.Contains(point) && point.X < client.X + WorldRight * _scale && !ToScreen(WellRef).Contains(point));
+    /// <summary>Inside the Well but on no option and not on the big button: this is where the omen's reroll can be.</summary>
+    public bool MayReroll(Point point) => ToScreen(WellRef).Contains(point) && !Options.Contains(point) && !Button.Contains(point) && !ToScreen(CloseRef).Contains(point);
+    private Rectangle ToScreen(Rectangle r) => new(client.X + (int)Math.Round(r.X * _scale), client.Y + (int)Math.Round(r.Y * _scale),
+        (int)Math.Round(r.Width * _scale), (int)Math.Round(r.Height * _scale));
+}

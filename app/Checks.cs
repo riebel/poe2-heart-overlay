@@ -1,0 +1,267 @@
+using System.Text.Json;
+
+namespace HeartOverlay;
+
+/// <summary>Checks without the game: --check reads saved option panels, --preview draws the overlay onto one of them,
+/// --show puts the real overlay window over one on a second monitor for two seconds and photographs it.</summary>
+internal static class Checks
+{
+    public static int Run(ModCatalog catalog, string folder, string output)
+    {
+        var failures = new List<string>();
+        void Expect(bool ok, string what) { if (!ok) failures.Add(what); }
+
+        ModMatch minions = catalog.Match("MIN10Ns HAVE 3% INCREASED ATTACK AND CAST SPEED"), mana = catalog.Match("Recover 1% of maximum Mana on Kill");
+        Expect(minions.Ok && minions.Values is [3], "Minions roll");
+        Expect(mana.Ok, "Mana on Kill");
+        Expect(catalog.Match("90/0 INCREASED CRITICAL DAMAGE BONUS").Values is [9] && catalog.Match("100/0 INCREASED CRITICAL DAMAGE BONUS").Values is [10], "split percent sign");
+        Expect(catalog.Match("10% reduced Slowing Potency of Debuffs on You").Text.StartsWith("10% reduced"), "reduced direction");
+        Expect(!catalog.Match("% increased Skill Speed").Ok, "missing roll must not match");
+        Expect(!catalog.Match("Place an item with an Unrevealed Desecrated Modifier").Ok, "help text must not match");
+
+        var layout = new Layout(new(0, 0, 3840, 2160));
+        Expect(layout.Button.Contains(1255, 1520), "Reveal button");
+        for (var i = 0; i < 3; i++) Expect(layout.RowAt(new(1260, 978 + 12 + 80 + i * 160)) == i, $"row {i}");
+        Expect(new Layout(new(1920, 0, 1920, 1080)).Button.Contains(1920 + 627, 760), "scaled Reveal button");
+
+        Expect(layout.Leaves(new(1495, 444)) && layout.Leaves(new(300, 1000)) && layout.Leaves(new(2100, 1000)), "closing the Well");
+        Expect(!layout.Leaves(new(1255, 1520)) && !layout.Leaves(new(1260, 1070)) && !layout.Leaves(new(3000, 1500)) && !layout.Leaves(new(-500, 1000)), "clicks that do not close the Well");
+
+        Expect(layout.MayReroll(new(1255, 700)) && layout.MayReroll(new(1600, 1520)) && layout.MayReroll(new(1739, 1525)) && layout.Reroll.Contains(1739, 1525), "a click that may be the reroll");
+        Expect(!layout.MayReroll(new(1255, 1520)) && !layout.MayReroll(new(1260, 1070)) && !layout.MayReroll(new(1495, 444)) && !layout.MayReroll(new(2100, 1000)), "clicks that cannot be the reroll");
+
+        ModMatch[] Set(string a) => [catalog.Match($"{a}% increased Skill Speed"), catalog.Match("3% increased Cast Speed"), catalog.Match("Gain 1 Rage on Melee Hit")];
+        var session = new Session();
+        Expect(!session.Pick(0), "no pick before a read");
+        for (var slot = 1; slot <= 4; slot++)
+        {
+            Expect(session.Slot == slot && session.Options is null, $"slot {slot}");
+            session.Read(Set((slot + 3).ToString()));
+            Expect(!session.Confirm() && session.Slot == slot, "confirm without a choice changes nothing");
+            session.Pick(0); session.Pick(2);
+            session.Read(Set((slot + 3).ToString()));
+            Expect(session.Confirm(), "confirm");
+            if (slot < 4) Expect(session.Taken[^1] == (slot, "Gain 1 Rage on Melee Hit"), "the last choice counts");
+        }
+        Expect(session.Slot == 1 && session.Taken.Count == 0, "next Heart after reveal 4");
+        ModMatch[] partly = [.. Set("4")[..2], catalog.Match("% increased Skill Speed")];
+        session.Read(partly); session.Pick(2); session.Read(Set("4"));
+        Expect(session.Confirm() && session.Taken is [(1, "Gain 1 Rage on Melee Hit")], "an option read only the second time keeps the choice");
+        session.Read(partly); session.Pick(2);
+        Expect(session.Confirm() && session.Slot == 3, "an unread option still counts as a reveal");
+
+        var reader = new OptionReader(catalog);
+        using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => o.Score < 0.5), "nothing to read");
+        foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
+            Expect(catalog.Match(text).Score < 0.5, "text of the empty Well");
+        // Optional pictures of the title's place, named open-… or closed-….
+        var titles = Path.Combine(folder, "well");
+        foreach (var file in Directory.Exists(titles) ? Directory.GetFiles(titles, "*.png") : [])
+        {
+            using var title = new Bitmap(file);
+            Expect(Task.Run(() => reader.IsWellAsync(title)).Result == Path.GetFileName(file).StartsWith("open"), $"title of the Well: {Path.GetFileName(file)}");
+        }
+        var files = Directory.GetFiles(folder, "*.png").Order().Select(file =>
+        {
+            using var picture = new Bitmap(file);
+            var options = Task.Run(() => reader.ReadAsync(picture)).Result;
+            return new { file = Path.GetFileName(file), options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }).ToArray() };
+        }).ToArray();
+        File.WriteAllText(output, JsonSerializer.Serialize(new { ocr = reader.Language, failures, files }, Program.Json));
+        return failures.Count;
+    }
+
+    /// <summary>Stand-in prices for the drawing checks.</summary>
+    private static Tag[] Sample(IReadOnlyList<ModMatch> options) => options.Select((o, i) => new Tag(i == 2 ? "10 div" : "20c", o.Ok ? o.Text : "not recognized", i == 2, i == 0 ? "does not fit Spell Crit Damage" : i == 2 ? "List at: 9 div · 10 equal from 10 div" : "tied · mod itself worth more", i == 0)).ToArray();
+
+    /// <summary>The whole way without the game: image, text recognition, price side, drawn overlay. taken: "1=text;2=text".</summary>
+    public static int Price(ModCatalog catalog, int slot, string image, string target, string taken)
+    {
+        var layout = new Layout(new(0, 0, 3840, 2160));
+        using var panel = new Bitmap(image);
+        var options = Task.Run(() => new OptionReader(catalog).ReadAsync(panel)).Result;
+        var chosen = taken.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(t => (int.Parse(t[..1]), t[2..])).ToArray();
+        var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var final = new ManualResetEventSlim();
+        PriceAnswer? last = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using (var pricer = new Pricer(background: false))
+        {
+            pricer.Logged += text => log.Enqueue(text);
+            pricer.StatusChanged += text => log.Enqueue(text);
+            pricer.Answered += answer => { last = answer; log.Enqueue($"{clock.ElapsedMilliseconds} ms {JsonSerializer.Serialize(answer, Program.Json)}"); if (answer.Final) final.Set(); };
+            pricer.Ask(1, slot, chosen, options.Select(o => o.Text));
+            final.Wait(TimeSpan.FromSeconds(90));
+        }
+        File.WriteAllLines(target + ".txt", log);
+        if (last is null) return 1;
+        using var screen = new Bitmap(3840, 2160);
+        using var g = Graphics.FromImage(screen);
+        g.Clear(Color.FromArgb(24, 40, 20));
+        g.DrawImage(panel, layout.Options);
+        var (overlay, position) = OverlayWindow.Render(layout, last.Header, last.Tags, pause: last.Pause(DateTimeOffset.Now));
+        using (overlay) g.DrawImage(overlay, position);
+        using var part = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
+        part.Save(target);
+        return last.Final ? 0 : 1;
+    }
+
+    public static int Preview(ModCatalog catalog, string image, string target)
+    {
+        var layout = new Layout(new(0, 0, 3840, 2160));
+        using var panel = new Bitmap(image);
+        using var screen = new Bitmap(3840, 2160);
+        using var g = Graphics.FromImage(screen);
+        g.Clear(Color.FromArgb(24, 40, 20));
+        g.DrawImage(panel, layout.Options);
+        using var region = screen.Clone(layout.Options, screen.PixelFormat);
+        var options = Task.Run(() => new OptionReader(catalog).ReadAsync(region)).Result;
+        var (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4 · Prefix", Sample(options), pause: new PriceAnswer(0, "", [], true, LockedUntil: DateTimeOffset.Now.AddSeconds(372).ToUnixTimeMilliseconds()).Pause(DateTimeOffset.Now));
+        using (overlay) g.DrawImage(overlay, position);
+        using var part = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
+        part.Save(target);
+        g.Clear(Color.FromArgb(24, 40, 20));
+        g.DrawImage(panel, layout.Options);
+        (overlay, position) = OverlayWindow.Render(layout, "Reveal 4/4 · checking your mods", Sample(options), spin: 3);
+        using (overlay) g.DrawImage(overlay, position);
+        using var busy = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
+        busy.Save(Path.ChangeExtension(target, ".busy.png"));
+        g.Clear(Color.FromArgb(24, 40, 20));
+        (overlay, position) = OverlayWindow.Render(layout, "", [], false, new Notice(Text: "Only 3 live searches left").Line(DateTimeOffset.Now));
+        using (overlay) g.DrawImage(overlay, position);
+        using var alone = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
+        alone.Save(Path.ChangeExtension(target, ".notice.png"));
+        g.Clear(Color.FromArgb(24, 40, 20));
+        (overlay, position) = OverlayWindow.Render(layout, "", [], false, "Updating to 0.2.0 · back in a moment");
+        using (overlay) g.DrawImage(overlay, position);
+        using var update = screen.Clone(new(1700, 820, 700, 200), screen.PixelFormat);
+        update.Save(Path.ChangeExtension(target, ".update.png"));
+        g.Clear(Color.FromArgb(24, 40, 20));
+        g.DrawImage(panel, layout.Options);
+        (overlay, position) = OverlayWindow.Render(layout, "Reveal 3/4 · Suffix", [new("1 div", "max 6.1 div: Extra Lightning", true, "tied · matter of taste", Side: "avg 2.3+ div"),
+            new("10c", "max 43 div: Extra Lightning + Rage on Hit", false, Side: "avg 3.4 div"), new("1.1+ div", "max 6.1 div: Extra Lightning", false, "does not fit Extra Chaos", true, "avg 10.4+ div")]);
+        using (overlay) g.DrawImage(overlay, position);
+        using var average = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
+        average.Save(Path.ChangeExtension(target, ".average.png"));
+        g.Clear(Color.Black);
+        (overlay, position) = OverlayWindow.Render(layout, "Final price 1.1 div · Omen: reroll", [new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false)], reroll: true);
+        using (overlay) g.DrawImage(overlay, position);
+        using var reroll = screen.Clone(new(597, 376, 1794, 1371), screen.PixelFormat);
+        reroll.Save(Path.ChangeExtension(target, ".reroll.png"));
+        return 0;
+    }
+
+    /// <summary>Draws the settings window without showing it, and checks which keys are taken.</summary>
+    public static int SettingsWindow(string target)
+    {
+        using var window = new SettingsWindow(new(), _ => true, _ => @"C:\Program Files (x86)\Grinding Gear Games\Path of Exile 2\logs\Client.txt") { StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000), ShowInTaskbar = false };
+        window.Show();
+        Application.DoEvents();
+        using var picture = new Bitmap(window.Width, window.Height);
+        window.DrawToBitmap(picture, new(Point.Empty, window.Size));
+        picture.Save(target);
+        Keys[] good = [Keys.F7, Keys.Control | Keys.R, Keys.Shift | Keys.F9, Keys.Insert], bad = [Keys.R, Keys.Shift | Keys.R, Keys.Escape, Keys.D1, Keys.Enter, Keys.Alt | Keys.F4];
+        var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false);
+        changed.Save();
+        return good.All(k => Settings.Refusal(k) is null) && bad.All(k => Settings.Refusal(k) is not null) && Settings.Load() == changed ? 0 : 1;
+    }
+
+    /// <summary>Finding the game's log, tried out in an empty folder. The result is written to found.txt there.</summary>
+    public static int Places(string folder)
+    {
+        string Install(string name, int minutesAgo)
+        {
+            var log = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, name, "logs")).FullName, "Client.txt");
+            File.WriteAllText(log, "");
+            File.SetLastWriteTimeUtc(log, DateTime.UtcNow.AddMinutes(-minutesAgo));
+            return log;
+        }
+        var older = Install("older", 60);
+        var newer = Install("new er", 5);
+        string[] places = [Path.Combine(folder, "older"), Path.Combine(folder, "missing"), Path.Combine(folder, "new er")];
+        const string steam = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"E:\\\\Spiele\"\n\t}\n}";
+        (string Name, bool Ok)[] results = [
+            ("the most recently used installation wins", GameLog.Newest(places) == newer),
+            ("the user's choice goes first", GameLog.Find(places[0]) == older),
+            ("the folder logs may be chosen too", GameLog.InFolder(Path.Combine(places[0], "logs")) == older),
+            ("nothing found is no error", GameLog.Newest([places[1], ""]) is null),
+            ("Steam libraries on other drives", GameLog.SteamLibraries(steam).SequenceEqual([@"C:\Program Files (x86)\Steam", @"E:\Spiele"])),
+            ("Epic", GameLog.EpicFolder("{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":\"F:\\\\PoE2\"}") == @"F:\PoE2" && GameLog.EpicFolder("{\"DisplayName\":\"Other\",\"InstallLocation\":\"F:\"}") is null)];
+        results = [.. results, .. Update(folder)];
+        File.WriteAllLines(Path.Combine(folder, "found.txt"), results.Select(r => $"{(r.Ok ? "ok" : "FAILED")} {r.Name}").Append($"this computer: {GameLog.Find() ?? "none"}"));
+        return results.All(r => r.Ok) ? 0 : 1;
+    }
+
+    /// <summary>Reading GitHub's answer and changing the files, without a network.</summary>
+    private static (string Name, bool Ok)[] Update(string folder)
+    {
+        const string from = "https://github.com/a/b/releases/download/";
+        var sum = new string('a', 64);
+        string Answer(string tag, string url, string digest) => JsonSerializer.Serialize(new { tag_name = tag, assets = new[] { new { name = "HeartOverlay-9-setup.exe", browser_download_url = url, digest } } });
+        Release? Read(string tag, string url = from + "v9/x.exe", string? digest = null, string? package = "-setup.exe") => Updates.Read(Answer(tag, url, digest ?? "sha256:" + sum), new(1, 2, 0), package, from);
+        string Side(string name, params (string File, string Text)[] files)
+        {
+            var side = Path.Combine(folder, name);
+            foreach (var (file, text) in files) { Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(side, file))!); File.WriteAllText(Path.Combine(side, file), text); }
+            return side;
+        }
+        var fresh = Side("fresh", ("a.txt", "new"), (@"in\b.txt", "new"), ("c.txt", "new"));
+        var old = Side("old", ("a.txt", "old"), (@"in\b.txt", "old"), (@"userdata\keep.txt", "mine"));
+        string[] files = ["a.txt", @"in\b.txt", "c.txt"];
+        bool failed;
+        // A file in use: nothing may change.
+        using (File.Open(Path.Combine(old, @"in\b.txt"), FileMode.Open, FileAccess.Read, FileShare.Read)) failed = !Updates.Swap(fresh, old, files);
+        string Text(string file) => File.ReadAllText(Path.Combine(old, file));
+        var restored = Text("a.txt") == "old" && Text(@"in\b.txt") == "old" && !File.Exists(Path.Combine(old, "c.txt"));
+        var swapped = Updates.Swap(fresh, old, files);
+        return [
+            ("a newer version is offered with its file", Read("v1.3.0") is { Download: from + "v9/x.exe" } found && found.Sha256 == sum && found.Version == new Version(1, 3, 0)),
+            ("the same and older versions are not", Read("v1.2") is null && Read("1.1.9") is null && Read("nightly") is null),
+            ("a file from elsewhere or without a checksum is not installed", Read("v2.0", "https://example.com/x.exe") is { Download: null } && Read("v2.0", digest: "") is { Download: null }),
+            ("a build of one's own only tells", Read("v2.0", package: null) is { Download: null }),
+            ("a failed update leaves the old version", failed && restored),
+            ("an update replaces the files and keeps the user's data", swapped && files.All(f => Text(f) == "new") && Text(@"userdata\keep.txt") == "mine" && Directory.GetFiles(old, "*", SearchOption.AllDirectories).Length == 4)];
+    }
+
+    public static int Show(ModCatalog catalog, string image, string target)
+    {
+        var screen = Screen.AllScreens.FirstOrDefault(s => !s.Primary) ?? Screen.PrimaryScreen!;
+        var layout = new Layout(screen.Bounds);
+        using var panel = new Bitmap(image);
+        using var scaled = new Bitmap(panel, layout.Options.Size);
+        using var game = new Backdrop { Bounds = layout.Options, BackgroundImage = scaled };
+        using var overlay = new OverlayWindow();
+        var front = Native.GetForegroundWindow();
+        game.Show();
+        game.Bounds = layout.Options;
+        Wait(400);
+        using var picture = Native.Photo(layout.Options);
+        var options = Task.Run(() => new OptionReader(catalog).ReadAsync(picture)).Result;
+        overlay.Display(layout, "Reveal 1/4 · Prefix", Sample(options));
+        Wait(300);
+        // Losing and regaining the focus must not lose the picture.
+        overlay.Visible = false;
+        Wait(200);
+        overlay.Visible = true;
+        Wait(1000);
+        var area = Rectangle.Inflate(layout.Options, 40, 60);
+        area.Width += (int)(470 * layout.Scale);
+        using var result = Native.Photo(area);
+        var framed = Enumerable.Range(0, result.Height).Any(y => result.GetPixel(result.Width / 3, y) is { G: > 200, R: < 120, B: < 150 });
+        result.Save(target);
+        var row = layout.Row(1);
+        var clickThrough = Native.WindowFromPoint(new(row.X + 5, row.Y + 5)) == game.Handle;
+        File.WriteAllText(target + ".txt", $"monitor {screen.Bounds}, read {options.Count(o => o.Ok)}/3, click-through {clickThrough}, frame visible {framed}, focus unchanged {front == Native.GetForegroundWindow()}");
+        return framed && clickThrough ? 0 : 1;
+
+        static void Wait(int ms) { var end = Environment.TickCount64 + ms; while (Environment.TickCount64 < end) { Application.DoEvents(); Thread.Sleep(10); } }
+    }
+
+    /// <summary>Stands in for the game window; never takes the focus.</summary>
+    private sealed class Backdrop : Form
+    {
+        public Backdrop() { FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; BackgroundImageLayout = ImageLayout.None; }
+        protected override bool ShowWithoutActivation => true;
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= Native.ExNoActivate | Native.ExToolWindow | Native.ExTopmost; return p; } }
+    }
+}

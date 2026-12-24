@@ -1,0 +1,645 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TradeError } from '../../src/errors.js';
+import { bestCase, expectedBest, expectedValue, listingPrice, livePairs, omenValue } from '../../src/poe2/heart-advice.js';
+import { choose, fit, namesInRules, parseMeta } from '../../src/poe2/heart-fit.js';
+import { buildPool, type PoolMod } from '../../src/poe2/heart-pool.js';
+import { PairTable } from '../../src/poe2/heart-table.js';
+import { money, OverlayService, type Market, type OverlayMessage } from '../../src/poe2/overlay-service.js';
+import { parseRates } from '../../src/poe2/rates.js';
+import { SERVER_PACE_MS } from '../../src/poe2/table-sync.js';
+import { CLOUDFLARE } from '../../src/rate-limit.js';
+
+const entries = JSON.parse(await readFile(new URL('../../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
+const { pool, missing } = buildPool(entries);
+const by = (short: string) => pool.find(m => m.short === short)!;
+const rates = parseRates({ core: { primary: 'divine', rates: { exalted: 300, chaos: 25 } }, lines: [] }, 'Season', '2026-12-24T05:00:00Z');
+const HOUR = 3600000;
+
+async function setup(search: (shorts: string[], stats: any[]) => { total: number; divine: number; mods?: string[] } | TradeError, searchesLeft = 20, longCount = 0, market: Market = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'heart-'));
+  const clock = { now: 1_000 * HOUR }, sent: OverlayMessage[] = [], searches: string[][] = [];
+  const table = new PairTable(join(directory, 'prices.json'), 'Season', pool, () => clock.now);
+  const trade = {
+    status: async () => ({ requestsLeft: { search: searchesLeft, fetch: 40 }, groups: { search: 'p' }, policies: { p: [{ limit: 600, count: longCount, periodMs: 6 * HOUR, resetAt: clock.now + HOUR }] } }),
+    search: async ({ stats }: any, signal?: AbortSignal) => {
+      signal?.throwIfAborted();
+      // Options of reveal 4 are prefixes; for a shared stat the test never relies on the side.
+      const shorts = stats.map((s: any) => pool.find(m => m.statId === s.id)!.short);
+      searches.push(shorts);
+      const found = search(shorts, stats);
+      if (found instanceof TradeError) throw found;
+      return { totalMatches: found.total, listings: Array.from({ length: 10 }, (_, i) => ({ price: { amount: found.divine, currency: 'divine' }, seller: `s${i}`, indexedAt: null, item: { explicitMods: found.mods } })) };
+    },
+  };
+  const service = new OverlayService(trade as any, async () => rates, table, 'Season', entries, message => sent.push(message), () => clock.now, market);
+  const fill = async (a: string, b: string, divine: number | null, at = clock.now) => table.set(by(a), by(b), { at, offers: 100, chaos: divine === null ? null : divine * 25 });
+  return { table, service, sent, searches, clock, fill, path: join(directory, 'prices.json'), done: () => rm(directory, { recursive: true }) };
+}
+const heart17 = [{ slot: 1, text: '25% increased Exposure Effect' }, { slot: 2, text: '6% increased Stun Threshold' }, { slot: 3, text: 'Gain 1 Rage on Melee Hit' }];
+const fourth = ['Gain 12% of Damage as Extra Chaos Damage', '15% increased Mana Cost Efficiency', 'Minions Revive 10% faster'];
+const last = (sent: OverlayMessage[]) => { const m = sent.at(-1)!; assert.equal(m.type, 'prices'); return m as Extract<OverlayMessage, { type: 'prices' }>; };
+
+test('all 70 Heart modifiers exist in the trade catalog, shared stats differ by their roll', () => {
+  assert.deepEqual(missing, []);
+  assert.deepEqual([pool.filter(m => m.side === 'prefix').length, pool.filter(m => m.side === 'suffix').length, new Set(pool.map(m => m.key)).size], [34, 36, 70]);
+  assert.equal(by('Attack Speed').statId, 'desecrated.stat_681332047');
+  assert.equal(by('Cooldown (Prefix)').filter.min, 10);
+  assert.equal(by('Cooldown (Suffix)').filter.max, 9);
+  assert.deepEqual(by('Extra Fire').filter, { id: by('Extra Fire').statId });
+});
+test('expected best of three draws', () => {
+  assert.equal(expectedBest([5, 1, 3]), 5);
+  // Four values, three drawn: the largest is missing in one of four draws.
+  assert.equal(expectedBest([0, 0, 0, 100]), 75);
+  assert.equal(expectedBest([10, 10, 10, 10, 10]), 10);
+});
+test('the value before the last reveal counts what the taken modifiers can still become', async () => {
+  const { table, fill, done } = await setup(() => ({ total: 100, divine: 1 }));
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  const material = expectedValue(table, [by('Exposure'), by('Stun Threshold')], 4), rage = expectedValue(table, [by('Exposure'), by('Rage on Hit')], 4);
+  assert.ok(Math.abs(material - 10) < 1e-6);
+  // Exposure is taken: 33 prefixes left, so Chaos is among three with probability 3/33.
+  assert.ok(Math.abs(rage - (10 + (250 - 10) * 3 / 33)) < 1e-6);
+  await fill('Exposure', 'Extra Chaos', 1);
+  assert.equal(expectedValue(table, [by('Exposure'), by('Extra Chaos')], 5), 25);
+  await done();
+});
+test('reveals 1 to 3 answer from the table without a single search', async () => {
+  const { service, table, sent, searches, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: a.short === 'Rage on Hit' || b.short === 'Rage on Hit' ? 45 : 20 });
+  await service.handle({ type: 'options', id: 7, slot: 3, taken: heart17.slice(0, 2), options: ['Minions have 3% to all Elemental Resistances', 'Gain 1 Rage on Melee Hit', '10% reduced Slowing Potency of Debuffs on You'] });
+  const answer = last(sent);
+  assert.deepEqual([answer.id, answer.final, answer.header, searches.length], [7, true, 'Reveal 3/4 · Suffix', 0]);
+  assert.deepEqual(answer.tags.map(t => t.best), [false, true, false]);
+  assert.deepEqual(answer.tags.map(t => `${t.title} ${t.side}`), ['20c avg 20c', '1.8 div avg 1.8 div', '20c avg 20c']);
+  assert.equal(answer.tags[1]!.detail, 'nothing better known');
+  await done();
+});
+test('an incomplete table gives minimum prices and only a tendency', async () => {
+  const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 7);
+  await fill('Extra Fire', 'Exposure', 2);
+  await service.handle({ type: 'options', id: 1, slot: 1, taken: [], options: ['9% increased Mana Cost Efficiency', '11% increased Skill Effect Duration', '25% increased Exposure Effect'] });
+  const { header, tags } = last(sent);
+  assert.match(header, /^Reveal 1\/4 · Prefix$/);
+  assert.ok(tags.every(t => t.title === '10c' && /^avg .*\+/.test(t.side!)));
+  assert.deepEqual(tags.map(t => t.best), [false, false, true]);
+  assert.deepEqual(tags.map(t => t.detail), ['no prices yet', 'no prices yet', 'max 2 div: Extra Fire']);
+  await done();
+});
+test('reveal 4 of Heart 17: live search finds Rage + Extra Chaos within five searches', async () => {
+  const { service, sent, searches, done } = await setup((shorts, stats) => {
+    if (stats.length === 3) return { total: 0, divine: 0 };
+    return { total: 467, divine: shorts.includes('Rage on Hit') && shorts.includes('Extra Chaos') ? 10 : 1 };
+  });
+  await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: fourth });
+  const { header, tags, final } = last(sent);
+  assert.ok(searches.length <= 5);
+  assert.deepEqual([header, final], ['Reveal 4/4 · final price 10 div', true]);
+  assert.deepEqual(tags[0], { title: '10 div', detail: 'with Rage on Hit · 467 offers', best: true, note: 'List at: 10 div · best rolls at that price', warn: false });
+  // Mana Cost was never priced: only a tendency, no claim that all were compared. Minion Revive fits none of the three, that needs no search.
+  assert.deepEqual(tags.slice(1).map(t => `${t.title} ${t.detail}`), ['10c+ not checked yet', '10c nothing valuable']);
+  await done();
+});
+test('reveal 4 with a known table: one search per clear favourite, then both others with it', async () => {
+  const { service, fill, sent, searches, done } = await setup((_, stats) => stats.length === 3 ? { total: 40, divine: 18 } : { total: 467, divine: 10 });
+  for (const own of ['Exposure', 'Stun Threshold', 'Rage on Hit']) for (const option of ['Extra Chaos', 'Mana Cost', 'Minion Revive']) await fill(option, own, option === 'Extra Chaos' && own === 'Rage on Hit' ? 9 : 1);
+  await service.handle({ type: 'options', id: 3, slot: 4, taken: heart17, options: fourth });
+  const { header, tags } = last(sent);
+  assert.equal(searches.length, 3);
+  assert.equal(header, 'Reveal 4/4 · final price 18 div');
+  assert.deepEqual(tags.map(t => t.best), [true, false, false]);
+  assert.match(tags[0]!.detail, /^with Rage on Hit \+ (Exposure|Stun Threshold) · 40 offers$/);
+  assert.match(tags[1]!.detail, / · 1 min old$/);
+  await done();
+});
+test('three modifiers together are checked even after three pairs (Heart 18)', async () => {
+  const { service, fill, sent, searches, done } = await setup((_, stats) => stats.length === 3 ? { total: 39, divine: 1 } : { total: 500, divine: 0.6 });
+  await fill('Lucky Lightning', 'Energy Shield', 0.6);
+  await service.handle({ type: 'options', id: 3, slot: 4,
+    taken: [{ slot: 1, text: '52% increased Energy Shield from Equipped Body Armour' }, { slot: 2, text: '9% increased Critical Damage Bonus' }, { slot: 3, text: '3% increased Cooldown Recovery Rate' }],
+    options: ['12% increased speed of Recoup Effects', '20% increased Culling Strike Threshold', '15% chance for Lightning Damage with Hits to be Lucky'] });
+  const { header, tags } = last(sent);
+  assert.deepEqual(searches.map(s => s.length), [2, 2, 2, 3]);
+  assert.equal(header, 'Reveal 4/4 · final price 1 div');
+  assert.ok(tags[2]!.best);
+  await done();
+});
+test('the price to ask: undercut rolls that are as good, keep the value for better ones', () => {
+  const own = [10, 1, 10], offer = (div: number, ...rolls: number[]) => ({ chaos: div * 23.57, rolls });
+  const ask = (div: number, ...offers: ReturnType<typeof offer>[]) => { const l = listingPrice(div * 23.57, 23.57, own, offers); return l.reforge ? 'reforge' : `${l.amount} ${l.currency} ${l.rivals}`; };
+  // Heart 19, 24 Dec 2026: four offers at 8 divine with rolls at least as good.
+  assert.equal(ask(8, offer(8, 10, 1, 11), offer(8, 12, 2, 10), offer(8, 12, 1, 12), offer(8, 10, 1, 12), offer(9, 12, 1, 12)), '7 div 4');
+  assert.equal(ask(8, offer(8, 9, 1, 15), offer(9, 12, 1, 12)), '8 div 0');
+  assert.deepEqual([18, 10, 6].map(d => ask(d, offer(d, 10, 1, 10))), ['16 div 1', '9 div 1', '5 div 1']);
+  assert.deepEqual([5, 3, 1.2].map(d => ask(d, offer(d, 10, 1, 10))), ['105 c 1', '65 c 1', '25 c 1']);
+  assert.deepEqual([3, 1.5, 0.8].map(d => ask(d)), ['3 div 0', '35 c 0', 'reforge']);
+});
+test('Heart 19, fourth reveal: shows the value and what to ask', async () => {
+  const { service, fill, sent, done } = await setup((_, stats) => ({ total: 84, divine: stats.length === 3 ? 8 : 5, mods: ['Gain 12% of Damage as Extra [Cold] Damage', '11% increased [Cooldown] Recovery Rate', 'Gain 1 [Rage] on [Melee] Hit'] }));
+  await fill('Extra Cold', 'Cooldown (Prefix)', 5);
+  await service.handle({ type: 'options', id: 3, slot: 4, taken: [{ slot: 1, text: '10% increased Cooldown Recovery Rate' }, { slot: 2, text: 'Gain 1 Rage on Melee Hit' }, { slot: 3, text: 'Gain 1 Rage when Hit by an Enemy' }],
+    options: ['42% Surpassing chance to Pierce a target', 'Gain 10% of Damage as Extra Cold Damage', 'Recover 2% of maximum Life on Killing a Poisoned Enemy'] });
+  const { header, tags } = last(sent);
+  assert.equal(header, 'Reveal 4/4 · final price 8 div');
+  assert.deepEqual([tags[1]!.title, tags[1]!.note, tags[1]!.best], ['8 div', 'List at: 7 div · 10 equal from 8 div', true]);
+  await done();
+});
+const heart21 = [{ slot: 1, text: 'Gain 9% of Damage as Extra Chaos Damage' }, { slot: 2, text: 'Gain 1 Rage on Melee Hit' }, { slot: 3, text: 'Recover 1% of maximum Life on Kill' }];
+const third21 = ['Recover 1% of maximum Life on Kill', '7% increased Stun Buildup', '2% increased Cast Speed'], junk = ['13% increased speed of Recoup Effects', '16% increased Culling Strike Threshold', 'Minions Revive 5% faster'];
+const market21 = (shorts: string[]) => shorts.some(s => /Stun Buildup|Cast Speed|Recoup|Culling|Revive/.test(s)) ? { total: 8, divine: 14 } : { total: 47, divine: shorts.length === 3 ? 13 : 9 };
+test('Heart 21: reveal 3 checks three modifiers together, reveal 4 keeps their value', async () => {
+  const { service, fill, sent, searches, done } = await setup(market21);
+  await fill('Extra Chaos', 'Rage on Hit', 9);
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: heart21.slice(0, 2), options: third21 });
+  const three = last(sent);
+  assert.equal(searches.length, 3);
+  assert.deepEqual(three.tags.map(t => [t.title.replace('+', ''), t.best]), [['13 div', true], ['9 div', false], ['9 div', false]]);
+  assert.match(three.tags[0]!.detail, /^with Extra Chaos \+ Rage on Hit · 47 offers$/);
+  assert.equal(three.tags[1]!.detail, 'three mods: only 8 offers');
+  await service.handle({ type: 'options', id: 2, slot: 4, taken: heart21, options: junk });
+  const four = last(sent), best = four.tags.find(t => t.best)!;
+  assert.deepEqual([four.final, four.header, searches.length], [true, 'Reveal 4/4 · final price 13 div', 6]);
+  assert.deepEqual([best.title, best.detail], ['13 div', 'even without this mod · 47 offers']);
+  assert.match(best.note!, /^List at: 13 div/);
+  await done();
+});
+test('Heart 21 after a restart: the taken modifiers are searched again, never reforged', async () => {
+  const { service, fill, sent, searches, done } = await setup(market21);
+  await fill('Extra Chaos', 'Rage on Hit', 9);
+  await service.handle({ type: 'options', id: 2, slot: 4, taken: heart21, options: junk });
+  assert.deepEqual([last(sent).header, searches.length], ['Reveal 4/4 · final price 13 div', 5]);
+  await done();
+});
+test('without room in the quota reveal 3 stays with the table', async () => {
+  const { service, fill, sent, searches, done } = await setup(market21, 6);
+  await fill('Extra Chaos', 'Rage on Hit', 9);
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: heart21.slice(0, 2), options: third21 });
+  assert.deepEqual([last(sent).final, searches.length], [true, 0]);
+  await done();
+});
+test('Heart 21, omen: prices for three modifiers show what the pairs hide', async () => {
+  let cost = 62;
+  const { service, table, fill, sent, clock, searches, done } = await setup(market21, 20, 0, { omen: async () => cost });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  await fill('Extra Chaos', 'Rage on Hit', 9); await fill('Extra Chaos', 'Extra Lightning', 6);
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: heart21.slice(0, 2), options: third21 });
+  const ask = async () => { await service.handle({ type: 'omen', id: 2, taken: heart21 }); return last(sent).tags[0]!; };
+  let answer = await ask();
+  assert.deepEqual([answer.title, answer.detail], ['Omen: no', 'adds about 0c, costs 2.5 div']);
+  assert.match(answer.note!, /^uncertain/);
+  for (const mods of table.triples(25)) {
+    const other = mods.find(m => m.side === 'prefix' && m.short !== 'Extra Chaos')!.short;
+    await table.store(mods, { at: clock.now, offers: 100, chaos: 25 * (other === 'Extra Lightning' ? 45 : other === 'Skill Speed' ? 16 : 10) });
+  }
+  answer = await ask();
+  // 13 + 32 * 3/33 + 3 * 0.085 = 16.2 divine on average, 18.8 with a second try.
+  assert.deepEqual([answer.title, answer.detail, answer.note], ['Omen: no', 'adds about 2.6 div, costs 2.5 div', 'close · Heart average 16 div']);
+  cost = 50;
+  answer = await ask();
+  assert.deepEqual([answer.title, answer.note, searches.length], ['Omen: yes', 'Heart average 16 div', 6]);
+  await done();
+});
+const heart25 = [{ slot: 1, text: 'Gain 15% of Damage as Extra Lightning Damage' }, { slot: 2, text: 'Recover 1% of maximum Mana on Kill' }, { slot: 3, text: 'Gain 1 Rage on Melee Hit' }];
+const market25 = (shorts: string[]) => ({ total: 28, divine: shorts.includes('Extra Chaos') ? 65 : 18 });
+async function table25(left = 20) {
+  const all = await setup(market25, left, 0, { omen: async () => 60 }), { table, fill, clock } = all;
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 20 });
+  await fill('Extra Chaos', 'Rage on Hit', 9); await fill('Extra Chaos', 'Extra Lightning', 6); await fill('Extra Lightning', 'Extra Cold', 12);
+  return all;
+}
+test('Heart 25, omen: missing prices for three modifiers are looked up first and turn the advice', async () => {
+  const { service, table, sent, searches, done } = await table25();
+  await service.handle({ type: 'omen', id: 1, taken: heart25 });
+  // Only what a fourth prefix can still make of this Heart, the most valuable known pair first.
+  assert.deepEqual(searches.map(s => [...s].sort()), [['Extra Cold', 'Extra Lightning', 'Rage on Hit'], ['Extra Chaos', 'Extra Lightning', 'Rage on Hit']]);
+  assert.deepEqual([sent.at(-2)!.type === 'prices' && (sent.at(-2) as any).final, (sent.at(-2) as any).tags, last(sent).final, last(sent).tags[0]!.title], [false, [], true, 'Omen: yes']);
+  assert.equal(table.getTriple(['Extra Chaos', 'Extra Lightning', 'Rage on Hit'].map(by))!.offers, 28);
+  // Known now: the next question costs nothing.
+  await service.handle({ type: 'omen', id: 2, taken: heart25 });
+  assert.equal(searches.length, 2);
+  await done();
+});
+test('a refused search still gives the omen advice, and a reveal in between drops it', async () => {
+  const refused = await table25();
+  (refused.service as any).lookUp = async () => { throw new TradeError('UPSTREAM_RATE_LIMIT', 'refused', 600); };
+  await refused.service.handle({ type: 'omen', id: 1, taken: heart25 });
+  assert.deepEqual([last(refused.sent).final, last(refused.sent).tags[0]!.title], [true, 'Omen: no']);
+  assert.match(last(refused.sent).tags[0]!.note!, /uncertain/);
+  await refused.done();
+  const left = await table25();
+  (left.service as any).lookUp = async () => { await left.service.handle({ type: 'busy' }); return { offers: 28, chaos: 1500, rivals: [] }; };
+  await left.service.handle({ type: 'omen', id: 1, taken: heart25 });
+  assert.equal(last(left.sent).final, false);
+  await left.done();
+});
+test('without room in the quota the omen stays with the table and says so', async () => {
+  const { service, sent, searches, done } = await table25(7);
+  await service.handle({ type: 'omen', id: 1, taken: heart25 });
+  assert.deepEqual([searches.length, last(sent).final, last(sent).tags[0]!.title], [0, true, 'Omen: no']);
+  assert.match(last(sent).tags[0]!.note!, /uncertain/);
+  await done();
+});
+test('Heart 21, fourth reveal: on a tie the widely used modifier beats a slightly dearer niche one', async () => {
+  const { table, fill, done } = await setup(() => ({ total: 0, divine: 0 }));
+  for (const [other, ice, cost, regen] of [['Extra Fire', 0.98, 0.99, 0.98], ['Extra Lightning', 0.98, 0.8, 0.8], ['Extra Cold', 1, 0.8, 0.98], ['Extra Chaos', 0.98, 0.99, 0.88], ['Skill Speed', 0.76, 0.6, 0.8]] as const) {
+    await fill('Ice Crystal', other, ice); await fill('Mana Cost', other, cost); await fill('Mana Regen (Moving)', other, regen);
+  }
+  const options = ['Ice Crystal', 'Mana Cost', 'Mana Regen (Moving)'].map(s => ({ mod: by(s), chaos: 306 })), taken = ['Extra Chaos', 'Rage on Hit', 'Life on Kill'].map(by);
+  assert.equal(choose(table, options, taken, 4, null).index, 1);
+  await fill('Ice Crystal', 'Extra Cold', 10);
+  assert.equal(choose(table, options, taken, 4, null).index, 0);
+  await done();
+});
+test('third reveal: on a tie the suffix fits the prefix the Heart hopes for', async () => {
+  const { table, fill, done } = await setup(() => ({ total: 0, divine: 0 }));
+  await fill('Skill Duration (Prefix)', 'Recoup Speed', 10);
+  for (const other of ['Extra Fire', 'Extra Cold']) { await fill('Slowing Potency', other, 1.1); await fill('Life Recoup', other, 0.9); await fill('Debuff Expiry', other, 0.9); }
+  const options = ['Debuff Expiry', 'Life Recoup', 'Slowing Potency'].map(s => ({ mod: by(s), chaos: 40 })), taken = ['Skill Duration (Prefix)', 'Movement Speed'].map(by);
+  assert.deepEqual(choose(table, options, taken, 3, null), { index: 1, reason: 'hope', hope: by('Recoup Speed') });
+  // Without that chance the dearer modifier wins as before.
+  await fill('Skill Duration (Prefix)', 'Recoup Speed', 1);
+  assert.equal(choose(table, options, taken, 3, null).index, 2);
+  await done();
+});
+const heart24 = { type: 'options' as const, id: 1, slot: 2, taken: [{ slot: 1, text: '52% increased Ice Crystal Life' }],
+  options: ['6% increased chance to inflict Ailments', '9% increased Life Regeneration rate', 'Recover 1% of maximum Life on Kill'] };
+test('Heart 24, second reveal: missing prices are looked up once and can turn the advice', async () => {
+  const { service, table, fill, sent, searches, clock, done } = await setup(shorts => ({ total: 100, divine: shorts.includes('Life Regen') ? 12 : 1 }));
+  await fill('Extra Chaos', 'Rage on Hit', 9); await fill('Extra Fire', 'Extra Lightning', 2);
+  for (const other of ['Extra Chaos', 'Extra Fire', 'Extra Cold']) await fill('Life on Kill', other, 1);
+  await service.handle(heart24);
+  // The prefix with the most valuable known pair first; Life on Kill has enough prices.
+  assert.deepEqual(searches, [['Ailment Chance', 'Extra Chaos'], ['Life Regen', 'Extra Chaos']]);
+  assert.deepEqual([last(sent).final, last(sent).tags.map(t => t.best)], [true, [false, true, false]]);
+  assert.equal(table.get(by('Life Regen'), by('Extra Chaos'))!.chaos, 300);
+  // The gaps that are left are the server's business.
+  await service.handle({ type: 'done' });
+  clock.now += 16 * 60000;
+  await service.step();
+  assert.equal(searches.length, 2);
+  await done();
+});
+test('Heart 25, second reveal: a price below 1 divine that was just found is shown', async () => {
+  const { service, fill, sent, searches, done } = await setup(shorts => ({ total: 100, divine: shorts.includes('Mana on Kill') ? 1 : 0.6 }));
+  await fill('Extra Lightning', 'Extra Fire', 19);
+  await service.handle({ type: 'options', id: 1, slot: 2, taken: [{ slot: 1, text: 'Gain 15% of Damage as Extra Lightning Damage' }],
+    options: ['8% increased Mana Regeneration Rate', '4% increased Skill Effect Duration', 'Recover 1% of maximum Mana on Kill'] });
+  assert.equal(searches.length, 3);
+  assert.deepEqual(last(sent).tags.map(t => `${t.title} | ${t.detail}`), ['15c | max 19 div: Extra Fire', '15c | max 19 div: Extra Fire', '1 div | max 19 div: Extra Fire']);
+  await done();
+});
+test('the best case names what the Heart still needs and leaves out what no longer fits', async () => {
+  const { table, fill, clock, done } = await setup(() => ({ total: 0, divine: 0 }));
+  await fill('Extra Chaos', 'Rage on Hit', 9); await fill('Extra Chaos', 'Extra Lightning', 6); await fill('Extra Chaos', 'Cooldown (Suffix)', 1);
+  await table.store(['Extra Chaos', 'Extra Lightning', 'Rage on Hit'].map(by), { at: clock.now, offers: 28, chaos: 65 * 25 });
+  const top = (known: string[], next: number) => { const b = bestCase(table, known.map(by), next, 25); return b && [b.chaos / 25, b.missing.map(m => m.short).sort(), b.now && b.now / 25]; };
+  assert.deepEqual(top(['Extra Chaos'], 2), [65, ['Extra Lightning', 'Rage on Hit'], null]);
+  // After reveal 3 no suffix comes any more, only one prefix.
+  assert.deepEqual(top(['Extra Chaos', 'Cooldown (Suffix)', 'Attack Speed'], 4), [6, ['Extra Lightning'], 1]);
+  assert.deepEqual(top(['Extra Chaos', 'Cooldown (Suffix)', 'Rage on Hit'], 4), [65, ['Extra Lightning'], 9]);
+  // Two prefixes cannot come together, and a pair of two others is no merit of this Heart.
+  assert.deepEqual(top(['Mana Regen', 'Rage on Hit'], 3), [9, ['Extra Chaos'], null]);
+  assert.equal(top(['Mana Regen'], 3), null);
+  await done();
+});
+test('missing prices are not looked up at the cost of reveals 3 and 4, and a confirm stops the search', async () => {
+  const low = await setup(() => ({ total: 100, divine: 1 }), 8);
+  await low.service.handle(heart24);
+  assert.equal(low.searches.length, 1);
+  await low.done();
+  let confirm = async () => {};
+  const { service, searches, done } = await setup(() => { void confirm(); return { total: 100, divine: 1 }; });
+  confirm = () => service.handle({ type: 'busy' });
+  await service.handle(heart24);
+  assert.equal(searches.length, 1);
+  await done();
+});
+test('a refused live search keeps the table prices and says so', async () => {
+  const { service, fill, sent, done } = await setup(() => new TradeError('UPSTREAM_RATE_LIMIT', 'limit', 600));
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  await service.handle({ type: 'options', id: 4, slot: 4, taken: heart17, options: fourth });
+  const { header, tags, final } = last(sent);
+  assert.deepEqual([header, final], ['Reveal 4/4 · not all checked live', true]);
+  assert.match(tags[0]!.detail, / min old$/);
+  await done();
+});
+test('after a pause the reveal still on the screen is priced again by itself, a left one is not', async () => {
+  let refused = true;
+  const { service, fill, sent, searches, clock, done } = await setup(() => refused ? new TradeError('UPSTREAM_RATE_LIMIT', 'limit', 600) : { total: 100, divine: 12 });
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  const reveal = () => service.handle({ type: 'options', id: 4, slot: 4, taken: heart17, options: fourth });
+  await reveal();
+  assert.deepEqual([last(sent).lockedUntil, last(sent).resumes, searches.length], [clock.now + 600000, true, 1]);
+  clock.now += 9 * 60000;
+  await service.resume();
+  // The table leaves the first searches after the pause to the reveal.
+  await service.step();
+  assert.equal(searches.length, 1);
+  refused = false;
+  clock.now += 60000;
+  await service.resume();
+  const { id, header, lockedUntil, final } = last(sent);
+  assert.deepEqual([id, header, lockedUntil, final], [4, 'Reveal 4/4 · final price 12 div', undefined, true]);
+  const count = searches.length;
+  await service.resume();
+  assert.equal(searches.length, count);
+  // Closed or confirmed meanwhile: nothing is searched any more.
+  refused = true;
+  await reveal(); await service.handle({ type: 'done' });
+  clock.now += 11 * 60000;
+  const before = searches.length;
+  await service.resume();
+  assert.equal(searches.length, before);
+  // Refused again and again: three more tries, then the user decides.
+  await reveal();
+  for (let i = 0; i < 5; i++) { clock.now += 11 * 60000; await service.resume(); }
+  assert.deepEqual([searches.length, last(sent).resumes], [before + 4, false]);
+  await done();
+});
+test('at the Well a pause or too few searches are announced before the first reveal', async () => {
+  const { service, sent, clock, searches, done } = await setup(() => ({ total: 100, divine: 1 }));
+  const state = { requestsLeft: { search: 20, fetch: 40 }, retryAfterSecondsByEndpoint: { search: 0, fetch: 0 }, blockedUntil: null as string | null };
+  (service as any).service.status = async () => state;
+  const notices = () => sent.filter(m => m.type === 'notice').map(({ type: _, ...rest }: any) => rest);
+  await service.notice(true);
+  assert.deepEqual(notices(), []);
+  state.retryAfterSecondsByEndpoint.search = 200; state.requestsLeft.search = 0;
+  state.blockedUntil = '2026-12-24T16:37:35Z';
+  await service.notice(false);
+  assert.deepEqual(notices(), []);
+  await service.notice(true); await service.notice(true);
+  assert.deepEqual(notices(), [{ lockedUntil: clock.now + 200000 }]);
+  // The own short break is no lock.
+  state.blockedUntil = null; state.retryAfterSecondsByEndpoint.search = 90;
+  await service.notice(true);
+  assert.deepEqual(notices().pop(), { lockedUntil: clock.now + 90000, rest: true });
+  state.retryAfterSecondsByEndpoint.search = 0; state.requestsLeft.search = 3;
+  await service.notice(true);
+  state.requestsLeft.search = 20;
+  await service.notice(true);
+  assert.deepEqual([notices().slice(2), searches.length], [[{ text: 'Only 3 live searches left' }, {}], 0]);
+  await done();
+});
+test('an older answer never overwrites a newer reveal', async () => {
+  const { service, sent, done } = await setup(() => ({ total: 100, divine: 1 }));
+  const first = service.handle({ type: 'options', id: 5, slot: 4, taken: heart17, options: fourth });
+  await service.handle({ type: 'done' });
+  await first;
+  assert.equal(sent.filter(m => m.type === 'prices' && m.final).length, 0);
+  await done();
+});
+/** The table is only filled on the server: same service, with a pace. */
+const onServer = ({ service, table, clock }: Awaited<ReturnType<typeof setup>>) => new OverlayService((service as any).service, async () => rates, table, 'Season', entries, () => {}, () => clock.now, {}, SERVER_PACE_MS);
+test('the server fills the most promising pairs first, the overlay itself never does', async () => {
+  const all = await setup(() => ({ total: 100, divine: 3 })), { service, table, searches, clock, path, done } = all, server = onServer(all);
+  for (let i = 0; i < 3; i++) { await service.step(); clock.now += HOUR; }
+  assert.equal(searches.length, 0);
+  assert.equal(await server.step(), SERVER_PACE_MS);
+  const known = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(Object.values(known.pairs), [{ at: clock.now, offers: 100, chaos: 75 }]);
+  await server.step();
+  assert.equal(searches.length, 2);
+  // Another process sees the same file; a new league starts empty.
+  const same = new PairTable(path, 'Season', pool, () => clock.now), next = new PairTable(path, 'Next', pool, () => clock.now);
+  await same.load(); await next.load();
+  assert.deepEqual([same.progress().known, next.progress().known, table.progress().known], [2, 0, 2]);
+  await done();
+});
+test('the server slows down near the six-hour limit and only probes beyond that', async () => {
+  const all = await setup(() => ({ total: 100, divine: 3 }), 20, 510), server = onServer(all);
+  await server.step();
+  assert.equal(await server.step(), 60000);
+  assert.equal(all.searches.length, 1);
+  all.clock.now += 21 * 60000;
+  await server.step();
+  assert.equal(all.searches.length, 2);
+  await all.done();
+});
+test('with prices missing, the modifier in most demand is marked as a tendency', async () => {
+  const { service, fill, sent, done } = await setup(() => ({ total: 0, divine: 0 }));
+  await fill('Energy Shield', 'Extra Chaos', 5);
+  const ask = async (options: string[]) => {
+    await service.handle({ type: 'options', id: 1, slot: 2, taken: [{ slot: 1, text: '52% increased Energy Shield from Equipped Body Armour' }], options });
+    return last(sent).tags;
+  };
+  const tags = await ask(['6% increased Flask Effect Duration', '9% increased Critical Damage Bonus', '4% increased Flask Charges gained']);
+  assert.deepEqual(tags.map(t => t.best), [false, true, false]);
+  assert.equal(tags[1]!.note, 'tied · mod itself worth more');
+  await done();
+});
+test('modifiers fit or clash by build and theme', () => {
+  assert.deepEqual(namesInRules.filter(name => !pool.some(m => m.short === name)), []);
+  const score = (a: string, ...taken: string[]) => fit(by(a), taken.map(by)).score;
+  assert.deepEqual([score('Minion Speed', 'Crit Damage'), score('Cast Speed', 'Rage on Hit'), score('Spell Crit', 'Crit Damage'), score('Cooldown (Suffix)', 'Crit Damage'), score('ES to Stun', 'Energy Shield')], [-2, -2, 1, 0, 1]);
+  const meta = parseMeta({ leagueBuilds: [{ leagueName: 'Season', statistics: [{ class: 'Titan', percentage: 60 }, { class: 'Infernalist', percentage: 20 }, { class: 'Infiltrator', percentage: 9 }] }] }, 'Season')!;
+  assert.deepEqual(meta, { attack: 0.75, spell: 0, minion: 0.25 });
+  assert.equal(parseMeta({ leagueBuilds: [] }, 'Season'), null);
+  const table = { pool, get: () => undefined }, pick = (names: string[], values: number[], taken: string[], slot = 2) => choose(table, names.map((n, i) => ({ mod: by(n), chaos: values[i]! })), taken.map(by), slot, meta);
+  assert.deepEqual(pick(['Minion Speed', 'Attack Speed', 'Cast Speed'], [30, 30, 30], []), { index: 1, reason: 'meta' });
+  assert.deepEqual(pick(['Minion Speed', 'Flask Duration', 'Spell Crit'], [31, 30, 30], ['Crit Damage']), { index: 2, reason: 'fit' });
+  assert.deepEqual(pick(['Flask Duration', 'Crit Damage', 'Flask Charges'], [30, 30, 30], []), { index: 1, reason: 'price' });
+  // A clash costs a fifth before reveal 4; a clearly higher value and a real final price still win.
+  assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [30, 25, 10], ['Crit Damage']), { index: 1, reason: 'fit' });
+  assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [60, 25, 10], ['Crit Damage']), { index: 0, reason: '' });
+  assert.deepEqual(pick(['Minion Revive', 'Culling', 'Recoup Speed'], [30, 25, 10], ['Crit Damage'], 4), { index: 0, reason: '' });
+});
+test('Heart 18, third reveal: Cooldown wins, Minion Speed clashes with Crit Damage', async () => {
+  const { service, fill, sent, done } = await setup(() => ({ total: 0, divine: 0 }));
+  await fill('Energy Shield', 'Extra Chaos', 5);
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: [{ slot: 1, text: '52% increased Energy Shield from Equipped Body Armour' }, { slot: 2, text: '9% increased Critical Damage Bonus' }],
+    options: ['3% increased Cooldown Recovery Rate', '8% increased Flask Effect Duration', 'Minions have 3% increased Attack and Cast Speed'] });
+  const { tags } = last(sent);
+  assert.deepEqual(tags.map(t => t.best), [true, false, false]);
+  assert.deepEqual([tags[0]!.note, tags[2]!.note, tags[2]!.warn], ['tied · mod itself worth more', 'does not fit Crit Damage', true]);
+  await done();
+});
+test('the omen is advised only when it brings more than it costs, and rerolls once', async () => {
+  let cost: number | null = 58;
+  const { service, sent, fill, searches, done } = await setup(() => ({ total: 100, divine: 0.4 }), 20, 0, { omen: async () => cost });
+  const ask = async () => { await service.handle({ type: 'omen', id: 1, taken: heart17 }); return last(sent); };
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  let answer = await ask();
+  // 3 of 33 draws show Chaos (250c): 31.8c on average, 50.5c with a second try.
+  assert.deepEqual([answer.omen, answer.tags.length, answer.tags[0]!.title, answer.tags[0]!.detail], [true, 1, 'Omen: no', 'adds about 20c, costs 2.3 div']);
+  assert.match(answer.tags[0]!.note!, /^uncertain · Heart average 1.3 div$/);
+  cost = 10;
+  answer = await ask();
+  assert.deepEqual([answer.tags[0]!.title, answer.tags[0]!.best, searches.length], ['Omen: yes', true, 1]);
+  await service.handle({ type: 'done' });
+  const reveal = async (options: string[]) => { await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options }); return last(sent).header; };
+  const poor = ['12% increased speed of Recoup Effects', '20% increased Culling Strike Threshold', 'Minions Revive 10% faster'];
+  assert.equal(await reveal(poor), 'Final price 10c · Omen: reroll');
+  assert.equal(await reveal(poor), 'Final price 10c · Omen: reroll');
+  // The button gets the frame, no option does; the second set has no such button left.
+  assert.deepEqual([last(sent).reroll, last(sent).tags.some(t => t.best)], [true, false]);
+  assert.equal(await reveal([...poor].reverse()), 'Reveal 4/4 · final price 10c');
+  assert.deepEqual([last(sent).reroll, last(sent).tags.filter(t => t.best).length], [undefined, 1]);
+  cost = null;
+  assert.equal((await ask()).tags[0]!.title, 'Omen: ?');
+  await done();
+});
+test('an option that was not read does not hold back the others', async () => {
+  const { service, fill, sent, done } = await setup(() => ({ total: 0, divine: 0 }));
+  await fill('Extra Fire', 'Extra Chaos', 3);
+  await service.handle({ type: 'options', id: 1, slot: 1, taken: [], options: ['Gain 12% of Damage as Extra Fire Damage', 'increased Energy Shield from Equipped Body', 'Gain 12% of Damage as Extra Chaos Damage'] });
+  const { tags } = last(sent);
+  assert.equal(tags[1]!.title, '?');
+  assert.match(tags[0]!.title, /c|div/);
+  assert.ok(tags.every(t => !t.best));
+  await done();
+});
+test('a server or network error does not slow the table down', async () => {
+  for (const error of [new TradeError('UPSTREAM_HTTP_ERROR', 'HTTP 502', undefined, 502), new TradeError('NETWORK_ERROR', 'offline')]) {
+    const all = await setup(() => error), server = onServer(all);
+    assert.equal(await server.step(), 300000);
+    assert.equal((server as any).pace, SERVER_PACE_MS);
+    await all.done();
+  }
+});
+test('valuable pairs are refreshed after hours, cheap ones after days', async () => {
+  const { table, fill, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  // A valuable pair with a suffix is searched with every strong prefix first.
+  let three = 0;
+  for (let mods = table.next(25); mods; mods = table.next(25)) {
+    assert.ok(mods.length === 3 && mods.includes(by('Extra Chaos')) && mods.includes(by('Rage on Hit')));
+    await table.store(mods, { at: clock.now, offers: 100, chaos: 10 });
+    three++;
+  }
+  assert.deepEqual([three, table.tripleProgress(25)], [14, { known: 14, wanted: 14 }]);
+  clock.now += 5 * HOUR;
+  assert.deepEqual(table.next(25)!.map(m => m.short).sort(), ['Extra Chaos', 'Rage on Hit']);
+  await done();
+});
+test('a damaged price file starts over instead of blocking the overlay', async () => {
+  const { path, done } = await setup(() => ({ total: 100, divine: 1 }));
+  await writeFile(path, '{"version":1,');
+  const table = new PairTable(path, 'Season', pool);
+  await table.load();
+  assert.equal(table.progress().known, 0);
+  await done();
+});
+test('a clear favourite needs one live pair, equal chances use the limit', () => {
+  const options = [by('Extra Chaos'), by('Mana Cost')], taken = [by('Exposure'), by('Rage on Hit')];
+  const table = (value: (a: PoolMod, b: PoolMod) => number) => ({ pool, get: (a: PoolMod, b: PoolMod) => ({ at: 0, offers: 100, chaos: value(a, b) }) });
+  assert.equal(livePairs(table((a, b) => a.short === 'Extra Chaos' && b.short === 'Rage on Hit' ? 250 : 25), taken, options, 3).length, 1);
+  assert.equal(livePairs(table(() => 25), taken, options, 3).length, 3);
+});
+test('amounts read like prices', () => {
+  assert.deepEqual([money(15, 25), money(24, 25), money(62, 25), money(75, 25), money(251, 25)], ['15c', '1 div', '2.5 div', '3 div', '10 div']);
+});
+test('Heart 27: strong prefixes are searched with every wanted suffix and then decide between suffixes', async () => {
+  const { service, table, fill, sent, searches, clock, done } = await setup(() => ({ total: 100, divine: 1 }), 20, 0, { omen: async () => 60 });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 20 });
+  await fill('Extra Chaos', 'Extra Lightning', 6); await fill('Extra Lightning', 'Extra Cold', 12); await fill('Extra Chaos', 'Extra Cold', 3);
+  const suffixes = pool.filter(m => m.side === 'suffix' && m.tier >= 2).length, value = (slot3: string) => expectedValue(table, [by('Extra Chaos'), by('Cooldown (Suffix)'), by(slot3)], 4, table.settledTriples(25));
+  assert.deepEqual(table.tripleProgress(25), { known: 0, wanted: 2 * suffixes });
+  // The more valuable prefixes are completed first.
+  const order: string[][] = [];
+  for (let mods = table.next(25); mods; mods = table.next(25)) {
+    order.push(mods.map(m => m.short));
+    const speed = mods.includes(by('Attack Speed'));
+    // One suffix alone known must not win over the others.
+    if (order.length > suffixes) assert.equal(value('Attack Speed'), value('Max Cold Res'));
+    await table.store(mods, { at: clock.now, offers: 100, chaos: 25 * (speed ? 14 : 6) });
+  }
+  assert.equal(order.length, 2 * suffixes);
+  assert.ok(order.slice(0, suffixes).every(o => o.includes('Extra Cold')) && order.slice(suffixes).every(o => o.includes('Extra Chaos')));
+  // The Cooldown suffix rules out its prefix. Extra Lightning is among three of the other 32 with probability 3/32: 8 divine more with Attack Speed.
+  assert.ok(Math.abs(value('Attack Speed') - value('Max Cold Res') - 8 * 25 * 3 / 32) < 1e-6);
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: [{ slot: 1, text: 'Gain 8% of Damage as Extra Chaos Damage' }, { slot: 2, text: '3% increased Cooldown Recovery Rate' }],
+    options: ['+1% to Maximum Cold Resistance', '3% increased Attack Speed', '6% increased Stun Threshold'] });
+  const tags = last(sent).tags;
+  assert.deepEqual([tags.map(t => t.best), tags[1]!.detail, searches.length], [[false, true, false], 'max 14 div: Extra Lightning', 0]);
+  // Valuable prices for three stay for twelve hours, those of pairs for four.
+  clock.now += 5 * HOUR;
+  assert.equal(table.next(25)!.length, 2);
+  await done();
+});
+test('before the omen only suffixes with a value of their own are looked up live', async () => {
+  const { service, table, fill, searches, clock, done } = await setup(() => ({ total: 100, divine: 1 }), 20, 0, { omen: async () => 60 });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 20 });
+  await fill('Extra Chaos', 'Extra Lightning', 6);
+  await service.handle({ type: 'omen', id: 1, taken: [{ slot: 1, text: 'Gain 8% of Damage as Extra Chaos Damage' }, { slot: 2, text: '3% increased Cooldown Recovery Rate' }, { slot: 3, text: '3% increased Attack Speed' }] });
+  assert.equal(searches.length, 0);
+  await done();
+});
+const heart28 = [{ slot: 1, text: 'Gain 11% of Damage as Extra Cold Damage' }, { slot: 2, text: '2% of Damage taken Recouped as Life' }, { slot: 3, text: '+1% to Maximum Lightning Resistance' }];
+const fourth28 = ['Minions Revive 8% faster', '6% increased Skill Speed', 'Gain 12% of Damage as Extra Lightning Damage'];
+test('Heart 28: both suffixes of a valuable Heart are checked, the better one sets the price', async () => {
+  const run = async (pair: number, left = 20) => {
+    const all = await setup(shorts => ({ total: 100, divine: !shorts.includes('Extra Lightning') ? 1 : shorts.includes('Life Recoup') ? pair + 3 : pair }), left);
+    await all.fill('Extra Cold', 'Extra Lightning', pair); await all.fill('Extra Lightning', 'Max Lightning Res', 1.1); await all.fill('Extra Lightning', 'Life Recoup', 1);
+    await all.service.handle({ type: 'options', id: 1, slot: 4, taken: heart28, options: fourth28 });
+    await all.done();
+    return { tag: last(all.sent).tags[2]!, header: last(all.sent).header, three: all.searches.filter(s => s.length === 3).map(s => s.at(-1)) };
+  };
+  const rich = await run(13);
+  assert.deepEqual([rich.three, rich.header, rich.tag.best], [['Max Lightning Res', 'Life Recoup'], 'Reveal 4/4 · final price 16 div', true]);
+  assert.match(rich.tag.detail, /^with Extra Cold \+ Life Recoup/);
+  // A cheap Heart, or no search left: one look is enough.
+  assert.deepEqual((await run(3)).three, ['Max Lightning Res']);
+  assert.deepEqual([(await run(13, 0)).three, (await run(13, 0)).header], [['Max Lightning Res'], 'Reveal 4/4 · final price 13 div']);
+});
+test('Heart 29: the Cooldown suffix gives up the Cooldown prefix', async () => {
+  const { service, table, fill, sent, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  await fill('Skill Duration (Prefix)', 'Cooldown (Prefix)', 10);
+  const taken = [{ slot: 1, text: '15% increased Skill Effect Duration' }, { slot: 2, text: '+1% to Maximum Lightning Resistance' }];
+  await service.handle({ type: 'options', id: 1, slot: 3, taken, options: ['Minions have 3% increased Attack and Cast Speed', '3% increased Cooldown Recovery Rate', '1% increased Movement Speed'] });
+  const { tags } = last(sent);
+  assert.deepEqual(tags.map(t => t.detail.includes('10 div: Cooldown')), [true, false, true]);
+  assert.deepEqual([tags[1]!.best, tags[1]!.side], [false, 'avg 10c']);
+  const omen = (suffix: string) => omenValue(table, ['Skill Duration (Prefix)', 'Max Lightning Res', suffix].map(by), 25);
+  assert.equal(omen('Cooldown (Suffix)').plain, 10);
+  assert.ok(omen('Movement Speed').plain > 25);
+  await done();
+});
+test('a short break before reveal 4 is announced, afterwards only the missing searches are made', async () => {
+  let room = 2;
+  const { service, fill, sent, searches, clock, done } = await setup((_, stats) => room-- > 0 ? { total: 100, divine: stats.length === 3 ? 14 : 12 } : new TradeError('RATE_LIMIT_WAIT', 'break', 90));
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  await service.handle({ type: 'options', id: 4, slot: 4, taken: heart17, options: fourth });
+  const waiting = last(sent), made = searches.length;
+  assert.deepEqual([waiting.lockedUntil, waiting.rest, waiting.resumes, waiting.tags[0]!.best], [clock.now + 90000, true, true, true]);
+  room = 9; clock.now += 90000;
+  await service.resume();
+  const { header, lockedUntil, final } = last(sent);
+  assert.deepEqual([header, lockedUntil, final], ['Reveal 4/4 · final price 14 div', undefined, true]);
+  const key = (s: string[]) => [...s].sort().join('+'), before = searches.slice(0, made - 1).map(key);
+  assert.ok(searches.length > made && searches.slice(made).every(s => !before.includes(key(s))));
+  await done();
+});
+test('the omen advice is completed after a short break as well', async () => {
+  const { service, sent, searches, clock, done } = await table25();
+  const real = (service as any).service.search; let open = false;
+  (service as any).service.search = async (...args: any[]) => { if (!open) throw new TradeError('RATE_LIMIT_WAIT', 'break', 60); return real(...args); };
+  await service.handle({ type: 'omen', id: 1, taken: heart25 });
+  assert.deepEqual([last(sent).rest, last(sent).resumes, last(sent).omen, searches.length], [true, true, true, 0]);
+  open = true; clock.now += 60000;
+  await service.resume();
+  assert.deepEqual([last(sent).tags[0]!.title, last(sent).lockedUntil, searches.length], ['Omen: yes', undefined, 2]);
+  await done();
+});
+test('the server never stops: nothing due means the oldest price again, a lock only lasts as long as it is', async () => {
+  let refused = false;
+  const all = await setup(() => refused ? new TradeError('UPSTREAM_RATE_LIMIT', 'limit', 600) : { total: 100, divine: 1 });
+  const server = onServer(all), { table, clock, searches, done } = all;
+  let steps = 0;
+  while (table.next(25) && steps++ < 2000) { assert.equal(await server.step(), SERVER_PACE_MS); clock.now += SERVER_PACE_MS; }
+  const count = searches.length;
+  assert.equal(await server.step(), SERVER_PACE_MS);
+  assert.equal(searches.length, count + 1);
+  // Never more than twelve others in the ten minutes before a search.
+  assert.ok(Math.floor(CLOUDFLARE.periodMs / SERVER_PACE_MS) < CLOUDFLARE.most);
+  refused = true;
+  assert.equal(await server.step(), 600000);
+  refused = false;
+  assert.equal(await server.step(), 2 * SERVER_PACE_MS * 0.98);
+  await done();
+});

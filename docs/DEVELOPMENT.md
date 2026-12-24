@@ -1,0 +1,49 @@
+# Developer notes
+
+## Build
+
+Needs the .NET 10 SDK, Node.js 24 and, for the installer, Inno Setup 6.
+
+```powershell
+./build.ps1 -Version 0.1.0
+```
+
+The result is in `release/`: the setup and the portable ZIP. Both bring their own .NET and Node.js.
+
+- `app/`: the overlay (C#, Windows Forms)
+- `prices/`: prices and advice (TypeScript), started by the overlay. Tests: `npm test`
+- `server/`: service and web server configuration for the price table (`prices/src/poe2/table-server.ts`)
+- `app/data/desecrated-mods.json`: the modifiers from the trade site, to be renewed when a league adds new ones
+
+## Reading the screen
+
+One read per click on Reveal, on the omen's reroll button or press of `F7`. While it has to warn that searches are used up, it also looks once per click whether the Well is open. The overlay sends no input to the game.
+
+## Connections
+
+- GitHub: the latest release
+- the official trade site: searches, without a login
+- poe.ninja: currency rates and popular builds
+- `heart.vazzi.de`: price table, download only. The environment variable `HEART_TABLE_URL` names another server, empty turns it off.
+
+## Settings and data
+
+The settings window writes `settings.json` in the data folder (right-click the icon, **Data folder**). The data folder is `%LOCALAPPDATA%\HeartOverlay`, in the portable version `userdata` next to the program. `HEART_DATA_DIR` overrides both. Uninstalling keeps it.
+
+The game's log `logs\Client.txt` tells which area the player is in. `app/GameLog.cs` finds it through the entries of the Grinding Gear Games launcher, Steam and Epic; with several installations the one used last counts.
+
+## Updates
+
+`app/Updates.cs` asks GitHub for the latest release 15 seconds after the start and then once a day. It installs only a file of this repository whose SHA-256 matches the one GitHub states.
+
+- Installed copy: runs the new setup silently (`/UPDATE`), which waits for the overlay to end and starts it again.
+- Portable copy: the unpacked new version replaces the old files (`--replace`) and keeps `userdata`.
+- A failed update is tried again after a day at the earliest. A copy you built yourself only tells about new versions.
+
+For a release, `build.ps1` takes the repository from the git remote `origin`. Tag it `v<version>` with the same version as the build and attach both files with their names unchanged. Pre-releases are not offered.
+
+To try out an update, build two versions with `-UpdateServer http://127.0.0.1:<port>` and `-InstanceName <name>` and serve GitHub's answer yourself.
+
+## Checks without the game
+
+`HeartOverlay.exe --places <empty folder>` checks finding the log and changing the files, `--settings <picture.png>` draws the settings window, `--check <pictures> <result.json>` reads pictures of the options.

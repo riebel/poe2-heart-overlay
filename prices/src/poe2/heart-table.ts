@@ -1,0 +1,146 @@
+/** Market prices of modifier pairs, and of three modifiers around the valuable ones, filled slowly in the background so that a reveal costs no search. */
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { z } from 'zod';
+import { excluded, type PoolMod } from './heart-pool.js';
+
+const HOUR = 3600000;
+export const entrySchema = z.object({ at: z.number(), offers: z.number(), chaos: z.number().nullable() });
+/** chaos null: fewer than 20 offers, so no market price. */
+export type Entry = z.infer<typeof entrySchema>;
+const fileSchema = z.object({ version: z.literal(1), league: z.string(), pairs: z.record(z.string(), entrySchema) });
+
+const keyOf = (mods: PoolMod[]) => mods.map(m => m.key).sort().join('+');
+/** From this value on a third modifier matters: "Chaos + Rage" 9 divine, with Lightning 45 (24 Dec 2026). */
+export const VALUABLE_DIVINES = 2;
+/** From this value on two prefixes are searched with every wanted suffix: "Chaos + Lightning" 6 divine, with Attack Speed 14 (24 Dec 2026). */
+export const STRONG_DIVINES = 4;
+/** Before every missing pair (1.4 to 1.6), after a valuable price that is long overdue. */
+const MISSING_TRIPLE = 1.8;
+const MISSING_SUFFIX = 1.7;
+/** Valuable pairs move the advice most and are looked up again first. */
+function maxAge(entry: Entry, chaosPerDivine: number, mods: number): number {
+  const divines = (entry.chaos ?? 0) / chaosPerDivine;
+  // More than a hundred, nearly all valuable: every four hours they would take most of the searches.
+  if (mods === 3) return (divines >= 2 ? 12 : 48) * HOUR;
+  return (divines >= 2 ? 4 : divines >= 1 ? 12 : 48) * HOUR;
+}
+
+export class PairTable {
+  /** By the keys of two or three modifiers. */
+  private pairs = new Map<string, Entry>();
+  private saving: Promise<void> = Promise.resolve();
+  /** Pairs worth a search: a tier 3 modifier with anything, tier 2 with tier 2. */
+  private readonly wanted: [PoolMod, PoolMod][] = [];
+  constructor(private readonly path: string, private readonly league: string, readonly pool: PoolMod[], private readonly now = Date.now) {
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (this.isWanted(a, b)) this.wanted.push([a, b]);
+  }
+  /** Two suffixes alone do not make a Heart valuable; one stat as prefix and suffix cannot be told apart in a search. */
+  private possible(a: PoolMod, b: PoolMod) { return a.statId !== b.statId && (a.side === 'prefix' || b.side === 'prefix'); }
+  isWanted(a: PoolMod, b: PoolMod): boolean { return this.possible(a, b) && a.tier + b.tier >= 4; }
+
+  /** A missing, damaged or foreign-league file only means starting over: everything in it can be searched again. */
+  async load(): Promise<void> {
+    try {
+      const file = fileSchema.parse(JSON.parse(await readFile(this.path, 'utf8')));
+      if (file.league === this.league) this.pairs = new Map(Object.entries(file.pairs));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Price table is unreadable and starts empty:', error instanceof Error ? error.message : error);
+    }
+  }
+  set(a: PoolMod, b: PoolMod, entry: Entry): Promise<void> { return this.store([a, b], entry); }
+  async store(mods: PoolMod[], entry: Entry): Promise<void> {
+    const key = keyOf(mods);
+    this.pairs.set(key, entry);
+    await this.save();
+  }
+  private save(): Promise<void> {
+    const task = this.saving.then(async () => {
+      await writeFile(`${this.path}.tmp`, JSON.stringify({ version: 1, league: this.league, pairs: Object.fromEntries(this.pairs) }));
+      await rename(`${this.path}.tmp`, this.path);
+    });
+    this.saving = task.catch(() => {});
+    return task;
+  }
+  /** Prices looked up after a time. */
+  since(at: number): Record<string, Entry> { return Object.fromEntries([...this.pairs].filter(([, entry]) => entry.at > at)); }
+  /** The newer price wins. Returns how many were taken over. */
+  async merge(entries: Record<string, Entry>): Promise<number> {
+    const newer = Object.entries(entries).filter(([key, entry]) => this.isKey(key) && entry.at <= this.now() + 60000 && entry.at > (this.pairs.get(key)?.at ?? 0));
+    for (const [key, entry] of newer) this.pairs.set(key, entry);
+    if (newer.length) await this.save();
+    return newer.length;
+  }
+  private isKey(key: string): boolean {
+    const parts = key.split('+');
+    return parts.length >= 2 && parts.length <= 3 && parts.every(part => this.pool.some(m => m.key === part));
+  }
+  get(a: PoolMod, b: PoolMod): Entry | undefined { return this.pairs.get(keyOf([a, b])); }
+  getTriple(mods: PoolMod[]): Entry | undefined { return this.pairs.get(keyOf(mods)); }
+  /**
+   * The partner whose missing price says most about a modifier: a prefix already taken, then the prefixes that carry the
+   * most valuable known pairs. null: all of those are known.
+   */
+  missingPartner(mod: PoolMod, taken: PoolMod[]): PoolMod | null {
+    const best = (prefix: PoolMod) => Math.max(0, ...this.pool.map(m => m === prefix ? 0 : this.get(m, prefix)?.chaos ?? 0));
+    return this.pool.filter(p => p.side === 'prefix' && p !== mod && (p.tier === 3 || (p.tier === 2 && taken.includes(p))) && this.possible(mod, p) && !excluded(p, taken.filter(t => t !== p)) && !this.get(mod, p))
+      .map(prefix => ({ prefix, rank: taken.includes(prefix) ? Infinity : best(prefix) })).sort((a, b) => b.rank === a.rank ? 0 : b.rank - a.rank)[0]?.prefix ?? null;
+  }
+
+  /**
+   * Two prefixes and a suffix worth a search together. A suffix that carries value itself, in a valuable pair with some prefix,
+   * counts with that prefix and any other one, and on top of every valuable pair of prefixes. Any other wanted suffix counts
+   * on top of a strong pair of prefixes: alone it is worth little there too, but buyers of the pair pay for it.
+   */
+  triples(chaosPerDivine: number): PoolMod[][] {
+    const strong = this.pool.filter(m => m.tier >= 2), prefixes = strong.filter(m => m.side === 'prefix'), carried = this.carried(chaosPerDivine);
+    const known = new Set(carried.map(keyOf));
+    const pairs = prefixes.flatMap((a, i) => prefixes.slice(i + 1).filter(b => (this.get(a, b)?.chaos ?? 0) >= STRONG_DIVINES * chaosPerDivine).map(b => [a, b] as const));
+    return [...carried, ...pairs.flatMap(([a, b]) => strong.filter(m => m.side === 'suffix' && m.statId !== a.statId && m.statId !== b.statId)
+      .map(suffix => [a, b, suffix])).filter(mods => !known.has(keyOf(mods)))];
+  }
+  /**
+   * Prices of three modifiers together, only for prefixes whose wanted suffixes have all been looked up:
+   * otherwise a suffix would win just because its price is the one already known.
+   */
+  settledTriples(chaosPerDivine: number): { mods: PoolMod[]; chaos: number }[] {
+    const all = this.triples(chaosPerDivine).map(mods => ({ mods, entry: this.getTriple(mods), pair: keyOf(mods.slice(0, 2)) }));
+    const open = new Set(all.filter(t => !t.entry).map(t => t.pair));
+    return all.flatMap(({ mods, entry, pair }) => entry?.chaos != null && !open.has(pair) ? [{ mods, chaos: entry.chaos }] : []);
+  }
+  /** Those whose suffix carries value itself. */
+  carried(chaosPerDivine: number): PoolMod[][] {
+    const valuable = (a: PoolMod, b: PoolMod) => (this.get(a, b)?.chaos ?? 0) >= VALUABLE_DIVINES * chaosPerDivine;
+    const strong = this.pool.filter(m => m.tier >= 2), prefixes = strong.filter(m => m.side === 'prefix');
+    return strong.filter(m => m.side === 'suffix').flatMap(suffix => {
+      const partners = new Set(prefixes.filter(p => p.statId !== suffix.statId && valuable(p, suffix)));
+      if (!partners.size) return [];
+      return prefixes.flatMap((a, i) => prefixes.slice(i + 1).flatMap(b => a.statId !== suffix.statId && b.statId !== suffix.statId
+        && (partners.has(a) || partners.has(b) || valuable(a, b)) ? [[a, b, suffix]] : []));
+    });
+  }
+
+  /** The next pair or three modifiers to look up, or null while everything is recent. always: then the one closest to its age limit. */
+  next(chaosPerDivine: number, always = false): PoolMod[] | null {
+    let best: PoolMod[] | null = null, top = 0;
+    const carried = new Set(this.carried(chaosPerDivine).map(keyOf));
+    for (const mods of [...this.wanted, ...this.triples(chaosPerDivine)]) {
+      const key = keyOf(mods), entry = this.pairs.get(key);
+      // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.
+      const urgency = entry ? (this.now() - entry.at) / maxAge(entry, chaosPerDivine, mods.length)
+        : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : this.rankSuffix(mods, chaosPerDivine) : 1 + (mods[0]!.tier + mods[1]!.tier) / 10;
+      if ((always || urgency >= 1) && urgency > top) { best = mods; top = urgency; }
+    }
+    return best;
+  }
+  /** The most valuable prefixes first, so that one pair after the other is complete. Stays below MISSING_TRIPLE. */
+  private rankSuffix([a, b]: PoolMod[], chaosPerDivine: number): number {
+    return MISSING_SUFFIX + Math.min(0.09, (this.get(a!, b!)?.chaos ?? 0) / chaosPerDivine / 1000);
+  }
+  tripleProgress(chaosPerDivine: number) { const all = this.triples(chaosPerDivine); return { known: all.filter(mods => this.getTriple(mods)).length, wanted: all.length }; }
+  progress() { return { known: this.wanted.filter(([a, b]) => this.get(a, b)).length, wanted: this.wanted.length }; }
+  /** Share of the wanted pairs with this modifier that have been looked up. */
+  coverage(mod: PoolMod): number {
+    const own = this.wanted.filter(([a, b]) => a === mod || b === mod);
+    return own.length ? own.filter(([a, b]) => this.get(a, b)).length / own.length : 0;
+  }
+}
