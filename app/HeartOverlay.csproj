@@ -19,6 +19,7 @@
     <!-- Both only for trying out the update itself. -->
     <AssemblyMetadata Include="UpdateServer" Value="$(UpdateServer)" />
     <AssemblyMetadata Include="InstanceName" Value="$(InstanceName)" />
+    <EmbeddedResource Include="icons\*.png" LogicalName="%(Filename)%(Extension)" />
     <Content Include="data\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

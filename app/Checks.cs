@@ -148,6 +148,18 @@ internal static class Checks
         using (overlay) g.DrawImage(overlay, position);
         using var average = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         average.Save(Path.ChangeExtension(target, ".average.png"));
+        // Full HD: the smallest the icons get.
+        var half = new Layout(new(0, 0, 1920, 1080));
+        using (var hd = new Bitmap(1920, 1080))
+        {
+            using var small = Graphics.FromImage(hd);
+            small.Clear(Color.FromArgb(24, 40, 20));
+            small.DrawImage(panel, half.Options);
+            (overlay, position) = OverlayWindow.Render(half, "Reveal 4/4 · final price 15 div", [new("40c", "max 1 div: Extra Fire", false, Side: "avg 21c"), new("15 div", "with Extra Fire + Rage on Hit · 29 offers", true, "List at: 14 div · 3 equal from 15 div"), new("10c+", "max 43 div: Extra Lightning + Rage on Hit", false, "does not fit Extra Chaos", true, "avg 2.3+ div")]);
+            using (overlay) small.DrawImage(overlay, position);
+            using var corner = hd.Clone(new(350, 410, 800, 390), hd.PixelFormat);
+            corner.Save(Path.ChangeExtension(target, ".fullhd.png"));
+        }
         g.Clear(Color.Black);
         (overlay, position) = OverlayWindow.Render(layout, "Final price 1.1 div · reroll now", [new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false)], reroll: true);
         using (overlay) g.DrawImage(overlay, position);

@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Text.RegularExpressions;
 
 namespace HeartOverlay;
 
@@ -9,9 +10,23 @@ namespace HeartOverlay;
 internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null);
 
 /// <summary>Click-through window above the game: a frame around the best option and one tag beside each.</summary>
-internal sealed class OverlayWindow : Form
+internal sealed partial class OverlayWindow : Form
 {
     private const int TagGap = 26, TagWidth = 440;
+    /// <summary>Between a text and the icon after it, as a share of the font size.</summary>
+    private const float IconGap = 0.2f;
+
+    /// <summary>The currency after an amount, as the price side writes it: "40c", "10c+", "4 div", "2.3+ div". A plus belongs to the amount.
+    /// Or the place before the omen's name, which stays.</summary>
+    [GeneratedRegex(@"(?<=\d)(\+?) ?(c|div)(\+?)(?!\w)|(?=Omen of Abyssal Echoes)")]
+    private static partial Regex IconPlaces();
+    private static readonly Bitmap Chaos = Picture("chaos.png"), Divine = Picture("divine.png"), Omen = Picture("omen.png");
+    private static Bitmap Picture(string name)
+    {
+        using var stream = typeof(OverlayWindow).Assembly.GetManifestResourceStream(name)!;
+        using var picture = new Bitmap(stream);
+        return new(picture);
+    }
 
     public OverlayWindow()
     {
@@ -65,7 +80,8 @@ internal sealed class OverlayWindow : Form
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         using var big = new Font("Segoe UI", 38 * s, FontStyle.Bold, GraphicsUnit.Pixel);
         using var small = new Font("Segoe UI", 24 * s, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var clip = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
+        using var clip = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter };
+        clip.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
         Color green = Color.FromArgb(92, 224, 120), grey = Color.FromArgb(170, 175, 170), white = Color.FromArgb(235, 235, 235), orange = Color.FromArgb(240, 170, 90), blue = Color.FromArgb(110, 190, 255);
         var left = options.Width + TagGap * s;
         if (pause is not null)
@@ -97,7 +113,7 @@ internal sealed class OverlayWindow : Form
             var reserved = 0;
             if (tag.Side is { Length: > 0 } side)
             {
-                var width = g.MeasureString(side, small).Width;
+                var width = Width(Parts(side), small);
                 reserved = (int)(width / s) + 4;
                 Write(side, small, grey, box.Right - width - 12 * s, box.Y + 17 * s);
             }
@@ -123,12 +139,56 @@ internal sealed class OverlayWindow : Form
         {
             // A long line gets smaller before it loses its end.
             var room = (TagWidth - 28 - reserved) * s;
-            var needed = g.MeasureString(text, font).Width;
+            var parts = Parts(text);
+            var needed = Width(parts, font);
             using var fitted = needed > room ? new Font(font.FontFamily, font.Size * Math.Max(0.75f, room / needed * 0.99f), font.Style, GraphicsUnit.Pixel) : null;
             y += (font.Height - (fitted ?? font).Height) / 2f;
             using var brush = new SolidBrush(color);
-            g.DrawString(text, fitted ?? font, brush, new RectangleF(x, y, room, font.Height * 1.2f), clip);
+            var used = fitted ?? font;
+            var end = x + room;
+            x += used.Size / 6;
+            foreach (var (part, icon) in parts)
+            {
+                if (x >= end) break;
+                if (part.Length > 0) g.DrawString(part, used, brush, new RectangleF(x, y, end - x, font.Height * 1.2f), clip);
+                x += Length(part, used);
+                if (icon is null) continue;
+                // Beside the digits: their middle is 0.73 of the font size below the top of the line.
+                var size = IconSize(icon, used);
+                using var smooth = new ImageAttributes();
+                smooth.SetWrapMode(WrapMode.TileFlipXY);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                x += Gap(part, used);
+                g.DrawImage(icon, new Rectangle((int)MathF.Round(x), (int)MathF.Round(y + used.Size * 0.73f - size.Height / 2f), size.Width, size.Height), 0, 0, icon.Width, icon.Height, GraphicsUnit.Pixel, smooth);
+                x += size.Width;
+            }
         }
+        // Text and the icon after it, if any.
+        static List<(string Text, Bitmap? Icon)> Parts(string text)
+        {
+            var parts = new List<(string, Bitmap?)>();
+            var at = 0;
+            var space = "";
+            foreach (Match match in IconPlaces().Matches(text))
+            {
+                var icon = match.Groups[2].Value switch { "c" => Chaos, "div" => Divine, _ => Omen };
+                parts.Add((space + text[at..match.Index] + match.Groups[1].Value + match.Groups[3].Value, icon));
+                at = match.Index + match.Length;
+                space = icon == Omen ? " " : "";
+            }
+            parts.Add((space + text[at..], null));
+            return parts;
+        }
+        // A little larger beside small text, where the two are harder to tell apart.
+        Size IconSize(Bitmap icon, Font font)
+        {
+            var height = MathF.Round(font.Size * (font.Size < 30 * s ? 1.25f : 1.1f));
+            return new((int)MathF.Round(height * icon.Width / icon.Height), (int)height);
+        }
+        static float Gap(string before, Font font) => before.Length == 0 ? 0 : font.Size * IconGap;
+        float Length(string text, Font font) => text.Length == 0 ? 0 : g.MeasureString(text, font, PointF.Empty, clip).Width;
+        // With a sixth of the font size free on both sides.
+        float Width(List<(string Text, Bitmap? Icon)> parts, Font font) => font.Size / 3 + parts.Sum(p => Length(p.Text, font) + (p.Icon is null ? 0 : Gap(p.Text, font) + IconSize(p.Icon, font).Width));
         void Box(RectangleF r, Color fill, Color line, float width, bool dashed = false)
         {
             // On whole pixels: otherwise a bright line gets a seam that a dark one does not show, and looks wider.
