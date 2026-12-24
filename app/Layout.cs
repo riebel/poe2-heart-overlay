@@ -15,6 +15,8 @@ internal sealed class Layout(Rectangle client)
     private const int Border = 12;
 
     public double Scale => _scale;
+    /// <summary>The game's window it was made for.</summary>
+    public Rectangle Client => client;
     public Rectangle Options => ToScreen(OptionsRef);
     /// <summary>Middle of a message that has nothing to do with the Well: at the bottom, level with the buttons above flasks and skills.</summary>
     public Point Message => new(client.X + client.Width / 2, client.Y + (int)Math.Round(1959 * _scale));

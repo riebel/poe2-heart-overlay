@@ -68,6 +68,13 @@ internal sealed partial class OverlayApp : ApplicationContext
     private bool _rereading;
     /// <summary>Choices confirmed unread before the Well was recognised: they count as soon as it is.</summary>
     private int _unproven;
+    /// <summary>Clicks on the button over options that had been read, without a choice known for certain. If the options are gone at the next look, one was taken.</summary>
+    private int _over;
+    /// <summary>The third choice was counted without a word on the omen so far.</summary>
+    private bool _omenOpen;
+    /// <summary>When the last choice was confirmed. The game shows the options a moment longer.</summary>
+    private DateTime _confirmedAt;
+    private const int AppliedMs = 1000;
     /// <summary>Stops an update that began by itself.</summary>
     private CancellationTokenSource? _autoInstall;
     /// <summary>The price program has ended.</summary>
@@ -291,6 +298,8 @@ internal sealed partial class OverlayApp : ApplicationContext
         // The next line waits until this one has faded out.
         var message = active && !_shown && !ended && _messages.TryPeek(out var next) ? next : null;
         if (message is not null) _messageUntil ??= Clock.Now.AddSeconds(message.Seconds);
+        // The game's window was moved or got another size.
+        if (_shown && _current is { } drawn && Native.GameInFront() is { } place && place != _shownFor!.Client) { _shownFor = new(place); Draw(drawn); }
         var line = !active || _shown || ended ? null : message?.Text ?? (_wellOpen ? _notice.Line(Clock.Now) : null);
         if (line is not null && line != _noticeLine && Native.GameInFront() is { } client)
             if (message is not null) _window.Message(new(client), line); else _window.Display(new(client), "", [], false, line);
@@ -312,31 +321,41 @@ internal sealed partial class OverlayApp : ApplicationContext
             var open = _shown || (Reading && _rereading && (_early < 0 || _session.Pick(_early)));
             var (slot, taken) = (_session.Slot, _session.AfterConfirm);
             var unproven = Reading ? _unproven : 0;
+            var over = _session.Options is null ? 0 : (Reading ? _over : 0) + 1;
             // Chosen and confirmed faster than the options were read. Whether the game took it shows in the next look: then the options are gone.
             if (!open && Reading && _early >= 0)
             {
                 if (!_earlyConfirm) { _ = ReadOnce(layout, _delayMs, "click", _early, unproven); return; }
                 if (_wellOpen) ConfirmUnread(); else unproven++;
+                over = 0;
             }
             // Without a noticed choice this may still be a reveal, so look once instead of guessing. The same after the Well was left.
-            if (!open || !_session.Confirm()) { _ = ReadOnce(layout, _delayMs, "click", unproven: unproven); return; }
+            if (!open || !_session.Confirm())
+            {
+                // After a click near the reroll the choice counts again once the button was clicked twice: Confirm, then the next Reveal.
+                if (over > 1 && _wellOpen && _session.Picked >= 0) { ConfirmOver(); over = 0; }
+                _ = ReadOnce(layout, _delayMs, "click", unproven: unproven, over: over);
+                return;
+            }
             Save();
             _request++;
+            _confirmedAt = Clock.Now;
             Clear();
             _wellOpen = true;
             _pricer.Taken(taken);
             if (slot == 4) _pricer.Done();
             Log(new { type = "confirm", slot });
             // Before the click on the next Reveal is the only moment to use the omen.
-            if (slot == 3 && _pricer.Running) { (_shown, _shownFor) = (true, layout); Draw(new(_request, "Omen of Abyssal Echoes · checking", [], false, true)); _pricer.AskOmen(_request, _session.Taken); }
+            if (slot == 3 && _pricer.Running) AskOmen(layout);
             return;
         }
         if (Reading)
         {
             if (layout.Leaves(point)) Leave();
-            else if (layout.RowAt(point) is >= 0 and var early) _early = early;
+            // An option to click means that a single Confirm just before took none. After two clicks it may belong to the next reveal.
+            else if (layout.RowAt(point) is >= 0 and var early) (_early, _over) = (early, _over > 1 ? _over : 0);
             // The picture may show the options from before.
-            else if (layout.MayReroll(point)) { _session.MayBeNew(); _ = ReadOnce(layout, _delayMs, "reroll", _earlyConfirm ? _early : -1, _unproven); }
+            else if (layout.MayReroll(point)) { MayBeNew(); _ = ReadOnce(layout, _delayMs, "reroll", _earlyConfirm ? _early : -1, _unproven, layout.Reroll.Contains(point) ? -1 : _early, _over); }
             return;
         }
         if (!_shown)
@@ -347,10 +366,13 @@ internal sealed partial class OverlayApp : ApplicationContext
         }
         if (layout.Leaves(point)) { Leave(); return; }
         // Rerolling with the omen needs no key: one read for this click. Without a reroll the same options simply come back.
-        if (_session.Options is not null && layout.MayReroll(point)) { _session.MayBeNew(); _ = ReadOnce(layout, _delayMs, "reroll"); return; }
+        if (_session.Options is not null && layout.MayReroll(point)) { MayBeNew(); _ = ReadOnce(layout, _delayMs, "reroll"); return; }
         var row = layout.RowAt(point);
         if (!_session.Pick(row)) return;
         Log(new { type = "pick", slot = _session.Slot, row = row + 1, mod = _session.Options![row].Text });
+        return;
+        // Beside the button most likely nothing was rerolled: a look, but no reason to doubt the choice.
+        void MayBeNew() { if (layout.Reroll.Contains(point)) _session.MayBeNew(); }
     }
 
     /// <summary>One look at the title's place for one click, only while there is something to warn of. Putting the Heart into the Well is such a click.</summary>
@@ -360,7 +382,8 @@ internal sealed partial class OverlayApp : ApplicationContext
         try
         {
             await Clock.Delay(WellDelayMs);
-            if (request != _request || _shown || _wellOpen || Native.GameInFront() is null) return;
+            if (request != _request || _shown || _wellOpen || Native.GameInFront() is not { } client) return;
+            layout = new(client);
             using var title = Native.Photo(layout.Title);
             if (!await _reader.IsWellAsync(title) || request != _request) return;
             (_wellOpen, _busyAt) = (true, Clock.Now);
@@ -370,7 +393,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     }
 
     /// <summary>The Well was closed. The Heart is not forgotten: the key for reading shows its options again.</summary>
-    private void Leave() { _request++; _wellOpen = false; Clear(); _pricer.Done(); Log(new { type = "leave", slot = _session.Slot }); }
+    private void Leave() { _request++; _wellOpen = false; _session.Unmark(); Clear(); _pricer.Done(); Log(new { type = "leave", slot = _session.Slot }); }
 
     private void OnKey(int key)
     {
@@ -379,7 +402,8 @@ internal sealed partial class OverlayApp : ApplicationContext
         if (key == ResetKey) { Reset(); return; }
         // The look for the last click comes within two seconds. One before it could still show the options from before, or none yet.
         if (Reading && _lookAhead) { Log(new { type = "key-waits" }); return; }
-        _ = ReadOnce(new(client), 0, "key", Reading && _earlyConfirm ? _early : -1, Reading ? _unproven : 0, Reading ? _early : -1);
+        var applied = (int)Math.Clamp((_confirmedAt - Clock.Now).TotalMilliseconds + AppliedMs, 0, AppliedMs);
+        _ = ReadOnce(new(client), applied, "key", Reading && _earlyConfirm ? _early : -1, Reading ? _unproven : 0, Reading ? _early : -1, Reading ? _over : 0);
     }
 
     private void Reset() { _request++; _session.Reset(); Save(); Clear(); _pricer.Done(); Log(new { type = "reset" }); }
@@ -389,17 +413,35 @@ internal sealed partial class OverlayApp : ApplicationContext
         Log(new { type = "confirm-unread", slot = _session.Slot });
         _wellOpen = true;
         _session.ConfirmUnread();
+        _omenOpen = _session.Slot == 4;
         Save();
     }
 
-    /// <summary>confirmed: the option that was clicked and confirmed before the last look was over, or -1. unproven: how many were before that, with the Well not recognised yet. early: the option clicked while the look before was not over.</summary>
-    private async Task ReadOnce(Layout layout, int delayMs, string trigger, int confirmed = -1, int unproven = 0, int early = -1)
+    /// <summary>The options that were open at the click on the button are gone or others: one was taken, perhaps not known which.</summary>
+    private void ConfirmOver()
+    {
+        Log(new { type = "confirm-over", slot = _session.Slot });
+        _wellOpen = true;
+        if (!_session.Confirm()) _session.ConfirmUnread();
+        _omenOpen = _session.Slot == 4;
+        Save();
+    }
+
+    private void AskOmen(Layout layout)
+    {
+        (_shown, _shownFor, _omenOpen) = (true, layout, false);
+        Draw(new(_request, "Omen of Abyssal Echoes · checking", [], false, true));
+        _pricer.AskOmen(_request, _session.Taken);
+    }
+
+    /// <summary>confirmed: the option that was clicked and confirmed before the last look was over, or -1. unproven: how many were before that, with the Well not recognised yet. early: the option clicked while the look before was not over. over: see _over.</summary>
+    private async Task ReadOnce(Layout layout, int delayMs, string trigger, int confirmed = -1, int unproven = 0, int early = -1, int over = 0)
     {
         // A notice that ends forgets the open Well, but options on the screen prove it. The hint that nothing was read does not.
         var open = _wellOpen || (_shown && _session.Options is not null) || (Reading && _rereading);
         var rereading = trigger == "key" && ((_shown && _session.Options is not null) || (Reading && _rereading));
         var request = ++_request;
-        (_readingFor, _early, _earlyConfirm, _unproven, _rereading) = (request, Math.Max(confirmed, early), confirmed >= 0, unproven, rereading);
+        (_readingFor, _early, _earlyConfirm, _unproven, _over, _rereading) = (request, Math.Max(confirmed, early), confirmed >= 0, unproven, over, rereading);
         _lookAhead = trigger != "key";
         _busyAt = Clock.Now;
         Clear();
@@ -413,7 +455,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             using var picture = Native.Photo(layout.Options);
             _lookAhead = false;
             // In the middle of a fight the same clicks mean nothing.
-            using var title = (_earlyConfirm || unproven > 0) && !open ? Native.Photo(layout.Title) : null;
+            using var title = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 ? Native.Photo(layout.Title) : null;
             var timer = Stopwatch.StartNew();
             var options = await _reader.ReadAsync(picture);
             if (request != _request) return;
@@ -423,15 +465,18 @@ internal sealed partial class OverlayApp : ApplicationContext
             // A click on this spot outside the Well, or the empty Well: nothing to show. After a key press the user expects an answer.
             if (!seen)
             {
-                var waiting = unproven + (_earlyConfirm ? 1 : 0);
-                if (waiting > 0 && !open && title is not null) open = await _reader.IsWellAsync(title);
+                if (title is not null) open = await _reader.IsWellAsync(title);
                 if (request != _request) return;
-                if (open && waiting > 0)
+                var waiting = unproven + (_earlyConfirm ? 1 : 0);
+                if (open && waiting + _over > 0)
                 {
+                    if (_over > 0) ConfirmOver();
                     for (; waiting > 0; waiting--) ConfirmUnread();
                     // Counted: neither the row nor the empty places belong to the next reveal.
-                    (_early, _earlyConfirm, open) = (-1, false, false);
+                    (_early, _earlyConfirm, _over, open) = (-1, false, 0, false);
                 }
+                // As after a Confirm noticed at once.
+                if (_omenOpen && _wellOpen && _session.Slot == 4 && _pricer.Running) { AskOmen(layout); return; }
                 if (trigger != "key") { _pricer.Done(); Log(new { type = "read-nothing" }); return; }
             }
             // Nothing else that may lie over the options, such as the chat, is kept.
@@ -439,6 +484,9 @@ internal sealed partial class OverlayApp : ApplicationContext
             Log(new { type = "read", trigger, delayMs, ocrMs = timer.ElapsedMilliseconds, options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }) });
             // Nothing recognised: what was read before must not be taken for what is on the screen now.
             if (seen) for (; unproven > 0; unproven--) ConfirmUnread();
+            // Others without a reroll: the last ones were confirmed and the next reveal is open.
+            if (_over > 1 && !_session.MayDiffer && _session.Differs(options)) ConfirmOver();
+            _omenOpen = false;
             if (seen || open) { _session.Read(options); _wellOpen = true; } else _session.Drop();
             if (_early >= 0 && _session.Pick(_early)) Log(new { type = "pick", slot = _session.Slot, row = _early + 1, mod = options[_early].Text, early = true });
             (_shown, _shownFor) = (true, layout);

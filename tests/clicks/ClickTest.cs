@@ -10,13 +10,14 @@ internal sealed partial class OverlayApp
     public void Fresh()
     {
         _session.Reset(); Clear(); _messages.Clear();
-        (_wellOpen, _answered, _readingFor, _early, _earlyConfirm, _rereading, _unproven, _notice, _asked, _request) = (false, null, -1, -1, false, false, 0, new(), "", _request + 1);
+        (_wellOpen, _answered, _readingFor, _early, _earlyConfirm, _rereading, _unproven, _over, _omenOpen, _confirmedAt, _notice, _asked, _request) = (false, null, -1, -1, false, false, 0, 0, false, default, new(), "", _request + 1);
     }
     public void Click(Point point) => OnClick(point);
     public void Press(bool reset) => OnKey(reset ? ResetKey : ReadKey);
     public void Tick() => FollowGame();
     public Pricer Prices => _pricer;
     public Session Heart => _session;
+    public PriceAnswer? Answer => _current;
     public bool Shown => _shown;
     /// <summary>It says that nothing was read and which key to press.</summary>
     public bool AsksForKey => _shown && _session.Options is null && _current is { Omen: false };
@@ -28,19 +29,23 @@ internal sealed partial class OverlayApp
 /// </summary>
 internal static class ClickTest
 {
-    private enum Kind { Button, Row, ReadAgain, Reroll, Leave, NewHeart, Away, Warning }
-    /// <summary>Apply: how long the game takes for a confirmation. Ocr, Unread: how the reads from here on go.</summary>
-    private sealed record Step(Kind Kind, int Which, int WaitMs, int ApplyMs, int OcrMs, int Unread, bool Omen)
+    private enum Kind { Button, Row, ReadAgain, Reroll, Beside, Leave, NewHeart, Away, Move, Warning }
+    /// <summary>Apply: how long the game takes for a confirmation. Ocr, Unread, Misread: how the reads from here on go. Omen: it is active, or for Leave: the game keeps the mark.</summary>
+    private sealed record Step(Kind Kind, int Which, int WaitMs, int ApplyMs, int OcrMs, int Unread, int Misread, bool Omen)
     {
-        public override string ToString() => $"{Kind}{(Kind is Kind.Row or Kind.Leave or Kind.Warning ? $" {Which}" : Kind is Kind.Away ? $" {Which} ms" : "")}{(Omen && Kind is Kind.Button ? " (omen active)" : "")}, then {WaitMs} ms{(Unread > 0 ? $", unreadable rows {Unread:b3}" : "")}";
+        public override string ToString() => $"{Kind}{(Kind is Kind.Row or Kind.Leave or Kind.Warning ? $" {Which}" : Kind is Kind.Away ? $" {Which} ms" : "")}{(Omen && Kind is Kind.Button ? " (omen active)" : Omen && Kind is Kind.Leave ? " (mark kept)" : "")}, then {WaitMs} ms{(Unread > 0 ? $", unreadable rows {Unread:b3}" : "")}{(Misread > 0 ? $", other number in rows {Misread:b3}" : "")}";
     }
-    private static readonly Layout Places = new(Game.Client);
+    private static Layout Places => new(Game.Client);
     private static OverlayApp _overlay = null!;
-    /// <summary>The options must be on the screen. Unsure: whether the game keeps the mark when the Well is closed is not known, so the player marks again.</summary>
+    /// <summary>The options must be on the screen. Unsure: whether the game kept the mark when the Well was closed is not known, so nothing may be shown as marked.</summary>
     private static bool _expected, _unsure;
-    /// <summary>The key was pressed in the moment after Confirm: the old options may stay until the next click. They mislead nobody, the count is right.</summary>
-    private static bool _late;
-    private static long _lastButton, _nextTick;
+    /// <summary>The third choice is confirmed and the fourth reveal still to come: time for a word on the omen.</summary>
+    private static bool _omenDue;
+    /// <summary>Clicks on the button since a reroll or since the Well was closed, with nothing marked as far as anyone knows.</summary>
+    private static int _idle;
+    /// <summary>Since the Well was closed, not since a reroll.</summary>
+    private static bool _closed;
+    private static long _lastButton, _lastReroll, _nextTick;
 
     [STAThread]
     private static int Main(string[] args)
@@ -79,9 +84,9 @@ internal static class ClickTest
     }
 
     private static readonly int[] Waits = [150, 200, 300, 500, 800, 1200, 1700, 2200, 2800, 3600, 5000];
-    private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Leave, Kind.Away, Kind.Away, Kind.Warning, Kind.NewHeart];
+    private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Beside, Kind.Leave, Kind.Away, Kind.Away, Kind.Move, Kind.Warning, Kind.NewHeart];
     private static Step Make(Random random, Kind kind) => new(kind, kind is Kind.Away ? random.Next(300, 6000) : random.Next(3), Waits[random.Next(Waits.Length)] + random.Next(100),
-        random.Next(100, 900), random.Next(30, 400), random.Next(12) == 0 ? random.Next(1, 8) : 0, random.Next(2) == 0);
+        random.Next(100, 900), random.Next(30, 400), random.Next(kind is Kind.Reroll ? 4 : 12) == 0 ? random.Next(1, 8) : 0, random.Next(8) == 0 ? random.Next(1, 8) : 0, random.Next(2) == 0);
 
     /// <summary>Every third sequence is wild. The others reveal, mark and confirm in turn, as a player does, with something else in between now and then.</summary>
     private static List<Step> Sequence(Random random)
@@ -94,8 +99,12 @@ internal static class ClickTest
             steps.Add(Make(random, kind));
             if (random.Next(4) == 0) steps.Add(Make(random, Any[random.Next(Any.Length - (random.Next(4) == 0 ? 0 : 1))]));
         }
+        // Straight on after coming back to the Well: rare by chance.
+        for (var i = steps.Count - 1; i >= 0; i--)
+            if (steps[i].Kind is Kind.Leave && random.Next(2) == 0) steps.InsertRange(i + 1, [Make(random, Kind.Button), Make(random, Kind.Button)]);
         return steps;
     }
+
     private static (List<Step> Steps, string Fault) Shorten(List<Step> steps)
     {
         var fault = Play(steps)!;
@@ -117,7 +126,7 @@ internal static class ClickTest
         Clock.Clear();
         Game.Start();
         _overlay.Fresh();
-        (_expected, _unsure, _late, _lastButton, _nextTick) = (false, false, false, -10000, 0);
+        (_expected, _unsure, _omenDue, _idle, _lastButton, _lastReroll, _nextTick, Pricer.Asked) = (false, false, false, 2, -10000, -10000, 0, null);
         foreach (var step in steps)
         {
             Do(step);
@@ -140,49 +149,67 @@ internal static class ClickTest
 
     private static Point Middle(Rectangle r) => new(r.X + r.Width / 2, r.Y + r.Height / 2);
 
+    /// <summary>After closing the Well, with all options read since.</summary>
+    private static bool Clear => _closed && _overlay.Heart.Options is { } options && options.All(o => o.Ok);
+    private static Point At(Point point) => new(point.X + Game.Client.X, point.Y + Game.Client.Y);
+    /// <summary>The modifier without its roll.</summary>
+    private static string Name(string text) => text.Split(' ')[0].TrimEnd('?');
+
     /// <summary>What a player can do at this moment; everything else is skipped.</summary>
     private static void Do(Step step)
     {
-        (Game.OcrMs, Game.Unread) = (step.OcrMs, step.Unread);
+        (Game.OcrMs, Game.Unread, Game.Misread) = (step.OcrMs, step.Unread, step.Misread);
         // Whoever is asked to press the key does it before going on.
         switch (step.Kind is Kind.Button or Kind.Row && _overlay.AsksForKey && Game.Rows is not null ? Kind.ReadAgain : step.Kind)
         {
-            case Kind.Button when Game.Well && !_unsure:
-                _late = false;
+            // Known and accepted: twice on the button within two seconds, right after a reroll or after closing the Well and without a new choice.
+            // Confirm and Reveal look the same then as two clicks that do nothing. Only options read well before and after tell them apart.
+            case Kind.Button when Game.Well && !(_idle == 1 && Clock.Ms - _lastButton < 3000 && !Clear):
+                var twice = _idle == 1 && Clock.Ms - _lastButton < 3000;
+                if (Game.Rows is not null && (Game.Selected < 0 || _unsure)) _idle++;
+                var slot = Game.Slot;
                 _expected |= Game.Button(step.ApplyMs, step.Omen);
+                _omenDue = slot == 3 && Game.Slot == 4 || _omenDue && Game.Applying;
+                if (slot != Game.Slot) (Pricer.Omens, _unsure) = (0, false);
                 _lastButton = Clock.Ms;
                 _overlay.Click(Middle(Places.Button));
+                if (twice) { Game.Unread = 0; Pass(4000); }
                 break;
             case Kind.Row when Game.CanMark(step.Which):
                 Game.Mark(step.Which);
-                _unsure = false;
+                (_unsure, _idle) = (false, 2);
                 _overlay.Click(Middle(Places.Row(step.Which)));
                 break;
             case Kind.ReadAgain when Game.Well:
                 _expected |= Game.AllVisible;
-                _late |= Game.Applying;
                 _overlay.Press(false);
                 break;
             case Kind.Reroll when Game.CanReroll:
                 Game.Reroll();
+                (_idle, _closed, _lastReroll) = (0, false, Clock.Ms);
                 _overlay.Click(Middle(Places.Reroll));
                 break;
+            // Close enough for the overlay to think of a reroll, but the game does nothing.
+            case Kind.Beside when Game.Well:
+                _lastReroll = Clock.Ms;
+                _overlay.Click(new(Places.Reroll.Left - 12, Places.Reroll.Top + 42));
+                break;
             // Known and accepted: who leaves before the last click was read loses that one.
-            case Kind.Leave when Game.CanLeave && Clock.Ms - _lastButton >= 3000:
-                Game.Leave();
-                _expected = false;
-                _unsure = Game.Rows is not null;
-                if (step.Which == 0) Game.Escape = true; else _overlay.Click(step.Which == 1 ? new(1495, 444) : new(300, 1000));
+            case Kind.Leave when Game.CanLeave && Clock.Ms - Math.Max(_lastButton, _lastReroll) >= 3000:
+                Game.Leave(step.Omen);
+                _expected = _omenDue = false;
+                (_unsure, _idle, _closed) = (Game.Rows is not null, 0, true);
+                if (step.Which == 0) Game.Escape = true; else _overlay.Click(At(step.Which == 1 ? new(1495, 444) : new(300, 1000)));
                 Pass(1000);
                 Game.Open();
-                _overlay.Click(new(2800, 1200));
+                _overlay.Click(At(new(2800, 1200)));
                 Pass(1000);
                 // The manual: F7 shows the options of a Heart that was put back.
                 if (Game.AllVisible) { _expected = true; _overlay.Press(false); }
                 break;
             case Kind.NewHeart when Game.CanLeave:
                 Game.NewHeart();
-                _expected = _unsure = false;
+                _expected = _unsure = _omenDue = false;
                 _overlay.Press(true);
                 break;
             case Kind.Away:
@@ -191,6 +218,10 @@ internal static class ClickTest
                 Game.Away = false;
                 // A look that had to wait for the game comes only now.
                 _lastButton = Math.Max(_lastButton, Clock.Ms - 2000);
+                _lastReroll = Math.Max(_lastReroll, Clock.Ms - 2000);
+                break;
+            case Kind.Move:
+                Game.Move(step.Which * 90);
                 break;
             case Kind.Warning:
                 _overlay.Prices.Say(step.Which == 0 ? new Notice(Text: "Only 3 live searches left") : new Notice());
@@ -203,12 +234,19 @@ internal static class ClickTest
         var heart = _overlay.Heart;
         var truth = Game.Look();
         if (heart.Slot != Game.Slot) return $"the overlay is at reveal {heart.Slot}, the game at {Game.Slot}";
-        if (heart.Taken.Where((t, i) => t.Text is not "" && !t.Text.EndsWith('?') && t.Text != Game.Taken[i]).Any()) return $"taken: {string.Join(", ", heart.Taken.Select(t => t.Text))} instead of {string.Join(", ", Game.Taken)}";
+        if (heart.Taken.Where((t, i) => t.Text is not "" && Name(t.Text) != Game.Taken[i]).Any()) return $"taken: {string.Join(", ", heart.Taken.Select(t => t.Text))} instead of {string.Join(", ", Game.Taken)}";
         var options = _overlay.Shown ? heart.Options : null;
-        if (Game.Rows is not { } rows) return !_late && options?.Any(o => o.Ok) == true ? "options on the screen that are gone" : null;
+        if (_omenDue && Pricer.Omens == 0) return "no word on the omen before reveal 4";
+        if (_overlay.Shown && OverlayWindow.At!.Button != Places.Button) return "the prices are not where the game is";
+        if (Game.Rows is not { } rows) return options?.Any(o => o.Ok) == true ? "options on the screen that are gone" : null;
         if (options is null) return _expected && !_overlay.AsksForKey ? "the options are not shown" : null;
-        if (options.Where((o, i) => o.Ok && o.Text != rows[i]).Any()) return $"shows {string.Join(", ", options.Select(o => o.Text))} instead of {string.Join(", ", rows)}";
+        if (options.Where((o, i) => o.Ok && o.Id != rows[i]).Any()) return $"shows {string.Join(", ", options.Select(o => o.Text))} instead of {string.Join(", ", rows)}";
         if (!_unsure && heart.Picked != Game.Selected) return $"the overlay takes option {heart.Picked + 1} for the marked one, the game {Game.Selected + 1}";
-        return options.Any(o => o.Ok) && Pricer.Asked is { } asked && asked.Slot != Game.Slot ? $"asked for prices of reveal {asked.Slot} at reveal {Game.Slot}" : null;
+        if (_unsure && heart.Picked >= 0) return "an option counts as marked although the Well was closed";
+        if (!options.Any(o => o.Ok)) return null;
+        // The answer, or while it is on its way the question.
+        var question = Pricer.Question(Game.Slot, heart.Taken, options.Select(o => o.Text));
+        var shown = _overlay.Answer is { Final: true } answer ? answer.Header : Pricer.Asked;
+        return shown == question ? null : $"prices of {shown ?? "nothing"} for {question}";
     }
 }

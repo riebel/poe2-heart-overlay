@@ -251,6 +251,8 @@ export class OverlayService {
           reveal(`Reveal 3/4 · checking three mods ${n + 1}/${affordable.length}`, values, false);
           if (!current()) return;
           const live = await this.together([option, ...own], rates);
+          // What a later look finds replaces the price from before, also when too few offers are left for one.
+          if (live.chaos === null) this.triples.delete(textKey([...taken, { text: options[i]! }]));
           if (live.chaos != null) this.triples.set(textKey([...taken, { text: options[i]! }]), { mods: [option.mod, ...mods], offers: live.offers, live: { ...live, chaos: live.chaos } });
           // Too few offers are no price: the pairs still count.
           values[i] = live.chaos == null ? { ...values[i]!, detail: live.chaos === null ? `three mods: only ${live.offers} offers` : 'three mods: exchange rate missing' }
@@ -300,7 +302,7 @@ export class OverlayService {
           if (!current()) return;
           if (chaos != null && (!base!.live || chaos > base!.chaos)) base = { mods: searched.map(s => s.mod), chaos, detail: without(offers), live: { ...rest, chaos } };
         }
-        const checks = extra.map(option => ({ option, set: pair }));
+        const checks = extra.map(option => ({ option, set: option === lead?.option ? pair : this.likeliest(option, mods, pair) }));
         // Another set leads in the table: one more search for it, or instead of the one with the best pair when that is not known yet and too few are left.
         if (lead && !pair.every(m => lead.set.includes(m))) {
           const same = checks.find(c => c.option === lead.option), costs = [lead, ...checks].filter(c => !this.known([c.option, ...c.set].map(m => shown(m).filter))).length;
@@ -382,6 +384,12 @@ export class OverlayService {
       if (pair && pair.chaos > (best?.chaos ?? 0)) best = { mods: [mod, pair.partner], chaos: pair.chaos, detail: 'even without this mod' };
     }
     return best;
+  }
+  /** With which two of the taken modifiers a new one is searched: the best pair, unless the table knows a higher price for it with two others. */
+  private likeliest(option: PoolMod, taken: PoolMod[], pair: PoolMod[]): PoolMod[] {
+    const price = ([a, b]: PoolMod[]) => Math.max(...[[option, a!, b!], [option, a!], [option, b!], [a!, b!]].map(set => this.table.getTriple(set)?.chaos ?? 0));
+    const sets = taken.flatMap((a, i) => taken.slice(i + 1).map(b => [a, b])).filter(set => set.every(m => m.statId !== option.statId));
+    return sets.reduce((best, set) => price(set) > price(best) ? set : best, pair);
   }
   private problem(error: unknown): string {
     if (!(error instanceof TradeError)) console.error(error);

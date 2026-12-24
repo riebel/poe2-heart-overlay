@@ -7,15 +7,17 @@ namespace HeartOverlay;
 internal static class Game
 {
     public sealed record Picture(bool Well, string?[] Rows);
-    public static readonly Rectangle Client = new(0, 0, 3840, 2160);
+    /// <summary>The player may move the window.</summary>
+    public static Rectangle Client { get; private set; }
+    public static void Move(int by) => Client = new(by, by / 2, 3840, 2160);
     private const int FirstRowMs = 300, NextRowMs = 450;
 
     /// <summary>Another program is in front.</summary>
     public static bool Away;
     /// <summary>Escape was pressed since the overlay last asked.</summary>
     public static bool Escape;
-    /// <summary>How long the next reads take, and which rows they cannot read (one bit each).</summary>
-    public static int OcrMs, Unread;
+    /// <summary>How long the next reads take, and in which rows they read nothing certain or another number (one bit each).</summary>
+    public static int OcrMs, Unread, Misread;
 
     public static bool Well { get; private set; }
     public static List<string> Taken { get; } = [];
@@ -28,7 +30,7 @@ internal static class Game
     private static bool _omen;
     private static int _names;
 
-    public static void Start() { (Away, Escape, OcrMs, Unread, Well, Rows, Selected, _applied, _omen, _names) = (false, false, 100, 0, true, null, -1, 0, false, 0); Taken.Clear(); }
+    public static void Start() { Move(0); (Away, Escape, OcrMs, Unread, Well, Rows, Selected, _applied, _omen, _names) = (false, false, 100, 0, true, null, -1, 0, false, 0); Taken.Clear(); }
 
     /// <summary>Confirmed, but the options are still there for a moment.</summary>
     public static bool Applying { get { Settle(); return _applied > 0; } }
@@ -38,7 +40,7 @@ internal static class Game
     public static bool AllVisible { get { Settle(); return Visible(2); } }
     public static Picture Look() { Settle(); return new(Well, [.. Enumerable.Range(0, 3).Select(i => Well && Visible(i) ? Rows![i] : null)]); }
 
-    private static void Roll() { Rows = [.. Enumerable.Range(0, 3).Select(_ => $"mod {++_names}")]; (Selected, _revealed) = (-1, Clock.Ms); }
+    private static void Roll() { Rows = [.. Enumerable.Range(0, 3).Select(_ => $"mod{++_names}")]; (Selected, _revealed) = (-1, Clock.Ms); }
 
     /// <summary>One button: Reveal without options, Confirm with one of them marked. True for a reveal.</summary>
     public static bool Button(int applyMs, bool omen)
@@ -58,8 +60,8 @@ internal static class Game
     public static bool CanReroll => Well && !Applying && _omen && AllVisible;
     public static void Reroll() { Roll(); _omen = false; Rerolls++; }
     public static bool CanLeave => Well && !Applying;
-    /// <summary>The Heart keeps its options, but none is marked any more.</summary>
-    public static void Leave() => (Well, Selected) = (false, -1);
+    /// <summary>The Heart keeps its options. Whether the mark stays is not known, so both happen.</summary>
+    public static void Leave(bool keepsMark) => (Well, Selected) = (false, keepsMark ? Selected : -1);
     public static void Open() { Well = true; Returns++; }
     public static void NewHeart() { Taken.Clear(); (Rows, Selected, _omen) = (null, -1, false); }
 }

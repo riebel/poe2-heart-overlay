@@ -238,6 +238,8 @@ internal static class Checks
         session.MayBeNew();
         session.Read([Known("a"), Unknown(), Unknown()]);
         var same = session.Picked == 0;
+        session.Read([Known("a") with { Text = "a, another roll" }, Unknown(), Unknown()]);
+        same &= session.Picked == 0;
         session.MayBeNew();
         session.Read([Unknown(), Known("d"), Known("e")]);
         var rerolled = session.Picked == -1;
@@ -246,7 +248,7 @@ internal static class Checks
         return [
             ("options that are gone cannot be confirmed", dropped),
             ("a choice made before the options were read counts", counted && unread),
-            ("after a click on reroll the choice counts only for the same options", same && rerolled),
+            ("the choice stays with another roll read, after a click on reroll only for the same options", same && rerolled),
             ("after the fourth one a new Heart begins", session.Slot == 1 && session.Taken.Count == 0)];
     }
 

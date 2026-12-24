@@ -15,11 +15,15 @@ internal sealed class Session(int slot = 1, IEnumerable<(int Slot, string Text)>
 
     /// <summary>The omen's reroll was clicked. New options have none marked, so until the next read the choice counts only if it finds the same ones.</summary>
     public void MayBeNew() => _mayBeNew = true;
+    public bool MayDiffer => _mayBeNew;
+
+    /// <summary>One of them is certainly another modifier. Not another roll: reading "52%" as "2%" makes no new option.</summary>
+    public bool Differs(IReadOnlyList<ModMatch> options) => Options is not null && Options.Zip(options).Any(p => p.First.Ok && p.Second.Ok && p.First.Id != p.Second.Id);
 
     /// <summary>Reading the same options again keeps the choice, because the game keeps it too. One that was not recognised may be any.</summary>
     public void Read(IReadOnlyList<ModMatch> options)
     {
-        if (Options is null || Options.Zip(options).Any(p => p.First.Ok && p.Second.Ok && p.First.Text != p.Second.Text)
+        if (Options is null || Differs(options)
             || (_mayBeNew && !Options.Zip(options).Any(p => p.First.Raw != "" && (p.First.Raw == p.Second.Raw || (p.First.Ok && p.Second.Ok))))) Picked = -1;
         (Options, _mayBeNew) = (options, false);
     }
@@ -40,6 +44,8 @@ internal sealed class Session(int slot = 1, IEnumerable<(int Slot, string Text)>
         if (++Slot > 4) { Slot = 1; Taken.Clear(); }
         Drop();
     }
+    /// <summary>The Well was closed. Nobody knows whether the game keeps the mark, so only a new click or the options being gone tells.</summary>
+    public void Unmark() => Picked = -1;
     /// <summary>The options no longer count, the Heart does.</summary>
     public void Drop() { Options = null; Picked = -1; _mayBeNew = false; }
     /// <summary>What the Heart carries once the marked option is confirmed.</summary>

@@ -1003,3 +1003,28 @@ test('reveal 4: too few offers for one third modifier leave the search to the ot
   assert.ok(searches.some(s => s.length === 3 && s.includes('Extra Lightning') && s.includes('Stun Threshold')));
   await done();
 });
+test('reveal 3 read again: too few offers now drop the live price from before', async () => {
+  let few = false;
+  const fire = (shorts: string[]) => shorts.some(s => /Extra (Fire|Cold|Lightning)/.test(s));
+  const { service, sent, clock, fill, done } = await setup((shorts, stats) => fire(shorts) || stats.length < 3 ? { total: 60, divine: 2 } : { total: few ? 19 : 60, divine: 8 });
+  await fill('Extra Chaos', 'Rage on Hit', 3);
+  const third = { type: 'options' as const, slot: 3, taken: rich4.slice(0, 2), options: third21 };
+  await service.handle({ ...third, id: 1 });
+  assert.equal(last(sent).tags[0]!.title, '8 div');
+  clock.now += 11 * 60000; few = true;
+  await service.handle({ ...third, id: 2 });
+  await service.handle({ type: 'options', id: 3, slot: 4, taken: [...rich4.slice(0, 2), { slot: 3, text: third21[0]! }], options: ['Lightning', 'Cold', 'Fire'].map(e => `Gain 9% of Damage as Extra ${e} Damage`) });
+  assert.ok(last(sent).tags.every(t => t.title !== '8 div'), JSON.stringify(last(sent).tags));
+  await done();
+});
+test('a valuable Heart: an option is searched with the two modifiers the table prices highest with it', async () => {
+  const { service, sent, table, clock, searches, fill, done } = await setup(shorts => ({ total: 60, divine: shorts.length < 3 ? 5 : shorts.includes('Extra Lightning') && shorts.includes('Attack Speed') ? 20 : 12 }));
+  await fill('Extra Chaos', 'Rage on Hit', 9); await fill('Extra Chaos', 'Attack Speed', 6); await fill('Extra Lightning', 'Extra Chaos', 5);
+  await table.store([by('Extra Chaos'), by('Extra Lightning'), by('Attack Speed')], { at: clock.now, offers: 60, chaos: 275 });
+  const speed = '4% increased Attack Speed', taken = [...rich4.slice(0, 2), { slot: 3, text: speed }];
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: rich4.slice(0, 2), options: [speed, third21[0]!, third21[1]!] });
+  searches.length = 0;
+  await service.handle({ type: 'options', id: 2, slot: 4, taken, options: ['Lightning', 'Cold', 'Fire'].map(e => `Gain 9% of Damage as Extra ${e} Damage`) });
+  assert.deepEqual([last(sent).tags[0]!.title, last(sent).tags[0]!.best, searches.length], ['20 div', true, 3]);
+  await done();
+});

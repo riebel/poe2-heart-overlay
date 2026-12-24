@@ -50,8 +50,9 @@ internal sealed class OptionReader
     {
         var seen = (Game.Picture)picture.Tag!;
         await Clock.Delay(Game.OcrMs);
-        return [.. seen.Rows.Select((text, i) => text is null ? new ModMatch("", null, "", [], 0) : (Game.Unread >> i & 1) != 0 ? new(text + "?", null, text + "?", [], 0.7) : new ModMatch(text, text, text, [], 1))];
+        return [.. seen.Rows.Select((text, i) => text is null ? new ModMatch("", null, "", [], 0) : (Game.Unread >> i & 1) != 0 ? new(text + "?", null, text + "?", [], 0.7) : Certain(text, (Game.Misread >> i & 1) != 0 ? 2 : 52))];
     }
+    private static ModMatch Certain(string name, int roll) => new($"{name} {roll}%", name, $"{name} {roll}%", [roll], 1);
     public async Task<bool> IsWellAsync(Bitmap title) { var seen = (Game.Picture)title.Tag!; await Clock.Delay(30); return seen.Well; }
 }
 
@@ -64,7 +65,10 @@ internal sealed class Pricer : IDisposable
     public event Action? Stopped { add { } remove { } }
     public event Action<string>? Logged { add { } remove { } }
     public bool Running => true;
-    public static (int Slot, string[] Taken, string[] Options)? Asked;
+    public static string? Asked;
+    public static string Question(int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options) => $"reveal {slot}: {string.Join(", ", taken.Select(t => t.Text))} with {string.Join(", ", options)}";
+    /// <summary>Questions about the omen.</summary>
+    public static int Omens;
     public void Say(Notice notice) => Noticed?.Invoke(notice);
     public void Say(string status) => StatusChanged?.Invoke(status);
     public void GameLog(string path) { }
@@ -73,18 +77,20 @@ internal sealed class Pricer : IDisposable
     public void Taken(IEnumerable<(int Slot, string Text)> taken) { }
     public async void Ask(int id, int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options)
     {
-        Asked = (slot, [.. taken.Select(t => t.Text)], [.. options]);
+        var question = Asked = Question(slot, taken, options);
         await Clock.Delay(700);
-        Answered?.Invoke(new(id, "prices", [new("1c", "", true), new("1c", "", false), new("1c", "", false)], true));
+        Answered?.Invoke(new(id, question, [new("1c", "", true), new("1c", "", false), new("1c", "", false)], true));
     }
-    public async void AskOmen(int id, IEnumerable<(int Slot, string Text)> taken) { await Clock.Delay(300); Answered?.Invoke(new(id, "omen", [new("Worth it", "", false)], true, true)); }
+    public async void AskOmen(int id, IEnumerable<(int Slot, string Text)> taken) { Omens++; await Clock.Delay(300); Answered?.Invoke(new(id, "omen", [new("Worth it", "", false)], true, true)); }
     public void Dispose() { }
 }
 
 internal sealed class OverlayWindow
 {
     public bool Visible { get; set; }
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false) => Visible = true;
+    /// <summary>Where the last prices were drawn.</summary>
+    public static Layout? At;
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false) => (Visible, At) = (true, layout);
     public void Message(Layout layout, string text) => Visible = true;
     public bool EndMessage() => false;
     public void Hide() => Visible = false;
