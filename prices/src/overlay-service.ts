@@ -402,7 +402,7 @@ function advice(listing: Listing, divine: number): string {
   return `List at: ${listing.amount} ${listing.currency}${why}`;
 }
 
-const REASONS = { '': '', fit: 'fits better together', hope: 'tied · would fit', price: 'tied · mod itself worth more', meta: 'tied · played more often', none: 'tied · matter of taste' };
+const REASONS = { '': '', fit: 'fits better together', hope: 'tied · would fit', price: 'tied · mod itself worth more', tier: 'tied · more in demand', meta: 'tied · played more often', none: 'tied · matter of taste' };
 /** One option always gets the frame, unless one of them could not be read. "likely best" while prices are missing and nothing else explains it. */
 export function toTags(values: Value[], divine: number, choice: Choice | null, taken: PoolMod[], advice?: string): Tag[] {
   const comparable = values.every(v => v.reliable);

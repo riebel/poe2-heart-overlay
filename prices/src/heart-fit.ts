@@ -96,7 +96,7 @@ const NEAR = 0.9;
 const CLEARLY_CHEAPER = 0.6;
 /** Before reveal 4 an option that works against a modifier already taken counts for less: the market pays for three that work together. */
 const CLASH = 0.8;
-export type Choice = { index: number; reason: '' | 'fit' | 'hope' | 'price' | 'meta' | 'none'; hope?: PoolMod };
+export type Choice = { index: number; reason: '' | 'fit' | 'hope' | 'price' | 'tier' | 'meta' | 'none'; hope?: PoolMod };
 /** How far one prefix must lift the Heart above its average value to be what the Heart hopes for at reveal 4. */
 const HOPE = 2;
 /** The option to take: value first, then what fits the taken modifiers, then a clearly higher price of the modifier itself, then how widely it is used,
@@ -108,7 +108,7 @@ export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: { mod: P
   if (left.length === 1) return { index: left[0]!.index, reason: left[0]!.chaos >= Math.max(...rows.map(r => r.chaos)) ? '' : 'fit' };
   const hope = slot < 4 ? hopedFor(table, taken, Math.max(...rows.map(r => r.chaos)) * HOPE) : null;
   const stages: [Choice['reason'], (r: typeof rows[number]) => number, number][] = [['fit', r => r.fit, 1], ['price', r => ownPrice(table, r.mod), CLEARLY_CHEAPER],
-    ['none', r => r.mod.tier, 1], ['hope', r => hope ? fit(r.mod, [hope]).score : 0, 1], ['price', r => ownPrice(table, r.mod), NEAR]];
+    ['tier', r => r.mod.tier, 1], ['hope', r => hope ? fit(r.mod, [hope]).score : 0, 1], ['price', r => ownPrice(table, r.mod), NEAR]];
   if (meta) stages.push(['meta', r => played(r.mod, meta), NEAR]);
   for (const [reason, score, near] of stages) {
     const scores = left.map(score), best = Math.max(...scores);

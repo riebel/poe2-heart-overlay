@@ -435,6 +435,11 @@ test('modifiers fit or clash by build and theme', () => {
   assert.deepEqual(pick(['Minion Speed', 'Attack Speed', 'Cast Speed'], [30, 30, 30], []), { index: 1, reason: 'meta' });
   assert.deepEqual(pick(['Minion Speed', 'Flask Duration', 'Spell Crit'], [31, 30, 30], ['Crit Damage']), { index: 2, reason: 'fit' });
   assert.deepEqual(pick(['Flask Duration', 'Crit Damage', 'Flask Charges'], [30, 30, 30], []), { index: 1, reason: 'price' });
+  // Heart of 24 Dec 2026: the own prices are close, the modifier in more demand wins. Only without any difference it is a matter of taste.
+  const close = { pool, get: (a: { short: string }) => ({ at: 0, offers: 100, chaos: a.short === 'Life on Kill' ? 23 : 20 }) };
+  const tied = (names: string[]) => choose(close, names.map(n => ({ mod: by(n), chaos: 94 })), [by('Extra Chaos')], 2, null);
+  assert.deepEqual(tied(['Max Cold Res', 'Mana Regen', 'Life on Kill']), { index: 0, reason: 'tier' });
+  assert.deepEqual(tied(['Mana Regen', 'Life Regen']), { index: 0, reason: 'none' });
   // A clash costs a fifth before reveal 4; a clearly higher value and a real final price still win.
   assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [30, 25, 10], ['Crit Damage']), { index: 1, reason: 'fit' });
   assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [60, 25, 10], ['Crit Damage']), { index: 0, reason: '' });
