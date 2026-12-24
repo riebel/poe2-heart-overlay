@@ -1,18 +1,17 @@
 import { TradeError } from './errors.js';
 import { RateLimiter, type RequestGroup } from './rate-limit.js';
-import type { StateStore } from './state.js';
 
 const ORIGIN = 'https://www.pathofexile.com';
+/** One request at a time, never faster than the trade site allows. */
 export class TradeHttp {
   private queue: Promise<unknown> = Promise.resolve();
   private stopping = new AbortController();
   private pending = 0;
-  constructor(readonly limiter: RateLimiter, private readonly userAgent: string, private readonly fetcher: typeof fetch = fetch, private readonly store?: StateStore) {}
+  constructor(readonly limiter: RateLimiter, private readonly userAgent: string, private readonly fetcher: typeof fetch = fetch) {}
   request(group: RequestGroup, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
-    if (this.pending >= 16) return Promise.reject(new TradeError('SERVER_BUSY', 'Request queue is full. Wait before submitting more searches.',20));
+    if (this.pending >= 16) return Promise.reject(new TradeError('SERVER_BUSY', 'Too many requests are waiting.',20));
     this.pending++;
     signal = signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal;
-    // Local queue bounds work; the store serializes requests across chat processes.
     const work = async () => {
       signal?.throwIfAborted();
       await this.limiter.acquire(group, signal);
@@ -54,21 +53,12 @@ export class TradeHttp {
       try { return await response.json(); }
       catch { throw new TradeError('INVALID_JSON', 'Trade endpoint returned invalid JSON.'); }
     };
-    const task = this.queue.then(() => this.store
-      ? this.store.runExclusive(async state => { this.limiter.restore(state); return work(); }, signal)
-      : work()).finally(() => { this.pending--; });
+    const task = this.queue.then(work).finally(() => { this.pending--; });
     this.queue = task.catch(() => {});
     return task;
   }
-  async status() {
-    if (!this.store) return this.limiter.status();
-    const task = this.queue.then(() => this.store!.runExclusive(async state => {
-      this.limiter.restore(state);
-      return this.limiter.status();
-    }, this.stopping.signal));
-    this.queue = task.catch(() => {});
-    return task;
-  }
+  /** After the running request, which can still change it. */
+  async status() { await this.queue; return this.limiter.status(); }
   async close(): Promise<void> {
     this.stopping.abort();
     await this.queue;

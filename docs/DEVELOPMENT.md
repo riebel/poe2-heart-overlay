@@ -12,7 +12,7 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 
 - `app/`: the overlay (C#, Windows Forms)
 - `prices/`: prices and advice (TypeScript), started by the overlay. Tests: `npm test`
-- `server/`: service and web server configuration for the price table (`prices/src/poe2/table-server.ts`)
+- `server/`: service and web server configuration for the price table (`prices/src/table-server.ts`)
 - `app/data/desecrated-mods.json`: the modifiers from the trade site, to be renewed when a league adds new ones
 
 ## Reading the screen

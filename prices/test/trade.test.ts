@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TradeError } from '../src/errors.js';
+import { marketPrice, toChaos } from '../src/heart.js';
+import { TradeHttp } from '../src/http.js';
+import { CLOUDFLARE, RateLimiter } from '../src/rate-limit.js';
+import { StateStore } from '../src/state.js';
+import { heartQuery, selectLeague, TradeService } from '../src/trade.js';
+
+const HOUR = 3600000;
+const clockAt = (now: number) => { const clock = { at: now, now: () => clock.at, sleep: async (ms: number) => { clock.at += ms; } }; return clock; };
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+const code = (expected: string) => (error: unknown) => error instanceof TradeError && error.code === expected;
+
+test('the current league is the softcore challenge league of PoE 2', () => {
+  const leagues = [{ id: 'Standard', realm: 'poe2' }, { id: 'HC Season', realm: 'poe2' }, { id: 'Season', realm: 'poe2' }, { id: 'Other', realm: 'pc' }];
+  assert.equal(selectLeague(leagues), 'Season');
+  assert.equal(selectLeague(leagues, 'Standard'), 'Standard');
+  assert.throws(() => selectLeague(leagues, 'Other'), code('LEAGUE_UNKNOWN'));
+  assert.throws(() => selectLeague([...leagues, { id: 'Event' }]), code('LEAGUE_UNKNOWN'));
+});
+
+test('a search asks for instant buyout only and keeps only offers that prove it', async () => {
+  const offer = (id: string, more: object = {}, listing: object = {}) => ({ id, listing: { fee: 1, price: { amount: 2, currency: 'divine' }, account: { name: `s-${id}` }, ...listing }, item: { id, league: 'Season', explicitMods: ['a', { description: 'b' }], ...more } });
+  const calls: { url: string; body?: string }[] = [], clock = clockAt(1000 * HOUR);
+  const fetcher = async (url: any, init: any) => {
+    calls.push({ url, body: init.body });
+    return url.includes('/search/') ? json({ id: 'Q', result: ['1', '2', '3', '4', '5'], total: 80 })
+      : json({ result: [offer('2'), null, offer('1'), offer('3', { league: 'Standard' }), offer('4', {}, { fee: undefined }), offer('9')] });
+  };
+  const trade = new TradeService(new TradeHttp(new RateLimiter(undefined, undefined, 0, clock), 'test', fetcher as typeof fetch), undefined, clock.now);
+  const [first, again] = await Promise.all([1, 2].map(() => trade.search('Season', [{ id: 'x', min: 3 }, { id: 'y' }])));
+  assert.deepEqual([first!.totalMatches, first!.listings.map(l => l.seller), first!.listings[0]!.item.explicitMods], [80, ['s-1', 's-2'], ['a', 'b']]);
+  assert.deepEqual([again, calls.length], [first, 2]);
+  assert.equal(calls[0]!.body, JSON.stringify(heartQuery([{ id: 'x', min: 3 }, { id: 'y' }])));
+  assert.match(calls[0]!.body!, /"status":\{"option":"securable"\}.*"filters":\[\{"id":"x","value":\{"min":3\}\},\{"id":"y"\}\]/);
+  assert.equal(calls[1]!.url, 'https://www.pathofexile.com/api/trade2/fetch/1,2,3,4,5?query=Q&realm=poe2');
+});
+
+test('the market price is the third-cheapest offer of different sellers', () => {
+  const listings = ['a', 'a', 'b', null, 'c', 'd', 'e', 'f'].map((seller, i) => ({ seller, price: { amount: i + 1, currency: 'divine' }, item: {} }));
+  assert.deepEqual(marketPrice({ totalMatches: 50, listings }), { amount: 5, currency: 'divine' });
+  assert.equal(marketPrice({ totalMatches: 19, listings }), null);
+  assert.equal(marketPrice({ totalMatches: 50, listings: listings.slice(0, 7) }), null);
+  assert.deepEqual([toChaos({ amount: 2, currency: 'divine' }, { divine: 25 }), toChaos({ amount: 2, currency: 'chaos' }, {}), toChaos({ amount: 2, currency: 'mirror' }, {})], [50, 2, null]);
+});
+
+test('searches rest before Cloudflare locks them, and go on when enough are free again', async () => {
+  const clock = clockAt(1000 * HOUR), limiter = new RateLimiter(undefined, undefined, 0, clock);
+  // Wide official limits, so that only the own break counts.
+  Object.assign(limiter.state, { groups: { search: 'p' }, policies: { p: [{ limit: 1000, count: 0, periodMs: HOUR, resetAt: 0 }] } });
+  for (let i = 0; i < CLOUDFLARE.most; i++) { await limiter.acquire('search'); clock.at += 40000; }
+  await assert.rejects(limiter.acquire('search'), code('RATE_LIMIT_WAIT'));
+  const { retryAfterSecondsByEndpoint: wait, blockedUntil } = limiter.status();
+  assert.ok(wait.search! > 60 && wait.search! <= 600 && wait.fetch === 0 && blockedUntil === null);
+  clock.at += wait.search! * 1000;
+  for (let i = 0; i < CLOUDFLARE.free; i++) await limiter.acquire('search');
+  await assert.rejects(limiter.acquire('search'), code('RATE_LIMIT_WAIT'));
+});
+
+test('a refusal stops all requests for as long as the trade site says', async () => {
+  const clock = clockAt(1000 * HOUR), limiter = new RateLimiter(undefined, undefined, 0, clock);
+  let calls = 0;
+  const http = new TradeHttp(limiter, 'test', (async () => { calls++; return json({}, 429, { 'retry-after': '600' }); }) as typeof fetch);
+  await assert.rejects(http.request('search', '/x', {}), code('UPSTREAM_RATE_LIMIT'));
+  await assert.rejects(http.request('fetch', '/x'), (error: unknown) => code('RATE_LIMIT_WAIT')(error) && (error as TradeError).retryAfterSeconds! >= 600);
+  assert.deepEqual([calls, (await http.status()).requestsLeft.search], [1, 0]);
+});
+
+test('the limits stated by the trade site replace the assumed ones, some room is left to the player', async () => {
+  const clock = clockAt(1000 * HOUR), left = async (keepFree: number) => {
+    const limiter = new RateLimiter(undefined, undefined, keepFree, clock);
+    await limiter.observe('search', new Headers({ 'x-rate-limit-policy': 'p', 'x-rate-limit-rules': 'Ip', 'x-rate-limit-ip': '5:10:60,40:300:600', 'x-rate-limit-ip-state': '1:10:0,12:300:0' }), 200);
+    return limiter.status().requestsLeft.search;
+  };
+  assert.deepEqual([await left(0), await left(10)], [25, 18]);
+});
+
+test('what was used up survives a restart, and an unreadable file means waiting', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'state-')), store = new StateStore(join(directory, 'data'));
+  assert.equal(await store.read(), undefined);
+  const limiter = new RateLimiter(await store.read(), state => store.save(state));
+  await limiter.acquire('search');
+  assert.deepEqual(await store.read(), JSON.parse(await readFile(join(directory, 'data', 'rate-state.json'), 'utf8')));
+  assert.equal((await store.read())!.searches!.length, 1);
+  await writeFile(join(directory, 'data', 'rate-state.json'), '{"version"');
+  assert.ok(new RateLimiter(await store.read()).status().retryAfterSeconds > 500);
+  await rm(directory, { recursive: true });
+});

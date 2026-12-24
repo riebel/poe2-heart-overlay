@@ -3,20 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TradeError } from '../../src/errors.js';
-import { bestCase, expectedBest, expectedValue, listingPrice, livePairs, omenValue } from '../../src/poe2/heart-advice.js';
-import { choose, fit, namesInRules, parseMeta } from '../../src/poe2/heart-fit.js';
-import { buildPool, type PoolMod } from '../../src/poe2/heart-pool.js';
-import { PairTable } from '../../src/poe2/heart-table.js';
-import { money, OverlayService, type Market, type OverlayMessage } from '../../src/poe2/overlay-service.js';
-import { parseRates } from '../../src/poe2/rates.js';
-import { SERVER_PACE_MS } from '../../src/poe2/table-sync.js';
-import { CLOUDFLARE } from '../../src/rate-limit.js';
+import { TradeError } from '../src/errors.js';
+import { bestCase, expectedBest, expectedValue, listingPrice, livePairs, omenValue } from '../src/heart-advice.js';
+import { choose, fit, namesInRules, parseMeta } from '../src/heart-fit.js';
+import { buildPool, type PoolMod } from '../src/heart-pool.js';
+import { PairTable } from '../src/heart-table.js';
+import { money, OverlayService, type Market, type OverlayMessage } from '../src/overlay-service.js';
+import { parseRates } from '../src/rates.js';
+import { SERVER_PACE_MS } from '../src/table-sync.js';
+import { CLOUDFLARE } from '../src/rate-limit.js';
 
-const entries = JSON.parse(await readFile(new URL('../../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
+const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
 const { pool, missing } = buildPool(entries);
 const by = (short: string) => pool.find(m => m.short === short)!;
-const rates = parseRates({ core: { primary: 'divine', rates: { exalted: 300, chaos: 25 } }, lines: [] }, 'Season', '2026-12-24T05:00:00Z');
+const rates = parseRates({ core: { primary: 'divine', rates: { exalted: 300, chaos: 25 } }, lines: [] });
 const HOUR = 3600000;
 
 async function setup(search: (shorts: string[], stats: any[]) => { total: number; divine: number; mods?: string[] } | TradeError, searchesLeft = 20, longCount = 0, market: Market = {}) {
@@ -25,7 +25,7 @@ async function setup(search: (shorts: string[], stats: any[]) => { total: number
   const table = new PairTable(join(directory, 'prices.json'), 'Season', pool, () => clock.now);
   const trade = {
     status: async () => ({ requestsLeft: { search: searchesLeft, fetch: 40 }, groups: { search: 'p' }, policies: { p: [{ limit: 600, count: longCount, periodMs: 6 * HOUR, resetAt: clock.now + HOUR }] } }),
-    search: async ({ stats }: any, signal?: AbortSignal) => {
+    search: async (_league: string, stats: any[], signal?: AbortSignal) => {
       signal?.throwIfAborted();
       // Options of reveal 4 are prefixes; for a shared stat the test never relies on the side.
       const shorts = stats.map((s: any) => pool.find(m => m.statId === s.id)!.short);

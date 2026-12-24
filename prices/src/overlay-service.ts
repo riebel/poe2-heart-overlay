@@ -1,10 +1,10 @@
 /** Prices for the Heart overlay: answers reveals, and fills the pair table while no Heart is being revealed. */
 import { z } from 'zod';
-import { TradeError } from '../errors.js';
-import type { TradeService } from '../trade.js';
+import { TradeError } from './errors.js';
+import type { TradeService } from './trade.js';
 import { bestCase, bestPartner, expectedValue, listingPrice, livePairs, MATERIAL_CHAOS, omenValue, type Listing, type Rival } from './heart-advice.js';
 import { choose, fit, type Choice, type Meta } from './heart-fit.js';
-import { HEART, marketPrice, toChaos } from './heart.js';
+import { marketPrice, toChaos } from './heart.js';
 import { excluded, modKey, sideOf, type PoolMod, type StatFilter } from './heart-pool.js';
 import { STRONG_DIVINES, VALUABLE_DIVINES, type PairTable } from './heart-table.js';
 import { cleanMarkup, resolveMod, type StatEntry } from './mods.js';
@@ -63,7 +63,7 @@ export type Market = { omen?: () => Promise<number | null>; meta?: Meta | null }
 const MAX_OMEN_SEARCHES = 3;
 /** Above this share of missing prices the advice on the omen is only a tendency. */
 const OMEN_GAPS = 0.3;
-/** The gain comes from asking prices and rare hits, the cost is certain: "ja" needs this much more, and the same below counts as close. */
+/** The gain comes from asking prices and rare hits, the cost is certain: a yes needs this much more, and the same below counts as close. */
 const OMEN_MARGIN = 0.2;
 
 /** live: what the search behind the price showed, for the price to ask. */
@@ -157,7 +157,7 @@ export class OverlayService {
     const { id, taken } = message;
     const request = ++this.request;
     this.omen = null;
-    const [rates, cost] = await Promise.all([this.rates(this.league), this.market.omen?.() ?? null, this.checkLock()]);
+    const [rates, cost] = await Promise.all([this.rates(), this.market.omen?.() ?? null, this.checkLock()]);
     if (request !== this.request) return;
     const mods = taken.flatMap(t => this.find(t.text, t.slot)?.mod ?? []), worth = this.triples.get(textKey(taken))?.live.chaos ?? 0;
     let problem = '';
@@ -208,7 +208,7 @@ export class OverlayService {
     const request = ++this.request, current = () => request === this.request;
     if (slot < 4) this.omen = null;
     if (slot === 1) this.triples.clear();
-    const [rates] = await Promise.all([this.rates(this.league), this.checkLock()]);
+    const [rates] = await Promise.all([this.rates(), this.checkLock()]);
     if (!current()) return;
     if (!rates) { this.send({ type: 'prices', id, final: true, header: `Reveal ${slot}/4 · no exchange rate`, tags: options.map(() => ({ title: '–', detail: 'poe.ninja unreachable', best: false })) }); return; }
     const divine = rates.chaosPerDivine;
@@ -387,8 +387,8 @@ export class OverlayService {
     const key = JSON.stringify(stats), known = signal ? undefined : this.answers.get(key);
     if (known && this.now() - known.at < ANSWER_MS) return known.found;
     this.lastSearch = this.now();
-    const result = await this.service.search({ ...HEART, league: this.league, stats, limit: 10 }, signal);
-    const price = marketPrice(result, rates.chaosPer);
+    const result = await this.service.search(this.league, stats, signal);
+    const price = marketPrice(result);
     const searched = this.entries.filter(e => stats.some(s => s.id === e.id));
     const rivals = result.listings.flatMap(({ price: asked, item }) => {
       const chaos = toChaos(asked, rates.chaosPer), rolls = new Map<string, number | null>();
@@ -397,7 +397,7 @@ export class OverlayService {
       }
       return chaos === null ? [] : { chaos, rolls: stats.map(s => rolls.get(s.id) ?? null) };
     });
-    const found = { offers: result.totalMatches, chaos: price && toChaos(price.price, rates.chaosPer), rivals };
+    const found = { offers: result.totalMatches, chaos: price && toChaos(price, rates.chaosPer), rivals };
     for (const [old, { at }] of this.answers) if (this.now() - at >= ANSWER_MS) this.answers.delete(old);
     this.answers.set(key, { at: this.now(), found });
     return found;
@@ -429,7 +429,7 @@ export class OverlayService {
     if (requestsLeft.search <= 1) return 20000;
     const crowded = (policies[groups.search ?? ''] ?? []).some(w => w.periodMs > LONG_WINDOW_MS && w.resetAt > this.now() && w.count >= w.limit * LONG_WINDOW_SHARE);
     if (crowded && this.now() - this.lastSearch < PROBE_MS) return 60000;
-    const rates = await this.rates(this.league);
+    const rates = await this.rates();
     if (!rates) return 60000;
     this.divine = rates.chaosPerDivine;
     const mods = this.table.next(rates.chaosPerDivine, true);

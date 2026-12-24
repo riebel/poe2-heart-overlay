@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildPool } from '../../src/poe2/heart-pool.js';
-import { PairTable } from '../../src/poe2/heart-table.js';
-import { TableDownload, webCall } from '../../src/poe2/table-sync.js';
+import { buildPool } from '../src/heart-pool.js';
+import { PairTable } from '../src/heart-table.js';
+import { TableDownload, webCall } from '../src/table-sync.js';
 
-const entries = JSON.parse(await readFile(new URL('../../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
+const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
 const { pool } = buildPool(entries);
 const by = (short: string) => pool.find(m => m.short === short)!;
 const entry = (at: number, chaos: number) => ({ at, offers: 100, chaos });

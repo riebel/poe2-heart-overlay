@@ -1,6 +1,6 @@
 /** The price table is filled on the user's own server, on its own. The overlay only downloads it: the server learns nothing about its users. */
 import { z } from 'zod';
-import { USER_AGENT } from '../user-agent.js';
+import { USER_AGENT } from './user-agent.js';
 import { entrySchema, type PairTable } from './heart-table.js';
 
 /** From one search of the server to the next: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE in rate-limit.ts). */
@@ -9,7 +9,7 @@ const DOWNLOAD_MS = 5 * 60000;
 /** Entries are asked for again for a while, in case the clocks differ. */
 const OVERLAP_MS = 30 * 60000;
 
-export const tableSchema = z.object({ league: z.string(), entries: z.record(z.string(), entrySchema) });
+const tableSchema = z.object({ league: z.string(), entries: z.record(z.string(), entrySchema) });
 
 export class TableDownload {
   private last = 0;

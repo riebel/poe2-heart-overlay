@@ -1,8 +1,8 @@
 /** Resolves modifier text as shown in game ("5% reduced Slowing Potency ...") to stat IDs of the PoE 2 trade catalog. */
-import { TradeError } from '../errors.js';
+import { TradeError } from './errors.js';
 
 export type StatEntry = { id: string; text: string };
-export type ResolvedMod = { text: string; statId: string; template: string; value: number | null; filter: { id: string; min?: number; max?: number } };
+type ResolvedMod = { text: string; statId: string; template: string; value: number | null; filter: { id: string; min?: number; max?: number } };
 
 /** "[SkillSpeed|Skill Speed]" => "Skill Speed", "[Ailments]" => "Ailments". */
 export function cleanMarkup(text: string): string {
@@ -12,11 +12,11 @@ const NUMBER = /[+-]?\d+(?:\.\d+)?/g;
 /** The catalog marks some entries "(Jewel)" or "(Local)"; the game never shows that. */
 const normalize = (text: string) => cleanMarkup(text).replace(/\s+/g, ' ').replace(/ \((?:jewel|local)\)$/i, '').trim().toLowerCase();
 /** Text with every number replaced, so the same modifier counts as one regardless of its roll. */
-export function modTemplate(text: string): string {
+function modTemplate(text: string): string {
   return normalize(text).replace(NUMBER, '#');
 }
 /** A roll slightly below the own one is what a buyer would also accept; never looser than one step for small integers. */
-export function searchMinimum(value: number): number {
+function searchMinimum(value: number): number {
   return Math.min(value, Math.floor(value * 0.9));
 }
 

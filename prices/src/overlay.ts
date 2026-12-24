@@ -1,22 +1,22 @@
 /** Started by the Heart overlay (app/): JSON lines on stdin and stdout. */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { TradeError } from '../errors.js';
-import { TradeHttp } from '../http.js';
-import { CLOUDFLARE, RateLimiter } from '../rate-limit.js';
-import { StateStore } from '../state.js';
-import { POE2, TradeService } from '../trade.js';
-import { USER_AGENT } from '../user-agent.js';
+import { TradeError } from './errors.js';
+import { TradeHttp } from './http.js';
+import { RateLimiter } from './rate-limit.js';
+import { StateStore } from './state.js';
+import { TradeService } from './trade.js';
+import { USER_AGENT } from './user-agent.js';
 import { AreaLog, WELL_AREA } from './area-log.js';
 import { fetchMeta } from './heart-fit.js';
 import { buildPool } from './heart-pool.js';
 import { PairTable } from './heart-table.js';
 import { OverlayService, requestSchema, type OverlayMessage } from './overlay-service.js';
-import { createRateSource, NinjaRates } from './rates.js';
+import { NinjaRates } from './rates.js';
 import { TABLE_URL, TableDownload, webCall } from './table-sync.js';
 
 const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-overlay'));
@@ -24,7 +24,6 @@ const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-o
 const background = !process.argv.includes('--no-table');
 const send = (message: OverlayMessage) => { process.stdout.write(`${JSON.stringify(message)}\n`); };
 
-await mkdir(stateDir, { recursive: true });
 const store = new StateStore(stateDir);
 const stop = new AbortController();
 // Listen first: a closed pipe during the start must end the process too.
@@ -66,7 +65,7 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 const startPath = join(stateDir, 'poe2-heart-start.json'), START_MAX_AGE_MS = 48 * 3600000;
 const startSchema = z.object({ at: z.number(), league: z.string(), entries: z.array(z.looseObject({ id: z.string(), text: z.string() })).min(1) });
 async function startData(trade: TradeService) {
-  const live = async () => ({ league: await trade.currentLeague(stop.signal), entries: await trade.statEntries('desecrated', stop.signal) });
+  const live = async () => ({ league: await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) });
   const keep = async (data: Awaited<ReturnType<typeof live>>) => {
     await writeFile(startPath, JSON.stringify({ at: Date.now(), ...data })).catch(error => console.error(`Start data not saved: ${error}`));
     return data;
@@ -82,18 +81,17 @@ async function startData(trade: TradeService) {
 lines.on('line', line => receive(line));
 lines.on('close', () => stop.abort());
 
-const limiter = new RateLimiter(await store.open(), value => store.save(value), undefined, 4000, undefined, 10, CLOUDFLARE);
-const http = new TradeHttp(limiter, USER_AGENT, undefined, store);
+const limiter = new RateLimiter(await store.read(), value => store.save(value), 10);
+const http = new TradeHttp(limiter, USER_AGENT);
 try {
-  const trade = new TradeService(http, undefined, process.env.POE2_LEAGUE, undefined, POE2);
-  trade.leaguesTtlMs = 12 * 3600000;
+  const trade = new TradeService(http, process.env.POE2_LEAGUE);
   const { league, entries } = await startData(trade);
   const { pool, missing } = buildPool(entries);
   if (missing.length) console.error('Not in the trade catalog, never priced:', missing.join('; '));
   const table = new PairTable(join(stateDir, 'poe2-heart-prices.json'), league, pool);
   await table.load();
   const ninja = new NinjaRates();
-  const rates = createRateSource(ninja, async () => league);
+  const rates = () => ninja.get(league);
   let unreadable = '';
   const lookAround = async () => {
     try { await areas?.poll(); unreadable = ''; }
@@ -143,5 +141,4 @@ try {
 } finally {
   lines.close();
   await http.close();
-  await store.close();
-}
+  }

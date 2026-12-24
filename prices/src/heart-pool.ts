@@ -4,6 +4,7 @@
  * Instant" were on none of more than 10,000 Hearts for sale.
  */
 import { resolveMod, type StatEntry } from './mods.js';
+import type { StatFilter } from './trade.js';
 
 export type Side = 'prefix' | 'suffix';
 /** Prefix, suffix, suffix, prefix. */
@@ -100,7 +101,7 @@ const SUFFIXES: Record<1 | 2, Row[]> = {
   ],
 };
 
-export type StatFilter = { id: string; min?: number; max?: number };
+export type { StatFilter };
 export type PoolMod = { key: string; side: Side; tier: 1 | 2 | 3; short: string; statId: string;
   /** Any roll. Limited only where a prefix and a suffix share one stat and differ just by the roll. */
   filter: StatFilter };

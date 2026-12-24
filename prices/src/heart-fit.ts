@@ -1,5 +1,5 @@
 /** Which Heart modifiers belong together, and which kinds of build are played: decides between options of about equal value. */
-import { USER_AGENT } from '../user-agent.js';
+import { USER_AGENT } from './user-agent.js';
 import { z } from 'zod';
 import { excluded, type PoolMod } from './heart-pool.js';
 import type { PairTable } from './heart-table.js';
@@ -32,7 +32,7 @@ const THEMES: string[][] = [
 ];
 export const namesInRules = [...Object.keys(BUILDS), ...THEMES.flat()];
 
-export type Fit = { score: number; good?: PoolMod; bad?: PoolMod };
+type Fit = { score: number; good?: PoolMod; bad?: PoolMod };
 export function fit(mod: PoolMod, taken: PoolMod[]): Fit {
   const result: Fit = { score: 0 }, builds = BUILDS[mod.short];
   for (const other of taken) {

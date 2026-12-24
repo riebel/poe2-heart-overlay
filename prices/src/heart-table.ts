@@ -6,7 +6,7 @@ import { excluded, type PoolMod } from './heart-pool.js';
 const HOUR = 3600000;
 export const entrySchema = z.object({ at: z.number(), offers: z.number(), chaos: z.number().nullable() });
 /** chaos null: fewer than 20 offers, so no market price. */
-export type Entry = z.infer<typeof entrySchema>;
+type Entry = z.infer<typeof entrySchema>;
 const fileSchema = z.object({ version: z.literal(1), league: z.string(), pairs: z.record(z.string(), entrySchema) });
 
 const keyOf = (mods: PoolMod[]) => mods.map(m => m.key).sort().join('+');

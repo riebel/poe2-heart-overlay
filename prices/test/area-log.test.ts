@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AreaLog } from '../../src/poe2/area-log.js';
+import { AreaLog } from '../src/area-log.js';
 
 test('the game log tells the area, and nothing else is read from it', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'area-')), path = join(directory, 'Client.txt');

@@ -26,7 +26,7 @@ internal sealed record Notice(double? LockedUntil = null, string? Text = null, b
     public string? Line(DateTimeOffset now) => PriceAnswer.Countdown(LockedUntil, now, Rest) ?? Text;
 }
 
-/// <summary>The price side in TypeScript (src/poe2/overlay.ts), talked to with one JSON object per line.</summary>
+/// <summary>The price side in TypeScript (prices/src/overlay.ts), talked to with one JSON object per line.</summary>
 internal sealed class Pricer : IDisposable
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -49,8 +49,6 @@ internal sealed class Pricer : IDisposable
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         start.ArgumentList.Add(script);
         start.Environment["HEART_DATA_DIR"] = Folders.Data;
-        // An experimental part of Node.js (SQLite) would otherwise fill the log.
-        start.ArgumentList.Insert(0, "--disable-warning=ExperimentalWarning");
         if (!background) start.ArgumentList.Add("--no-table");
         var process = new Process { StartInfo = start, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is { } line) Raise(() => Receive(line)); };
