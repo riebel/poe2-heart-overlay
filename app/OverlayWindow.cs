@@ -128,7 +128,8 @@ internal sealed partial class OverlayWindow : Form
         using (picture)
         {
             Bounds = new(position, picture.Size);
-            if (!Visible) Show();
+            // An answer may come while another program is in front: the picture is ready, FollowGame shows it with the game.
+            if (!Visible && Native.GameInFront() is not null) Show();
             Native.Present(Handle, picture, position);
         }
     }

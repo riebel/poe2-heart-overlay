@@ -84,13 +84,14 @@ internal static class Updates
     public static void Remember(Version version) => File.WriteAllText(AttemptPath, JsonSerializer.Serialize(new Attempt(version.ToString(), DateTime.Now)));
 
     /// <summary>Downloads and checks the release. Returns the program that carries out the update.</summary>
-    public static async Task<string> DownloadAsync(Release release)
+    public static async Task<string> DownloadAsync(Release release, CancellationToken stop)
     {
         CleanUp();
         Directory.CreateDirectory(Folder);
         var file = Path.Combine(Folder, Folders.IsPortable ? "new.zip" : "setup.exe");
         // The client's own limit ends with the headers: a connection that falls silent afterwards would be waited for forever.
-        using (var limit = new CancellationTokenSource(TimeSpan.FromMinutes(20)))
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromMinutes(20));
         using (var client = Client(Timeout.InfiniteTimeSpan))
         using (var answer = await client.GetAsync(release.Download, HttpCompletionOption.ResponseHeadersRead, limit.Token))
         {
@@ -132,39 +133,41 @@ internal static class Updates
         return done ? 0 : 1;
     }
 
-    /// <summary>First puts all new files next to the old ones, then changes places. If anything fails, the old files come back.</summary>
+    /// <summary>First puts all new files and a copy of the old ones next to them, then each new one takes its place in a single step:
+    /// there is a whole file at any time. If anything fails, the old files come back.</summary>
     public static bool Swap(string source, string target, string[] files)
     {
+        var places = files.Select(f => Path.Combine(target, f)).ToArray();
         List<string> moved = [], stuck = [];
         try
         {
-            foreach (var file in files)
+            foreach (var (file, place) in files.Zip(places))
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, file))!);
-                File.Copy(Path.Combine(source, file), Path.Combine(target, file + ".new"), true);
+                Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                // Left by an update that could not put it back.
+                if (!File.Exists(place) && File.Exists(place + ".old")) File.Move(place + ".old", place);
+                File.Copy(Path.Combine(source, file), place + ".new", true);
+                if (File.Exists(place)) File.Copy(place, place + ".old", true);
             }
-            foreach (var file in files)
+            foreach (var place in places)
             {
-                var place = Path.Combine(target, file);
-                if (File.Exists(place)) File.Move(place, place + ".old", true);
-                moved.Add(file);
-                File.Move(place + ".new", place);
+                File.Move(place + ".new", place, true);
+                moved.Add(place);
             }
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            stuck.AddRange(moved.Where(f => !Restore(Path.Combine(target, f))));
+            stuck.AddRange(moved.Where(place => !Restore(place)));
             return false;
         }
         finally
         {
-            foreach (var file in files)
+            foreach (var place in places)
             {
-                var place = Path.Combine(target, file);
                 Quietly(() => File.Delete(place + ".new"));
                 // The only copy of a file that could not be put back stays.
-                if (!stuck.Contains(file)) Quietly(() => File.Delete(place + ".old"));
+                if (File.Exists(place) && !stuck.Contains(place)) Quietly(() => File.Delete(place + ".old"));
             }
         }
     }

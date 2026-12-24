@@ -30,10 +30,13 @@ export type OverlayMessage = { type: 'prices'; id: number; header: string; tags:
   /** Until when GGG refuses searches, and whether this reveal is priced again by itself afterwards. */
   lockedUntil?: number; rest?: boolean; resumes?: boolean } | { type: 'status'; text: string }
   /** Shown at the Well before a reveal while live searches are missing; without both fields it goes away. */
-  | { type: 'notice'; lockedUntil?: number; rest?: boolean; text?: string };
+  /** away: the Well was left, not just a warning that is over. */
+  | { type: 'notice'; lockedUntil?: number; rest?: boolean; text?: string; away?: boolean };
 
 const OMEN = 'Omen of Abyssal Echoes';
 const MAX_LIVE_PAIRS = 3;
+/** More looks at reveal 4 when the live prices leave one from the table in front. */
+const MAX_RECHECKS = 1;
 /** Left for reveal 4 when reveal 3 searches live. */
 const KEEP_FOR_LAST = 4;
 /** Searches a whole Heart may need: one per option at reveal 3, then reveal 4. */
@@ -73,19 +76,22 @@ export class OverlayService {
   /** The reveal on the screen whose live search was refused. */
   private pending: { message: Extract<OverlayRequest, { type: 'options' | 'omen' }>; request: number } | null = null;
   /** Live answers of the last minutes: searching again after a pause starts where it stopped. */
-  private readonly answers = new Map<string, { at: number; found: { offers: number; chaos: number | null; rivals: Rival[] } }>();
+  private readonly answers = new Map<string, { at: number; found: { offers: number; chaos: number | null | undefined; rivals: { chaos: number; rolls: Map<string, number | null> }[] } }>();
   private resumes = 0;
   private noticed = '';
+  private atWell = false;
   /** The pause is our own short break, not a refusal. */
   private resting = false;
   /** Set while an omen was advised for the Heart in progress: average value of reveal 4 and the first options seen there. */
-  private omen: { average: number; first?: string } | null = null;
+  private omen: { average: number; first?: string[] } | null = null;
   /** Live prices of three modifiers from reveal 3, by their texts. */
   private readonly triples = new Map<string, { mods: PoolMod[]; offers: number; live: Live }>();
   constructor(private readonly service: TradeService, private readonly rates: RateSource, private readonly table: PairTable, private readonly league: string,
     private readonly entries: StatEntry[], private readonly send: (message: OverlayMessage) => void, private readonly now = Date.now,
     private readonly market: Market = {}) {}
 
+  /** A reveal on the screen was promised another search. */
+  get waiting(): boolean { return this.pending?.request === this.request; }
   /** Searches again for the reveal still on the screen once the pause is over. Reads nothing from the screen. */
   async resume(): Promise<void> {
     const { pending } = this;
@@ -105,9 +111,11 @@ export class OverlayService {
     }
     // The end is rounded to seconds and wobbles: only a real change is a new message.
     const key = lockedUntil ? `lock ${rest} ${Math.round(lockedUntil / 5000)}` : text ?? '';
-    if (key === this.noticed) return;
+    const away = this.atWell && !atWell;
+    this.atWell = atWell;
+    if (key === this.noticed && !away) return;
     this.noticed = key;
-    this.send({ type: 'notice', ...(lockedUntil ? { lockedUntil } : {}), ...(rest ? { rest } : {}), ...(text ? { text } : {}) });
+    this.send({ type: 'notice', ...(lockedUntil ? { lockedUntil } : {}), ...(rest ? { rest } : {}), ...(text ? { text } : {}), ...(away ? { away } : {}) });
   }
   /** Live searches and the user's own price checks in the game can both have caused the pause. */
   private async checkLock(): Promise<void> {
@@ -139,13 +147,14 @@ export class OverlayService {
     this.omen = null;
     const [rates, price] = await Promise.all([this.rates(), this.market.omen?.() ?? null, this.checkLock()]);
     if (request !== this.request) return;
-    // Without the rate the prices of three modifiers do not count, so the gain would look too small.
-    const cost = rates ? price : null;
-    const mods = taken.flatMap(t => this.find(t.text, t.slot)?.mod ?? []), worth = this.triples.get(textKey(taken))?.live.chaos ?? 0;
+    const mods = taken.flatMap(t => this.find(t.text, t.slot)?.mod ?? []), unread = mods.length < taken.length;
+    // Without the rate the prices of three modifiers do not count, so the gain would look too small. A modifier nobody read may be the best one.
+    const cost = rates && !unread ? price : null;
+    const worth = this.triples.get(textKey(taken))?.live.chaos ?? 0;
     let problem = '';
     if (rates) {
       const { search: left } = (await this.service.status()).requestsLeft;
-      const open = this.missingTriples(mods, rates.chaosPerDivine).slice(0, Math.max(0, Math.min(MAX_OMEN_SEARCHES, left - HEART_SEARCHES)));
+      const open = unread ? [] : this.missingTriples(mods, rates.chaosPerDivine).slice(0, Math.max(0, Math.min(MAX_OMEN_SEARCHES, left - HEART_SEARCHES)));
       try {
         for (const [n, triple] of open.entries()) {
           if (request !== this.request) return;
@@ -153,19 +162,19 @@ export class OverlayService {
           const { offers, chaos } = await this.lookUp(triple.map(m => m.filter), rates);
           await this.table.store(triple, { at: this.now(), offers, chaos });
         }
-      } catch (error) { problem = this.problem(error); }
+      } catch (error) { if (request !== this.request) return; problem = this.problem(error); }
       if (request !== this.request) return;
     }
     const { plain, withOmen, missing, missingTriples } = omenValue(this.table, mods, rates?.chaosPerDivine ?? Infinity, worth);
     const gain = withOmen - plain, show = (chaos: number) => rates ? money(chaos, rates.chaosPerDivine) : `${Math.round(chaos)}c`;
     const yes = cost !== null && gain > cost * (1 + OMEN_MARGIN), close = cost !== null && !yes && gain >= cost * (1 - OMEN_MARGIN);
     const clear = cost !== null && (gain > cost * OMEN_CLEAR || gain * OMEN_CLEAR < cost);
-    const gaps = missing > (clear ? OMEN_MANY_GAPS : OMEN_GAPS) || mods.length < taken.length || !rates
+    const gaps = missing > (clear ? OMEN_MANY_GAPS : OMEN_GAPS) || !rates
       // What a fourth modifier adds to an already valuable Heart shows only in prices for three together: a single one can turn a clear result.
       || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS);
     if (yes) this.omen = { average: plain };
     this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(problem ? message : undefined), header: problem ? `${OMEN} · ${problem}` : OMEN, tags: [{ best: yes, title: cost === null ? 'Worth it?' : yes ? 'Worth it' : 'Not worth it',
-      detail: `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: [...(close ? ['close'] : []), ...(gaps ? ['some prices missing'] : [])].join(' · ') }] });
+      detail: unread ? 'one of your mods was not read' : `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: unread ? '' : [...(close ? ['close'] : []), ...(gaps ? ['some prices missing'] : [])].join(' · ') }] });
   }
 
   /** What a fourth modifier could make of the taken ones, not looked up yet: the most valuable known pair in it first. Other suffixes wait for the table. */
@@ -196,12 +205,14 @@ export class OverlayService {
     const request = ++this.request, current = () => request === this.request;
     if (slot < 4) this.omen = null;
     if (slot === 1) this.triples.clear();
+    // At once: the player may reroll before the answer is complete, and the omen works only once.
+    if (slot === 4 && this.omen) this.omen.first ??= options;
     const [rates] = await Promise.all([this.rates(), this.checkLock()]);
     if (!current()) return;
     if (!rates) { this.send({ type: 'prices', id, final: true, header: `Reveal ${slot}/4 · no exchange rate`, tags: options.map(() => ({ title: '–', detail: 'poe.ninja unreachable', best: false })) }); return; }
     const divine = rates.chaosPerDivine;
     const own = taken.flatMap(t => this.find(t.text, t.slot) ?? []), found = options.map(text => this.find(text, slot));
-    const mods = own.map(o => o.mod);
+    const mods = own.map(o => o.mod), unread = own.length < taken.length;
 
     const side = sideOf(slot) === 'prefix' ? 'Prefix' : 'Suffix';
     const reveal = (header: string, values: Value[], final: boolean, advice?: string, refused = false, reroll = false) => {
@@ -232,40 +243,51 @@ export class OverlayService {
         reveal(problem ? `Reveal ${slot}/4 · ${problem}` : header, values, true, undefined, problem !== '' || searches.length < gaps.length);
         return;
       }
-      if (left < open.length + KEEP_FOR_LAST) { reveal(header, values, true, undefined, true); return; }
+      // After a pause what was already searched costs nothing.
+      const known = ({ option }: { option: Found }) => this.known([option, ...own].map(s => s.filter)) !== null, enough = left >= open.filter(o => !known(o)).length + KEEP_FOR_LAST;
+      const affordable = enough ? open : open.filter(known);
       try {
-        for (const [n, { option, i }] of open.entries()) {
-          reveal(`Reveal 3/4 · checking three mods ${n + 1}/${open.length}`, values, false);
+        for (const [n, { option, i }] of affordable.entries()) {
+          reveal(`Reveal 3/4 · checking three mods ${n + 1}/${affordable.length}`, values, false);
           if (!current()) return;
           const live = await this.together([option, ...own], rates);
-          if (live.chaos !== null) this.triples.set(textKey([...taken, { text: options[i]! }]), { mods: [option.mod, ...mods], offers: live.offers, live: { ...live, chaos: live.chaos } });
+          if (live.chaos != null) this.triples.set(textKey([...taken, { text: options[i]! }]), { mods: [option.mod, ...mods], offers: live.offers, live: { ...live, chaos: live.chaos } });
           // Too few offers are no price: the pairs still count.
-          values[i] = live.chaos === null ? { ...values[i]!, detail: `three mods: only ${live.offers} offers` }
-            : live.chaos >= values[i]!.chaos ? { mod: option.mod, chaos: live.chaos, detail: live.detail, reliable: true, now: { chaos: live.chaos, open: false } }
-            : { ...values[i]!, reliable: true, now: { chaos: Math.max(values[i]!.now?.chaos ?? 0, live.chaos), open: false } };
+          values[i] = live.chaos == null ? { ...values[i]!, detail: live.chaos === null ? `three mods: only ${live.offers} offers` : 'three mods: exchange rate missing' }
+            // What the fourth reveal can add comes on top of the live price, so the average is worked out anew.
+            : { ...this.outlook(option.mod, mods, slot, divine, live.chaos), ...(live.chaos >= values[i]!.chaos ? { detail: live.detail } : {}), reliable: true, now: { chaos: Math.max(values[i]!.now?.chaos ?? 0, live.chaos), open: false } };
         }
       } catch (error) { if (!current()) return; problem = this.problem(error); }
-      reveal(problem ? `Reveal 3/4 · ${problem}` : header, values, true, undefined, problem !== '');
+      reveal(problem ? `Reveal 3/4 · ${problem}` : header, values, true, undefined, problem !== '' || !enough);
       return;
     }
 
     // Reveal 4: the table answers at once, live searches with the real rolls replace it step by step.
     const live = new Map<PoolMod, Live>(), checked = new Set<PoolMod>();
-    /** With which taken modifiers each option has a live price. */
-    const priced = new Map<PoolMod, PoolMod[]>();
-    const values = () => found.map(option => option ? this.finished(option.mod, mods, live.get(option.mod), checked.has(option.mod), base, priced.get(option.mod)) : unknown);
+    /** With which taken modifiers, alone or two together, each option has a live price. */
+    const priced = new Map<PoolMod, PoolMod[][]>();
+    const values = () => found.map(option => option ? this.finished(option.mod, mods, live.get(option.mod), checked.has(option.mod), base, priced.get(option.mod)) : unknown)
+      // A taken modifier that was not read may be worth more than all the others.
+      .map(value => unread ? { ...value, reliable: false } : value);
     let base = this.base(taken, mods);
     const optionPairs = livePairs(this.table, mods, found.flatMap(o => o?.mod ?? []), MAX_LIVE_PAIRS);
     // Is the Heart already worth more than any option makes it? Then the question is what each one adds to that.
     const settled = base !== null && base.chaos >= VALUABLE_DIVINES * divine && optionPairs.every(p => (this.table.get(p.option, p.partner)?.chaos ?? 0) < base!.chaos * 0.9);
-    const pairs = settled ? [] : optionPairs;
+    // Three modifiers whose table price beats every pair and the Heart as it is are looked up first.
+    const dearest = Math.max(base?.chaos ?? 0, ...optionPairs.map(p => this.table.get(p.option, p.partner)?.chaos ?? 0));
+    const lead = found.flatMap(o => { const set = o && this.tableBest(o.mod, mods); return set && set.set.length > 1 && set.chaos > dearest ? [{ option: o.mod, ...set }] : []; }).sort((a, b) => b.chaos - a.chaos)[0];
     let problem = '';
+    const shown = (mod: PoolMod) => [...own, ...found].find(o => o?.mod === mod)!;
+    const asked: { option: PoolMod; set: PoolMod[] }[] = [];
     const price = async (option: PoolMod, partners: PoolMod[]) => {
-      const shown = (mod: PoolMod) => [...own, ...found].find(o => o?.mod === mod)!;
+      asked.push({ option, set: partners });
       const result = await this.together([option, ...partners].map(shown), rates);
+      // Offers without an exchange rate say nothing, not even that there is no price.
+      if (result.chaos === undefined) return;
       checked.add(option);
-      if (result.chaos !== null) priced.set(option, [...priced.get(option) ?? [], ...partners]);
-      if (result.chaos !== null && result.chaos > (live.get(option)?.chaos ?? 0)) live.set(option, { ...result, chaos: result.chaos });
+      if (result.chaos === null) return;
+      priced.set(option, [...priced.get(option) ?? [], partners]);
+      if (result.chaos > (live.get(option)?.chaos ?? 0)) live.set(option, { ...result, chaos: result.chaos });
     };
     try {
       if (settled) {
@@ -276,26 +298,54 @@ export class OverlayService {
           reveal('Reveal 4/4 · checking your mods', values(), false);
           const { chaos, offers, ...rest } = await this.together(searched, rates);
           if (!current()) return;
-          if (chaos !== null && (!base!.live || chaos > base!.chaos)) base = { mods: searched.map(s => s.mod), chaos, detail: without(offers), live: { ...rest, chaos } };
+          if (chaos != null && (!base!.live || chaos > base!.chaos)) base = { mods: searched.map(s => s.mod), chaos, detail: without(offers), live: { ...rest, chaos } };
         }
-        for (const [i, option] of extra.entries()) {
-          reveal(`Reveal 4/4 · checking three mods ${i + 1}/${extra.length}`, values(), false);
-          await price(option, pair);
+        const checks = extra.map(option => ({ option, set: pair }));
+        // Another set leads in the table: one more search for it, or instead of the one with the best pair when that is not known yet and too few are left.
+        if (lead && !pair.every(m => lead.set.includes(m))) {
+          const same = checks.find(c => c.option === lead.option), costs = [lead, ...checks].filter(c => !this.known([c.option, ...c.set].map(m => shown(m).filter))).length;
+          if (!same || this.known([same.option, ...same.set].map(m => shown(m).filter)) || (await this.service.status()).requestsLeft.search >= costs) checks.unshift(lead); else same.set = lead.set;
+          if (!current()) return;
+        }
+        for (const [i, { option, set }] of checks.entries()) {
+          reveal(`Reveal 4/4 · checking three mods ${i + 1}/${checks.length}`, values(), false);
+          await price(option, set);
           if (!current()) return;
         }
       }
+      if (lead && !settled) {
+        reveal('Reveal 4/4 · checking three mods', values(), false);
+        await price(lead.option, lead.set);
+        if (!current()) return;
+      }
+      // A pair fetches no more than the same two with a third one.
+      const pairs = settled ? [] : optionPairs.filter(p => !priced.get(p.option)?.some(set => set.includes(p.partner)));
       for (const [i, { option, partner }] of pairs.entries()) {
         reveal(`Reveal 4/4 · searching live ${i + 1}/${pairs.length}`, values(), false);
         await price(option, [partner]);
         if (!current()) return;
       }
+      // Live prices below the table can leave one in front that was not looked up.
+      let rechecks = 0;
+      while (!settled && rechecks < MAX_RECHECKS) {
+        const first = Math.max(base?.chaos ?? 0, ...[...live.values()].map(l => l.chaos));
+        const top = found.flatMap(o => { const set = o && this.tableBest(o.mod, mods, priced.get(o.mod)); return set && set.chaos > first ? [{ option: o.mod, ...set }] : []; }).sort((a, b) => b.chaos - a.chaos)[0];
+        if (!top || asked.some(a => a.option === top.option && a.set.length === top.set.length && a.set.every(m => top.set.includes(m)))) break;
+        if (!this.known([top.option, ...top.set].map(m => shown(m).filter)) && !(await this.service.status()).requestsLeft.search) break;
+        if (!current()) return;
+        rechecks++;
+        reveal('Reveal 4/4 · checking the best one', values(), false);
+        await price(top.option, top.set);
+        if (!current()) return;
+      }
       // Buyers sometimes pay for a third modifier: always one more look at the winner, and at both others when it is valuable.
       const [winner, offer] = [...live].sort((a, b) => b[1].chaos - a[1].chaos)[0] ?? [];
-      const others = settled || !winner ? [] : mods.filter(m => m.statId !== winner.statId && m !== offer!.partner)
+      const others = settled || !winner ? [] : mods.filter(m => m.statId !== winner.statId && m !== offer!.partner && !priced.get(winner)!.some(set => set.includes(m) && set.includes(offer!.partner)))
         .sort((a, b) => (this.table.get(winner, b)?.chaos ?? 0) - (this.table.get(winner, a)?.chaos ?? 0) || b.tier - a.tier);
       for (const [i, third] of others.slice(0, 2).entries()) {
         if (i && live.get(winner!)!.chaos < STRONG_DIVINES * divine) break;
-        if (i && !(await this.service.status()).requestsLeft.search) break;
+        // What is known already costs nothing.
+        if ((i || lead || rechecks) && !this.known([winner!, offer!.partner, third].map(m => shown(m).filter)) && !(await this.service.status()).requestsLeft.search) continue;
         if (!current()) return;
         reveal(`Reveal 4/4 · checking third mod${i ? ' 2/2' : ''}`, values(), false);
         await price(winner!, [offer!.partner, third]);
@@ -305,10 +355,12 @@ export class OverlayService {
       if (!current()) return;
       problem = this.problem(error);
     }
-    const result = values(), best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4)?.index ?? -1]?.chaos ?? best, seen = options.join('|');
-    // The omen allows one more set: advise it for the first options only, also when they are read twice.
-    const again = this.omen !== null && (this.omen.first ??= seen) === seen && best < this.omen.average;
-    reveal(problem ? `Reveal 4/4 · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine), problem !== '', again && !problem);
+    const result = values(), best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4)?.index ?? -1]?.chaos ?? best;
+    // The omen allows one more set: advise it for the first options only, also when they are read twice and one of them differently.
+    // An option that was not read may be the best one.
+    const { average = 0, first = [] } = this.omen ?? {},
+      again = !unread && found.every(o => o) && best < average && options.filter((o, i) => o === first[i]).length >= 2;
+    reveal(problem ? `Reveal 4/4 · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine), problem !== '', again && !problem);
   }
 
   /** What to do with the Heart once the framed option is taken. Only from live offers: the table does not know the own rolls. */
@@ -339,7 +391,7 @@ export class OverlayService {
     return 'not all checked live';
   }
   /** One live search for modifiers of this Heart with their real rolls. The first one is named only by the others. */
-  private async together(searched: Found[], rates: Rates): Promise<Omit<Live, 'chaos'> & { chaos: number | null; offers: number }> {
+  private async together(searched: Found[], rates: Rates): Promise<Omit<Live, 'chaos'> & { chaos: number | null | undefined; offers: number }> {
     const { offers, chaos, rivals } = await this.lookUp(searched.map(s => s.filter), rates), partners = searched.slice(1).map(s => s.mod);
     const names = `with ${partners.map(plainName).join(' + ')} · ${offers}`;
     return { chaos, offers, rivals, partner: partners[0]!, own: searched.map(s => s.value), detail: `${names} offers` };
@@ -356,31 +408,42 @@ export class OverlayService {
       return mod && partner ? [[mod, partner]] : [];
     });
   }
-  private outlook(mod: PoolMod, taken: PoolMod[], slot: number, divine: number): Value {
-    const chaos = expectedValue(this.table, [...taken, mod], slot + 1, this.table.settledTriples(divine));
+  private outlook(mod: PoolMod, taken: PoolMod[], slot: number, divine: number, worth = 0): Value {
+    const chaos = expectedValue(this.table, [...taken, mod], slot + 1, this.table.settledTriples(divine), worth);
     const top = bestCase(this.table, [...taken, mod], slot + 1, divine), names = top?.missing.map(plainName).join(' + ');
     const known = [...taken, mod], open = known.some((a, i) => known.slice(i + 1).some(b => this.table.isWanted(a, b) && !this.table.get(a, b)));
     return { mod, chaos, average: true, now: { chaos: Math.max(MATERIAL_CHAOS, top?.now ?? 0), open }, reliable: this.table.coverage(mod) >= ENOUGH_COVERAGE,
       detail: !top ? 'no prices yet' : !names ? 'nothing better known' : `max ${money(top.chaos, divine)}: ${names}` };
   }
-  private finished(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, base: Base | null, priced: PoolMod[] = []): Value {
+  private finished(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, base: Base | null, priced: PoolMod[][] = []): Value {
     const value = this.withPartner(mod, taken, live, checked, priced);
     return base && base.chaos > value.chaos ? { mod, chaos: base.chaos, detail: base.detail, reliable: true, ...(base.live ? { live: base.live } : {}) } : value;
   }
-  private withPartner(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, priced: PoolMod[]): Value {
-    // A live price replaces the table for the modifiers it was asked with, not for the others.
-    const pair = bestPartner(this.table, mod, taken.filter(t => !priced.includes(t)));
-    if (live && live.chaos >= (pair?.chaos ?? 0)) return { mod, chaos: Math.max(MATERIAL_CHAOS, live.chaos), detail: live.detail, reliable: true, live };
+  /** The dearest table price of a modifier with one or two of the taken ones. A live price replaces the table for the modifiers it was asked with and for each of them alone, not for others. */
+  private tableBest(mod: PoolMod, taken: PoolMod[], priced: PoolMod[][] = []): { set: PoolMod[]; chaos: number; at: number } | null {
+    const sets = [...taken.map(t => [t]), ...taken.flatMap((a, i) => taken.slice(i + 1).map(b => [a, b]))].filter(set => !priced.some(p => set.every(t => p.includes(t))));
+    return sets.flatMap(set => { const entry = this.table.getTriple([mod, ...set]); return entry?.chaos ? [{ set, chaos: entry.chaos, at: entry.at }] : []; })
+      .reduce<{ set: PoolMod[]; chaos: number; at: number } | null>((top, one) => one.chaos > (top?.chaos ?? 0) ? one : top, null);
+  }
+  private withPartner(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, priced: PoolMod[][]): Value {
+    const best = this.tableBest(mod, taken, priced);
+    if (live && live.chaos >= (best?.chaos ?? 0)) return { mod, chaos: Math.max(MATERIAL_CHAOS, live.chaos), detail: live.detail, reliable: true, live };
     const complete = taken.every(t => !this.table.isWanted(mod, t) || this.table.get(mod, t));
     // The table counts any roll: its price stays the least one, even when too few Hearts with rolls like these are for sale.
-    if (checked && !pair) return { mod, chaos: MATERIAL_CHAOS, detail: 'no live market price', reliable: true };
-    return { mod, chaos: Math.max(MATERIAL_CHAOS, pair?.chaos ?? 0), reliable: complete,
-      detail: pair ? `with ${pair.partner.short} · ${age(this.now() - pair.at)}` : complete ? 'nothing valuable' : 'not checked yet' };
+    if (checked && !best) return { mod, chaos: MATERIAL_CHAOS, detail: 'no live market price', reliable: true };
+    return { mod, chaos: Math.max(MATERIAL_CHAOS, best?.chaos ?? 0), reliable: complete,
+      detail: best ? `with ${best.set.map(m => m.short).join(' + ')} · ${age(this.now() - best.at)}` : complete ? 'nothing valuable' : 'not checked yet' };
   }
 
-  private async lookUp(stats: StatFilter[], rates: Rates): Promise<{ offers: number; chaos: number | null; rivals: Rival[] }> {
-    const key = JSON.stringify(stats), known = this.answers.get(key);
-    if (known && this.now() - known.at < ANSWER_MS) return known.found;
+  private known(stats: StatFilter[]) {
+    const answer = this.answers.get(answerKey(stats));
+    if (!answer || this.now() - answer.at >= ANSWER_MS) return null;
+    const { rivals, ...found } = answer.found;
+    return { ...found, rivals: rivals.map(({ chaos, rolls }) => ({ chaos, rolls: stats.map(s => rolls.get(s.id) ?? null) })) };
+  }
+  private async lookUp(stats: StatFilter[], rates: Rates): Promise<{ offers: number; chaos: number | null | undefined; rivals: Rival[] }> {
+    const known = this.known(stats);
+    if (known) return known;
     const result = await this.service.search(this.league, stats);
     const searched = this.entries.filter(e => stats.some(s => s.id === e.id));
     const rivals = result.listings.flatMap(({ price: asked, item }) => {
@@ -388,15 +451,17 @@ export class OverlayService {
       for (const text of item?.explicitMods ?? []) {
         try { const mod = resolveMod(cleanMarkup(text), searched); rolls.set(mod.statId, mod.value); } catch { /* a modifier that was not searched */ }
       }
-      return chaos === null ? [] : { chaos, rolls: stats.map(s => rolls.get(s.id) ?? null) };
+      return chaos === null ? [] : { chaos, rolls };
     });
     const found = { offers: result.totalMatches, chaos: marketPrice(result, rates.chaosPer), rivals };
     for (const [old, { at }] of this.answers) if (this.now() - at >= ANSWER_MS) this.answers.delete(old);
-    this.answers.set(key, { at: this.now(), found });
-    return found;
+    this.answers.set(answerKey(stats), { at: this.now(), found });
+    return this.known(stats)!;
   }
 }
 
+/** Reveal 3 names the same modifiers in another order than reveal 4. */
+const answerKey = (stats: StatFilter[]) => JSON.stringify([...stats].sort((a, b) => a.id < b.id ? -1 : 1));
 const plainName = (mod: PoolMod) => mod.short.replace(/ \((?:Prefix|Suffix)\)$/, '');
 const without = (offers: number) => `even without this mod · ${offers} offers`;
 const textKey = (mods: { text: string }[]) => mods.map(m => m.text).join('|');

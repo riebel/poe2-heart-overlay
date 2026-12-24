@@ -182,11 +182,11 @@ internal static class Checks
         picture.Save(target);
         Keys[] good = [Keys.F7, Keys.Control | Keys.R, Keys.Shift | Keys.F9, Keys.Insert], bad = [Keys.R, Keys.Shift | Keys.R, Keys.Escape, Keys.D1, Keys.Enter, Keys.Alt | Keys.F4];
         var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false);
-        // Beside the picture: the user's own settings stay as they are.
-        var file = target + ".json";
-        changed.Save(file);
-        var loaded = Settings.Load(file);
-        File.Delete(file);
+        // In a folder of its own: the user's settings stay as they are.
+        var own = Directory.CreateTempSubdirectory("heart-overlay-");
+        Settings loaded;
+        try { var file = Path.Combine(own.FullName, "settings.json"); new Settings().Save(file); changed.Save(file); loaded = Settings.Load(file); }
+        finally { own.Delete(true); }
         return good.All(k => Settings.Refusal(k) is null) && bad.All(k => Settings.Refusal(k) is not null) && loaded == changed ? 0 : 1;
     }
 
@@ -211,7 +211,7 @@ internal static class Checks
             ("nothing found is no error", GameLog.Newest([places[1], ""]) is null),
             ("Steam libraries on other drives", GameLog.SteamLibraries(steam).SequenceEqual([@"C:\Program Files (x86)\Steam", @"E:\Spiele"])),
             ("Epic", GameLog.EpicFolder("{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":\"F:\\\\PoE2\"}") == @"F:\PoE2" && GameLog.EpicFolder("{\"DisplayName\":\"Other\",\"InstallLocation\":\"F:\"}") is null),
-            ("a damaged entry of Epic is skipped", new[] { "[]", "", "{", "{\"DisplayName\":7}", "{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":[]}" }.All(m => GameLog.EpicFolder(m) is null)),
+            ("a damaged entry of Epic is skipped", new[] { "[]", "", "{", "{\"DisplayName\":7}", "{\"DisplayName\":\"\\uD800\"}", "{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":[]}" }.All(m => GameLog.EpicFolder(m) is null)),
             .. Early()];
         results = [.. results, .. Update(folder)];
         File.WriteAllLines(Path.Combine(folder, "found.txt"), results.Select(r => $"{(r.Ok ? "ok" : "FAILED")} {r.Name}").Append($"this computer: {GameLog.Find() ?? "none"}"));
@@ -268,6 +268,9 @@ internal static class Checks
         bool kept;
         using (var other = File.Open(place, FileMode.CreateNew, FileAccess.Write, FileShare.None)) kept = !Updates.Restore(place, 2) && File.ReadAllText(place + ".old") == "old";
         kept &= Updates.Restore(place) && Text("a.txt") == "old";
+        // A file missing since a failed update comes back, also when the next try fails as well.
+        File.Move(place, place + ".old");
+        using (File.Open(Path.Combine(old, @"in\b.txt"), FileMode.Open, FileAccess.Read, FileShare.Read)) kept &= !Updates.Swap(fresh, old, files) && Text("a.txt") == "old" && Text(@"in\b.txt") == "old";
         var swapped = Updates.Swap(fresh, old, files);
         return [
             ("a newer version is offered with its file", Read("v1.3.0") is { Download: from + "v9/x.exe" } found && found.Sha256 == sum && found.Version == new Version(1, 3, 0)),

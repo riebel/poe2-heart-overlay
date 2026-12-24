@@ -68,7 +68,8 @@ internal static class GameLog
             string? Text(string name) => item.RootElement.ValueKind == JsonValueKind.Object && item.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
             return Text("DisplayName")?.StartsWith(Game, StringComparison.OrdinalIgnoreCase) == true ? Text("InstallLocation") : null;
         }
-        catch (JsonException) { return null; }
+        // The second one comes from half a character in a text.
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
     }
 
     private static IEnumerable<string> Usual()

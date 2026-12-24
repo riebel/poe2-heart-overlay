@@ -7,7 +7,7 @@ import type { TradeHttp } from './http.js';
 const API = '/api/trade2';
 /** Shared answers of the same search, for a reveal that is read twice. */
 const SEARCH_TTL_MS = 20000;
-const LEAGUES_TTL_MS = 12 * 3600000, STATS_TTL_MS = 24 * 3600000;
+const LEAGUES_TTL_MS = 30 * 60000, STATS_TTL_MS = 24 * 3600000;
 /** As many offers as one request returns. */
 const OFFERS = 10;
 
@@ -40,7 +40,7 @@ function parse<T>(schema: z.ZodType<T>, data: unknown): T {
 export function selectLeague(leagues: { id: string; realm?: string }[], wanted?: string): string {
   const all = leagues.filter(l => (l.realm ?? 'poe2') === 'poe2').map(l => l.id);
   const found = wanted ? all.filter(id => id === wanted) : all.filter(id => !/\b(standard|hardcore|ruthless|ssf|hc|void)\b/i.test(id));
-  if (found.length !== 1) throw new TradeError('LEAGUE_UNKNOWN', `Cannot tell the current league, the trade site lists: ${all.join(', ')}.`);
+  if (found.length !== 1) throw new TradeError('LEAGUE_UNKNOWN', `Cannot tell the current league, the trade site lists: ${all.join(', ')}.`, 300);
   return found[0]!;
 }
 
@@ -56,8 +56,8 @@ export class TradeService {
   constructor(private readonly http: TradeHttp, private readonly league?: string, now = Date.now) { this.cache = new Cache(now); }
 
   async currentLeague(signal?: AbortSignal): Promise<string> {
-    const leagues = await this.cache.get('leagues', LEAGUES_TTL_MS, async () => parse(leaguesSchema, await this.http.request('data', `${API}/data/leagues`, undefined, signal)));
-    return selectLeague(leagues.result, this.league);
+    // Chosen before it is kept: a list without a clear answer, as between two leagues, is asked for again.
+    return this.cache.get('leagues', LEAGUES_TTL_MS, async () => selectLeague(parse(leaguesSchema, await this.http.request('data', `${API}/data/leagues`, undefined, signal)).result, this.league));
   }
 
   /** All modifiers the Well can reveal, with the IDs a search needs. */

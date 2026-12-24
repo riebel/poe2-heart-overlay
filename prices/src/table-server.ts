@@ -16,7 +16,10 @@ import { paceFor, TableFiller } from './table-filler.js';
 
 const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-table'));
 const port = Number(process.env.HEART_TABLE_PORT ?? 8377);
-const LEAGUE_CHECK_MS = 12 * 3600000;
+/** Overlays in a new league take nothing from the old one's table, so it must not last long. */
+const LEAGUE_CHECK_MS = 3600000;
+/** No answer, or an unclear one: most likely right when the league changes. */
+const LEAGUE_RETRY_MS = 5 * 60000;
 const stop = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
 
@@ -62,7 +65,9 @@ try {
     if (Date.now() - checked < LEAGUE_CHECK_MS || stop.signal.aborted) continue;
     checked = Date.now();
     // A new league needs a new table: systemd starts the program again.
-    if (await trade.currentLeague(stop.signal).catch(() => league) !== league) { console.log('New league, starting over'); break; }
+    const current = await trade.currentLeague(stop.signal).catch(() => null);
+    if (current === null) checked -= LEAGUE_CHECK_MS - LEAGUE_RETRY_MS;
+    else if (current !== league) { console.log('New league, starting over'); break; }
   }
   server.close();
   server.closeAllConnections();

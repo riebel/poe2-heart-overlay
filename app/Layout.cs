@@ -26,7 +26,10 @@ internal sealed class Layout(Rectangle client)
     public Rectangle Row(int index)
     {
         var height = (OptionsRef.Height - 2 * Border) / 3;
-        return ToScreen(new(OptionsRef.X + Border, OptionsRef.Y + Border + index * height, OptionsRef.Width - 2 * Border, height));
+        var row = ToScreen(new(OptionsRef.X + Border, OptionsRef.Y + Border + index * height, OptionsRef.Width - 2 * Border, height));
+        // Ends where the next one begins: rounding must not leave a line between them that belongs to none.
+        row.Height = client.Y + (int)Math.Round((OptionsRef.Y + Border + (index + 1) * height) * _scale) - row.Y;
+        return row;
     }
     /// <summary>Index of the option under a point, or -1.</summary>
     public int RowAt(Point point)

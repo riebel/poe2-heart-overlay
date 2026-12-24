@@ -42,11 +42,15 @@ const parse = (line: string) => {
 let waiting = 'prices are starting';
 /** The reveal on the screen while the start still takes: answered as soon as prices are there. */
 let held: string | undefined;
-let receive = (line: string) => {
+/** When the overlay last had something to say. */
+let heard = 0;
+const receiveEarly = (line: string) => {
+  heard = Date.now();
   const request = parse(line);
   if (request) held = request.type === 'options' || request.type === 'omen' ? line : undefined;
   if (request?.type === 'options') send({ type: 'prices', id: request.id, final: false, header: `Reveal ${request.slot}/4`, tags: request.options.map(() => ({ title: '–', detail: waiting, best: false })) });
 };
+let receive = receiveEarly;
 /** A pause imposed by GGG must not end the program: it starts once the pause is over. */
 async function patiently<T>(work: () => Promise<T>): Promise<T> {
   while (true) {
@@ -64,17 +68,22 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 /** League and modifiers of the last start: with them a pause imposed by GGG costs only the live searches. */
 const startPath = join(stateDir, 'poe2-heart-start.json'), START_MAX_AGE_MS = 48 * 3600000;
 const startSchema = z.object({ at: z.number(), league: z.string(), entries: z.array(z.looseObject({ id: z.string(), text: z.string() })).min(1) });
-async function startData(trade: TradeService) {
-  const live = async () => ({ league: await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) });
-  const keep = async (data: Awaited<ReturnType<typeof live>>) => {
-    await writeFile(startPath, JSON.stringify({ at: Date.now(), ...data })).catch(error => console.error(`Start data not saved: ${error}`));
-    return data;
+/** The league is asked for again now and then: the overlay may run on into the next one. Sooner while the last answer was none. */
+const LEAGUE_CHECK_MS = 3600000, LEAGUE_RETRY_MS = 5 * 60000;
+/** No change of the league while a Heart is being revealed. */
+const QUIET_MS = 2 * 60000;
+/** league: the one just begun, so that a failed request cannot bring the old one back. sure: it comes from the trade site, not from the last start. */
+async function startData(trade: TradeService, league?: string) {
+  const live = async () => ({ league: league ??= await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) });
+  const keep = async (data: Awaited<ReturnType<typeof live>>, at = Date.now()) => {
+    await writeFile(startPath, JSON.stringify({ ...data, at })).catch(error => console.error(`Start data not saved: ${error}`));
+    return { ...data, sure: league !== undefined };
   };
   try { return await keep(await live()); }
   catch (error) {
     if (stop.signal.aborted || !(error instanceof TradeError)) throw error;
     const saved = await readFile(startPath, 'utf8').then(text => startSchema.parse(JSON.parse(text)), () => null).catch(() => null);
-    if (saved && Date.now() - saved.at < START_MAX_AGE_MS) { console.error(`Start: ${error.code}, using the data of the last start`); return saved; }
+    if (saved && Date.now() - saved.at < START_MAX_AGE_MS) { console.error(`Start: ${error.code}, using the data of the last start`); return keep({ entries: saved.entries, league: league ?? saved.league }, saved.at); }
     return keep(await patiently(live));
   }
 }
@@ -83,9 +92,10 @@ lines.on('close', () => stop.abort());
 
 const limiter = new RateLimiter(await store.read(), value => store.save(value), 10);
 const http = new TradeHttp(limiter, USER_AGENT);
-try {
+/** Prices for one league. Ends with the program or when the next league has begun, and names that one. */
+async function serve(begun?: string): Promise<string | undefined> {
   const trade = new TradeService(http, process.env.POE2_LEAGUE);
-  const { league, entries } = await startData(trade);
+  const { league, entries, sure } = await startData(trade, begun);
   const { pool, missing } = buildPool(entries);
   if (missing.length) console.error('Not in the trade catalog, never priced:', missing.join('; '));
   const table = new PairTable(join(stateDir, 'poe2-heart-prices.json'), league, pool);
@@ -102,20 +112,23 @@ try {
   const service = new OverlayService(trade, rates, table, league, entries, send, undefined,
     { meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
   receive = line => {
+    heard = Date.now();
     const request = parse(line);
     if (request) service.handle(request).catch(error => console.error(error));
   };
   send({ type: 'status', text: 'ready' });
   if (held) receive(held);
+  held = undefined;
   const resume = () => Promise.all([service.resume(), service.notice(areas?.area === WELL_AREA)]).catch(error => console.error(error));
   // HEART_TABLE_URL: another server, or empty for none.
   const tableUrl = process.env.HEART_TABLE_URL ?? TABLE_URL;
   const server = background && tableUrl ? new TableDownload(webCall(tableUrl), league, table) : null;
-  let failed = '';
+  let failed = '', loading: Promise<void> = Promise.resolve();
+  /** Whoever does something else in the game needs neither prices nor the league. Without a readable log of the game the place is unknown. */
+  const elsewhere = () => !unreadable && areas?.area && areas.area !== WELL_AREA;
   /** Not awaited: a slow connection must not hold up a reveal. */
   const download = async () => {
-    // Whoever does something else in the game needs no prices. Without the game's log the place is unknown.
-    if (!server?.due || (areas && areas.area !== WELL_AREA)) return;
+    if (!server?.due || elsewhere()) return;
     try {
       const taken = await server.load();
       if (failed) console.error('Table server is back');
@@ -126,13 +139,33 @@ try {
       if (text !== failed) console.error(failed = text);
     }
   };
-  while (!stop.signal.aborted) {
+  let next = Date.now() + (sure ? LEAGUE_CHECK_MS : LEAGUE_RETRY_MS), newer: string | undefined;
+  const checkLeague = async () => {
+    if (newer || Date.now() < next || elsewhere()) return;
+    next = Date.now() + LEAGUE_RETRY_MS;
+    const current = await trade.currentLeague(stop.signal).catch(() => null);
+    if (current === league) next = Date.now() + LEAGUE_CHECK_MS;
+    else if (current) newer = current;
+  };
+  while (!stop.signal.aborted && !(newer && !service.waiting && Date.now() - heard >= QUIET_MS)) {
     await lookAround();
     await resume();
-    void download();
+    if (server?.due) loading = download();
+    void checkLeague();
     await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
   }
-} catch (error) {
+  if (stop.signal.aborted) return undefined;
+  console.error(`${league} is over, starting with the new league`);
+  [receive, waiting] = [receiveEarly, 'prices are starting'];
+  send({ type: 'status', text: waiting });
+  // The old table must not be written over the new one.
+  await loading;
+  // A warning goes with its service; the Well may still be open.
+  send({ type: 'notice' });
+  return newer;
+}
+try { for (let league: string | undefined; !stop.signal.aborted;) league = await serve(league); }
+catch (error) {
   if (!stop.signal.aborted) {
     console.error(error);
     send({ type: 'status', text: `prices unavailable: ${error instanceof Error ? error.message : error}` });

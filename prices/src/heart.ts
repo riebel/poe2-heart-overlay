@@ -19,17 +19,16 @@ export function toChaos(price: Price, chaosPer: Record<string, number>): number 
 }
 
 /**
- * The third-cheapest offer in chaos, one per seller: a single mispriced or bait offer must not set the price.
- * Offers without a seller's name cannot be told apart and do not count, nor do those in a currency without a rate. null: too few offers or sellers.
+ * The third-cheapest offer in chaos, one per seller: a single mispriced or bait offer must not set the price. The trade site sorts by its own rates.
+ * Offers without a seller's name cannot be told apart and do not count, nor do those in a currency without a rate.
+ * null: too few offers or sellers. undefined: there would be enough, but too many without a rate to tell.
  */
-export function marketPrice({ totalMatches, listings }: SearchResult, chaosPer: Record<string, number>): number | null {
+export function marketPrice({ totalMatches, listings }: SearchResult, chaosPer: Record<string, number>): number | null | undefined {
   if (totalMatches < MIN_OFFERS) return null;
-  const sellers = new Set<string>();
-  const prices = listings.flatMap(({ seller, price }) => {
-    const chaos = toChaos(price, chaosPer);
-    if (!seller || sellers.has(seller) || chaos === null) return [];
-    sellers.add(seller);
-    return [chaos];
-  });
-  return prices.length < MIN_SELLERS ? null : prices[REFERENCE_RANK - 1]!;
+  /** The cheapest offer of each seller; Infinity without a rate. */
+  const cheapest = new Map<string, number>();
+  for (const { seller, price } of listings) if (seller) cheapest.set(seller, Math.min(cheapest.get(seller) ?? Infinity, toChaos(price, chaosPer) ?? Infinity));
+  if (cheapest.size < MIN_SELLERS) return null;
+  const prices = [...cheapest.values()].filter(Number.isFinite).sort((a, b) => a - b);
+  return prices.length < MIN_SELLERS ? undefined : prices[REFERENCE_RANK - 1]!;
 }

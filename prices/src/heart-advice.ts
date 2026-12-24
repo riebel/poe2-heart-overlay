@@ -20,8 +20,9 @@ const pairValue = (table: Pairs, a: PoolMod, b: PoolMod) => table.get(a, b)?.cha
 /**
  * Expected value of a Heart that has these modifiers and still gets the reveals from nextSlot on.
  * Every modifier counts as equally likely, and a Heart is worth its best pair or, where prices are known, its best three modifiers.
+ * worth: what it fetches already, if known better than from the table.
  */
-export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = []): number {
+export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0): number {
   const withMod = new Map<PoolMod, { others: PoolMod[]; chaos: number }[]>();
   for (const { mods, chaos } of triples) for (const mod of mods) withMod.set(mod, [...withMod.get(mod) ?? [], { others: mods.filter(m => m !== mod), chaos }]);
   const together = (mod: PoolMod, mods: PoolMod[]) => {
@@ -45,7 +46,7 @@ export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, 
     known.set(key, result);
     return result;
   };
-  let best = MATERIAL_CHAOS;
+  let best = Math.max(MATERIAL_CHAOS, worth);
   for (const [i, a] of taken.entries()) for (const b of taken.slice(i + 1)) best = Math.max(best, pairValue(table, a, b));
   for (const mod of taken) best = Math.max(best, together(mod, taken));
   return visit(taken, best, nextSlot);
@@ -133,5 +134,6 @@ export function listingPrice(value: number, divine: number, own: (number | null)
   if (whole >= 1 && (target >= WHOLE_DIVINES_FROM * divine || isWhole)) {
     return { reforge: false, amount: rivals && whole * divine >= value * 0.99 ? whole - 1 : whole, currency: 'div', rivals, from };
   }
-  return { reforge: false, amount: Math.round(target / 5) * 5, currency: 'c', rivals, from };
+  const chaos = Math.round(target / 5) * 5;
+  return { reforge: false, amount: rivals && chaos >= value * 0.99 ? chaos - 5 : chaos, currency: 'c', rivals, from };
 }

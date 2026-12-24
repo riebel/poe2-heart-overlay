@@ -30,6 +30,8 @@ function maxAge(entry: Entry, chaosPerDivine: number, mods: number): number {
 export class PairTable {
   /** By the keys of two or three modifiers. */
   private pairs = new Map<string, Entry>();
+  /** Lookups that could not tell the price, and until when they rest. */
+  private readonly unclear = new Map<string, number>();
   private saving: Promise<void> = Promise.resolve();
   /** Pairs worth a search: a tier 3 modifier with anything, tier 2 with tier 2. */
   private readonly wanted: [PoolMod, PoolMod][] = [];
@@ -50,9 +52,11 @@ export class PairTable {
     }
   }
   set(a: PoolMod, b: PoolMod, entry: Entry): Promise<void> { return this.store([a, b], entry); }
-  async store(mods: PoolMod[], entry: Entry): Promise<void> {
+  /** chaos undefined: the lookup could not tell. What was known stays, and the next try waits for an hour. */
+  async store(mods: PoolMod[], { chaos, ...entry }: Omit<Entry, 'chaos'> & { chaos: number | null | undefined }): Promise<void> {
     const key = keyOf(mods);
-    this.pairs.set(key, entry);
+    if (chaos === undefined) { this.unclear.set(key, this.now() + HOUR); return; }
+    this.pairs.set(key, { ...entry, chaos });
     await this.save();
   }
   private save(): Promise<void> {
@@ -77,6 +81,7 @@ export class PairTable {
     return parts.length >= 2 && parts.length <= 3 && parts.every(part => this.pool.some(m => m.key === part));
   }
   get(a: PoolMod, b: PoolMod): Entry | undefined { return this.pairs.get(keyOf([a, b])); }
+  /** Takes two modifiers as well. */
   getTriple(mods: PoolMod[]): Entry | undefined { return this.pairs.get(keyOf(mods)); }
   /**
    * The partner whose missing price says most about a modifier: a prefix already taken, then the prefixes that carry the
@@ -127,6 +132,7 @@ export class PairTable {
     const carried = new Set(this.carried(chaosPerDivine).map(keyOf));
     for (const mods of [...this.wanted, ...this.triples(chaosPerDivine)]) {
       const key = keyOf(mods), entry = this.pairs.get(key);
+      if ((this.unclear.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.
       const urgency = entry ? (this.now() - entry.at) / maxAge(entry, chaosPerDivine, mods.length)
         : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : this.rankSuffix(mods, chaosPerDivine) : 1 + (mods[0]!.tier + mods[1]!.tier) / 10;

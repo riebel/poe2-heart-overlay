@@ -46,6 +46,10 @@ test('the market price is the third-cheapest offer of different sellers', () => 
   assert.equal(marketPrice({ totalMatches: 50, listings }, { divine: 25 }), 125);
   assert.equal(marketPrice({ totalMatches: 19, listings }, { divine: 25 }), null);
   assert.equal(marketPrice({ totalMatches: 50, listings: listings.slice(0, 7) }, { divine: 25 }), null);
+  // The site sorts by its own rates: here one divine costs less than its place in the list says, and seller a has a cheaper offer further down.
+  const mixed = [[90, 'chaos', 'b'], [130, 'chaos', 'a'], [1, 'divine', 'c'], [100, 'chaos', 'd'], [110, 'chaos', 'e'], [120, 'chaos', 'f'], [95, 'chaos', 'a']].map(([amount, currency, seller]) => ({ seller, price: { amount, currency }, item: {} })) as any[];
+  assert.equal(marketPrice({ totalMatches: 20, listings: mixed }, { divine: 130 }), 100);
+  assert.equal(marketPrice({ totalMatches: 20, listings: mixed }, {}), undefined);
   // An offer in a currency nobody knows the rate of is left out instead of spoiling the price.
   const odd = [...listings, { seller: 'g', price: { amount: 9, currency: 'divine' }, item: {} }].map((l, i) => i === 4 ? { ...l, price: { amount: 1, currency: 'odd' } } : l);
   assert.equal(marketPrice({ totalMatches: 50, listings: odd }, { divine: 25 }), 150);
@@ -113,4 +117,15 @@ test('what was used up survives a restart, and an unreadable file means waiting'
   await writeFile(join(directory, 'data', 'rate-state.json'), '{"version"');
   assert.ok(new RateLimiter(await store.read()).status().retryAfterSeconds > 500);
   await rm(directory, { recursive: true });
+});
+
+test('a list between two leagues is asked for again, a clear one is kept', async () => {
+  const clock = clockAt(1e12), lists = [['Old', 'New'], ['New'], ['Never']];
+  let calls = 0;
+  const http = new TradeHttp(new RateLimiter(undefined, undefined, 0, clock), 'test', (async () => json({ result: lists[calls++]!.map(id => ({ id, realm: 'poe2' })) })) as typeof fetch);
+  const trade = new TradeService(http, undefined, clock.now);
+  await assert.rejects(trade.currentLeague(), code('LEAGUE_UNKNOWN'));
+  assert.equal(await trade.currentLeague(), 'New');
+  assert.equal(await trade.currentLeague(), 'New');
+  assert.equal(calls, 2);
 });

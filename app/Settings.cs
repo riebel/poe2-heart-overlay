@@ -25,8 +25,11 @@ internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F
 
     public void Save(string? path = null)
     {
-        Directory.CreateDirectory(Folders.Data);
-        File.WriteAllText(path ?? FilePath, JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate), new JsonSerializerOptions(Program.Json) { WriteIndented = true }));
+        path ??= FilePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // On a full disk the settings from before stay whole.
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate), new JsonSerializerOptions(Program.Json) { WriteIndented = true }));
+        File.Move(path + ".tmp", path, true);
     }
 
     public static string Name(Keys keys) => Names.ConvertToInvariantString(keys) ?? "";
