@@ -974,3 +974,32 @@ test('reveal 4: a table price left in front by lower live prices is looked up to
   assert.equal(new Set(searches.map(s => [...s].sort().join())).size, searches.length);
   await done();
 });
+test('a live price of three modifiers below the table price of two of them counts at reveal 3 and for the omen', async () => {
+  const { service, sent, table, clock, fill, done } = await setup(shorts => ({ total: 60, divine: shorts.includes('Extra Lightning') ? 8.5 : 3 }), 20, 0, { omen: async () => 5 });
+  for (const own of ['Extra Chaos', 'Rage on Hit', 'Stun Threshold']) for (const mod of pool) if (mod.side === 'prefix' && mod.statId !== by(own).statId) await table.set(mod, by(own), { at: clock.now, offers: 100, chaos: 20 });
+  for (const mods of table.triples(25)) await table.store(mods, { at: clock.now, offers: 60, chaos: 20 });
+  await fill('Extra Chaos', 'Rage on Hit', 9); await table.store([by('Extra Chaos'), by('Extra Lightning'), by('Rage on Hit')], { at: clock.now, offers: 60, chaos: 212 });
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: rich4.slice(0, 2), options: third21 });
+  // One of 33 prefixes is worth 8.5 div: 3 + 5.5 × 3/33.
+  for (const { title, side, detail } of last(sent).tags) assert.deepEqual([title, side, detail], ['3 div', 'avg 3.5 div', 'max 8.5 div: Extra Lightning']);
+  await service.handle({ type: 'omen', id: 2, taken: [...rich4.slice(0, 2), { slot: 3, text: third21[0]! }] });
+  assert.equal(last(sent).tags[0]!.title, 'Worth it');
+  await done();
+});
+test('reveal 4: too few offers for the leading set do not end the look at the next one', async () => {
+  const { service, sent, table, clock, fill, done } = await setup((shorts, stats) => shorts.includes('Extra Lightning') && stats.length > 2 ? { total: 12, divine: 1 }
+    : { total: 60, divine: shorts.includes('Extra Cold') && shorts.includes('Rage on Hit') && stats.length > 2 ? 28 : 5 });
+  await fill('Extra Chaos', 'Extra Lightning', 12); await fill('Extra Chaos', 'Extra Cold', 11); await fill('Extra Chaos', 'Extra Fire', 10);
+  for (const [mod, chaos] of [['Extra Lightning', 500], ['Extra Cold', 450]] as const) await table.store([by('Extra Chaos'), by(mod), by('Rage on Hit')], { at: clock.now, offers: 60, chaos });
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: rich4, options: ['Lightning', 'Cold', 'Fire'].map(e => `Gain 9% of Damage as Extra ${e} Damage`) });
+  assert.deepEqual([last(sent).tags[1]!.title, last(sent).tags[1]!.best], ['28 div', true]);
+  await done();
+});
+test('reveal 4: too few offers for one third modifier leave the search to the other one', async () => {
+  const { service, sent, table, clock, searches, fill, done } = await setup((shorts, stats) => stats.length < 3 ? { total: 60, divine: 4 } : shorts.includes('Rage on Hit') ? { total: 12, divine: 1 } : { total: 60, divine: 8 });
+  await fill('Extra Chaos', 'Extra Lightning', 4); await fill('Rage on Hit', 'Extra Lightning', 3);
+  await table.store([by('Extra Chaos'), by('Extra Lightning'), by('Rage on Hit')], { at: clock.now, offers: 60, chaos: 300 });
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: rich4, options: ['Lightning', 'Cold', 'Fire'].map(e => `Gain 9% of Damage as Extra ${e} Damage`) });
+  assert.ok(searches.some(s => s.length === 3 && s.includes('Extra Lightning') && s.includes('Stun Threshold')));
+  await done();
+});

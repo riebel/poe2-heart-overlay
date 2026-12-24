@@ -25,7 +25,7 @@ internal sealed class OptionReader(ModCatalog catalog)
             var read = await ReadOnceAsync(scaled ?? picture);
             options = options?.Zip(read, (old, now) => old.Ok || (!now.Ok && old.Score >= now.Score) ? old : now).ToArray() ?? read;
             // Nothing close to a modifier: the Well is not open or shows no options, other sizes will not help.
-            if (options.All(o => o.Ok) || options.All(o => o.Score < 0.5)) break;
+            if (options.All(o => o.Ok) || !options.Any(o => o.Likely)) break;
         }
         return options!;
     }

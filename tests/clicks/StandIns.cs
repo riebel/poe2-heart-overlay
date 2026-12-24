@@ -1,0 +1,99 @@
+// Stand-ins for everything of the overlay that touches Windows, the game, the network or the disk.
+namespace HeartOverlay;
+
+internal static class Program
+{
+    public static readonly System.Text.Json.JsonSerializerOptions Json = new();
+}
+
+/// <summary>Time passes only when the test says so. Whatever waits goes on in the order of its time, on the same thread.</summary>
+internal static class Clock
+{
+    private static readonly PriorityQueue<TaskCompletionSource, (long, long)> Waiting = new();
+    private static readonly DateTime Start = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Local);
+    private static long _order;
+    public static long Ms { get; private set; }
+    public static DateTime Now => Start.AddMilliseconds(Ms);
+    public static Task Delay(int milliseconds, CancellationToken stop = default)
+    {
+        var done = new TaskCompletionSource();
+        if (stop.CanBeCanceled) stop.Register(() => done.TrySetCanceled(stop));
+        Waiting.Enqueue(done, (Ms + milliseconds, _order++));
+        return done.Task;
+    }
+    public static void Advance(long milliseconds)
+    {
+        var end = Ms + milliseconds;
+        while (Waiting.TryPeek(out var next, out var at) && at.Item1 <= end) { Waiting.Dequeue(); Ms = Math.Max(Ms, at.Item1); next.TrySetResult(); }
+        Ms = end;
+    }
+    public static void Clear() { Waiting.Clear(); Ms = 0; }
+}
+
+internal static class Native
+{
+    public const int WmInput = 0x00FF, WmHotkey = 0x0312;
+    public static void ListenToMouse(IntPtr window) { }
+    public static bool IsLeftRelease(IntPtr handle) => false;
+    public static bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key) => true;
+    public static bool UnregisterHotKey(IntPtr window, int id) => true;
+    public static bool EscapePressed() { var pressed = Game.Escape; Game.Escape = false; return pressed; }
+    public static Rectangle? GameInFront() => Game.Away ? null : Game.Client;
+    /// <summary>The picture is what the game shows at this moment.</summary>
+    public static Bitmap Photo(Rectangle area) => new(1, 1) { Tag = Game.Look() };
+}
+
+internal sealed class OptionReader
+{
+    public string Language => "test";
+    public async Task<ModMatch[]> ReadAsync(Bitmap picture)
+    {
+        var seen = (Game.Picture)picture.Tag!;
+        await Clock.Delay(Game.OcrMs);
+        return [.. seen.Rows.Select((text, i) => text is null ? new ModMatch("", null, "", [], 0) : (Game.Unread >> i & 1) != 0 ? new(text + "?", null, text + "?", [], 0.7) : new ModMatch(text, text, text, [], 1))];
+    }
+    public async Task<bool> IsWellAsync(Bitmap title) { var seen = (Game.Picture)title.Tag!; await Clock.Delay(30); return seen.Well; }
+}
+
+/// <summary>Answers every question for prices a little later and keeps what it was asked.</summary>
+internal sealed class Pricer : IDisposable
+{
+    public event Action<PriceAnswer>? Answered;
+    public event Action<Notice>? Noticed;
+    public event Action<string>? StatusChanged;
+    public event Action? Stopped { add { } remove { } }
+    public event Action<string>? Logged { add { } remove { } }
+    public bool Running => true;
+    public static (int Slot, string[] Taken, string[] Options)? Asked;
+    public void Say(Notice notice) => Noticed?.Invoke(notice);
+    public void Say(string status) => StatusChanged?.Invoke(status);
+    public void GameLog(string path) { }
+    public void Busy() { }
+    public void Done() { }
+    public void Taken(IEnumerable<(int Slot, string Text)> taken) { }
+    public async void Ask(int id, int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options)
+    {
+        Asked = (slot, [.. taken.Select(t => t.Text)], [.. options]);
+        await Clock.Delay(700);
+        Answered?.Invoke(new(id, "prices", [new("1c", "", true), new("1c", "", false), new("1c", "", false)], true));
+    }
+    public async void AskOmen(int id, IEnumerable<(int Slot, string Text)> taken) { await Clock.Delay(300); Answered?.Invoke(new(id, "omen", [new("Worth it", "", false)], true, true)); }
+    public void Dispose() { }
+}
+
+internal sealed class OverlayWindow
+{
+    public bool Visible { get; set; }
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false) => Visible = true;
+    public void Message(Layout layout, string text) => Visible = true;
+    public bool EndMessage() => false;
+    public void Hide() => Visible = false;
+}
+
+internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null);
+
+internal static class GameLog
+{
+    public static string? Find(string folder) => null;
+    public static string? InFolder(string folder) => null;
+}

@@ -51,9 +51,9 @@ internal static class Checks
         Expect(session.Confirm() && session.Slot == 3, "an unread option still counts as a reveal");
 
         var reader = new OptionReader(catalog);
-        using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => o.Score < 0.5), "nothing to read");
+        using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => !o.Likely), "nothing to read");
         foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
-            Expect(catalog.Match(text).Score < 0.5, "text of the empty Well");
+            Expect(!catalog.Match(text).Likely, "text of the empty Well");
         // Optional pictures of the title's place, named open-… or closed-….
         var titles = Path.Combine(folder, "well");
         foreach (var file in Directory.Exists(titles) ? Directory.GetFiles(titles, "*.png") : [])
@@ -233,11 +233,20 @@ internal static class Checks
         session.Read([Unknown(), Unknown(), Unknown()]);
         session.Pick(0);
         var unread = session.Confirm() && session.Slot == 3;
+        session.Read([Known("a"), Unknown(), Unknown()]);
+        session.Pick(0);
+        session.MayBeNew();
+        session.Read([Known("a"), Unknown(), Unknown()]);
+        var same = session.Picked == 0;
+        session.MayBeNew();
+        session.Read([Unknown(), Known("d"), Known("e")]);
+        var rerolled = session.Picked == -1;
         session.ConfirmUnread();
         session.ConfirmUnread();
         return [
             ("options that are gone cannot be confirmed", dropped),
             ("a choice made before the options were read counts", counted && unread),
+            ("after a click on reroll the choice counts only for the same options", same && rerolled),
             ("after the fourth one a new Heart begins", session.Slot == 1 && session.Taken.Count == 0)];
     }
 

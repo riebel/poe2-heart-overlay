@@ -8,6 +8,9 @@ namespace HeartOverlay;
 internal sealed record ModMatch(string Raw, string? Id, string Text, double[] Values, double Score)
 {
     public bool Ok => Id is not null;
+    /// <summary>Below this it is some other text on the screen, such as the chat: it is forgotten at once.</summary>
+    public const double LeastScore = 0.5;
+    public bool Likely => Score >= LeastScore;
 }
 
 /// <summary>Maps OCR text to the closed list of desecrated modifiers, so single misread letters do not matter.</summary>
@@ -59,6 +62,7 @@ internal sealed partial class ModCatalog
             if (score > best.Score) best = (score, i);
         }
         var values = Number().Matches(raw).Select(m => double.Parse(m.Value.Replace(',', '.'), CultureInfo.InvariantCulture)).ToArray();
+        if (best.Score < ModMatch.LeastScore) return new("", null, "", [], best.Score);
         if (best.Index < 0 || best.Score < MinScore) return new(raw, null, raw, values, best.Score);
         var (id, display, _) = _entries[best.Index];
         // A missing or extra number means the roll was not read: never guess it.

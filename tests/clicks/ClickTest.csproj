@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The real clicks, reads and counting of the overlay against a game made up in Game.cs. See docs/DEVELOPMENT.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>HeartOverlay</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <App Condition="'$(App)' == ''">..\..\app</App>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- What touches Windows, the game or the disk has a stand-in here. -->
+    <Compile Include="$(App)\*.cs" Exclude="$(App)\Program.cs;$(App)\Checks.cs;$(App)\Clock.cs;$(App)\Native.cs;$(App)\Ocr.cs;$(App)\OverlayWindow.cs;$(App)\Pricer.cs;$(App)\GameLog.cs" LinkBase="app" />
+  </ItemGroup>
+</Project>

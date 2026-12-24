@@ -13,6 +13,7 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 - `app/`: the overlay (C#, Windows Forms)
 - `prices/`: prices and advice (TypeScript), started by the overlay. Tests: `npm test`
 - `server/`: service and web server configuration for the price table (`prices/src/table-server.ts`)
+- `tests/clicks/`: the click test, see below
 - `app/data/desecrated-mods.json`: the modifiers from the trade site, to be renewed when a league adds new ones
 
 ## Reading the screen
@@ -63,8 +64,16 @@ git push origin v0.2.0
 
 GitHub Actions (`.github/workflows/release.yml`) runs the tests, builds both files and creates a pre-release with them. Try it out. Then edit the release on GitHub, untick **Set as a pre-release** and tick **Set as the latest release**: from then on every overlay installs it by itself. The file names must stay as they are.
 
-Every push to `main` and every pull request runs `.github/workflows/check.yml`: types, tests and whether the overlay compiles.
+Every push to `main` and every pull request runs `.github/workflows/check.yml`: types, tests, whether the overlay compiles and the click test.
 
 ## Checks without the game
 
 `HeartOverlay.exe --places <empty folder>` checks finding the log, changing the files and counting the reveals, `--settings <picture.png>` draws the settings window, `--check <pictures> <result.json>` reads pictures of the options.
+
+The click test plays random sequences of Reveal, choices, Confirm, `F7`, rerolls, Alt+Tab and closing the Well against a made-up game and compares what the overlay believes with what that game did:
+
+```powershell
+dotnet run --project tests/clicks -c Release -- 1000 1
+```
+
+The numbers are how many sequences and the first seed; the same seed always plays the same sequence. A sequence that ends in a difference is cut down to the steps it needs. `tests/clicks/Game.cs` holds what is known about the game's behaviour, `StandIns.cs` replaces the clock, the screen, the text recognition and the prices. So it says nothing about reading the screen or about the prices themselves.
