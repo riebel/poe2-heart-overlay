@@ -185,7 +185,7 @@ export class OverlayService {
       || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS);
     if (yes) this.omen = { average: plain };
     this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(problem ? message : undefined), header: problem ? `${OMEN} · ${problem}` : OMEN, tags: [{ best: yes, title: cost === null ? 'Worth it?' : yes ? 'Worth it' : 'Not worth it',
-      detail: `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: `${gaps ? 'some prices missing · ' : close ? 'close · ' : ''}Heart average ${show(plain)}` }] });
+      detail: `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: [...(close ? ['close'] : []), ...(gaps ? ['some prices missing'] : [])].join(' · ') }] });
   }
 
   /** What a fourth modifier could make of the taken ones, not looked up yet: the most valuable known pair in it first. Other suffixes wait for the table. */

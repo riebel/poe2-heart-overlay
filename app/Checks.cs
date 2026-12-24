@@ -129,9 +129,9 @@ internal static class Checks
         g.Clear(Color.FromArgb(24, 40, 20));
         (overlay, position) = OverlayWindow.Render(layout, "", [], false, new Notice(Text: "Only 3 live searches left").Line(DateTimeOffset.Now));
         using (overlay) g.DrawImage(overlay, position);
-        foreach (var (name, header, gaps) in new[] { ("omen", "Omen of Abyssal Echoes", ""), ("omen-long", "Omen of Abyssal Echoes · live search failed", "close · "), ("omen-checking", "Omen of Abyssal Echoes · checking", "some prices missing · ") })
+        foreach (var (name, header, gaps) in new[] { ("omen", "Omen of Abyssal Echoes", ""), ("omen-long", "Omen of Abyssal Echoes · live search failed", "close · some prices missing"), ("omen-checking", "Omen of Abyssal Echoes · checking", "some prices missing") })
         {
-            var (advice, _) = OverlayWindow.Render(layout, header, [new("Not worth it", "adds about 1.1 div, costs 2.4 div", false, $"{gaps}Heart average 2.3 div")], false);
+            var (advice, _) = OverlayWindow.Render(layout, header, [new("Not worth it", "adds about 1.1 div, costs 2.4 div", false, gaps)], false);
             using (advice) advice.Save(Path.ChangeExtension(target, $".{name}.png"));
         }
         using var alone = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);

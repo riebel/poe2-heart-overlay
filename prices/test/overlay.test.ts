@@ -197,10 +197,10 @@ test('Heart 21, omen: prices for three modifiers show what the pairs hide', asyn
   }
   answer = await ask();
   // 13 + 32 * 3/33 + 3 * 0.085 = 16.2 divine on average, 18.8 with a second try.
-  assert.deepEqual([answer.title, answer.detail, answer.note], ['Not worth it', 'adds about 2.6 div, costs 2.5 div', 'close · Heart average 16 div']);
+  assert.deepEqual([answer.title, answer.detail, answer.note], ['Not worth it', 'adds about 2.6 div, costs 2.5 div', 'close']);
   cost = 50;
   answer = await ask();
-  assert.deepEqual([answer.title, answer.note, searches.length], ['Worth it', 'Heart average 16 div', 6]);
+  assert.deepEqual([answer.title, answer.note, searches.length], ['Worth it', '', 6]);
   await done();
 });
 const heart25 = [{ slot: 1, text: 'Gain 15% of Damage as Extra Lightning Damage' }, { slot: 2, text: 'Recover 1% of maximum Mana on Kill' }, { slot: 3, text: 'Gain 1 Rage on Melee Hit' }];
@@ -465,7 +465,7 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
   let answer = await ask();
   // 3 of 33 draws show Chaos (250c): 31.8c on average, 50.5c with a second try.
   assert.deepEqual([answer.omen, answer.tags.length, answer.tags[0]!.title, answer.tags[0]!.detail], [true, 1, 'Not worth it', 'adds about 20c, costs 2.3 div']);
-  assert.match(answer.tags[0]!.note!, /^some prices missing · Heart average 1.3 div$/);
+  assert.equal(answer.tags[0]!.note, 'some prices missing');
   cost = 10;
   answer = await ask();
   assert.deepEqual([answer.tags[0]!.title, answer.tags[0]!.best, searches.length], ['Worth it', true, 1]);
@@ -485,18 +485,20 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
 test('the omen advice names missing prices only when they can matter', async () => {
   let cost = 58;
   const { service, table, sent, fill, clock, done } = await setup(() => ({ total: 100, divine: 0.4 }), 20, 0, { omen: async () => cost });
-  const note = async (taken: { slot: number; text: string }[]) => { await service.handle({ type: 'omen', id: 1, taken }); return last(sent).tags[0]!.note!; };
+  const note = async (taken: { slot: number; text: string }[]) => { await service.handle({ type: 'omen', id: 1, taken }); return last(sent).tags[0]!.note; };
   await fill('Extra Chaos', 'Rage on Hit', 10);
   const mods = ['Exposure', 'Stun Threshold', 'Rage on Hit'].map(by);
   const open = pool.filter(m => m.side === 'prefix' && m !== mods[0]).flatMap(m => mods.filter(o => table.isWanted(m, o) && !table.get(m, o)).map(o => [m, o] as const));
   // Four of ten are missing: 20c for 58c is clear all the same, 20c for 25c is not.
   for (const [a, b] of open.slice(Math.ceil((open.length + 1) * 0.4))) await table.set(a, b, { at: clock.now, offers: 100, chaos: 10 });
-  assert.equal(await note(heart17), 'Heart average 1.3 div');
+  assert.equal(await note(heart17), '');
   cost = 25;
-  assert.equal(await note(heart17), 'some prices missing · Heart average 1.3 div');
+  assert.equal(await note(heart17), 'some prices missing');
+  cost = 20;
+  assert.equal(await note(heart17), 'close · some prices missing');
   // A modifier that was not recognised may be the best one.
   cost = 58;
-  assert.match(await note([...heart17.slice(0, 2), { slot: 3, text: 'unreadable' }]), /^some prices missing/);
+  assert.equal(await note([...heart17.slice(0, 2), { slot: 3, text: 'unreadable' }]), 'some prices missing');
   await done();
 });
 test('a valuable Heart without three modifiers worth a search is not called incomplete', async () => {
@@ -505,7 +507,7 @@ test('a valuable Heart without three modifiers worth a search is not called inco
   await fill('Stun Threshold', 'Rage on Hit', 10);
   assert.equal(table.triples(25).length, 0);
   await service.handle({ type: 'omen', id: 1, taken: heart17 });
-  assert.equal(last(sent).tags[0]!.note, 'Heart average 10 div');
+  assert.equal(last(sent).tags[0]!.note, '');
   await done();
 });
 test('an option that was not read does not hold back the others', async () => {
