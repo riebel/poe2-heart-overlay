@@ -40,9 +40,20 @@ The game's log `logs\Client.txt` tells which area the player is in. `app/GameLog
 - Portable copy: the unpacked new version replaces the old files (`--replace`) and keeps `userdata`.
 - A failed update is tried again after a day at the earliest. A copy you built yourself only tells about new versions.
 
-For a release, `build.ps1` takes the repository from the git remote `origin`. Tag it `v<version>` with the same version as the build and attach both files with their names unchanged. Pre-releases are not offered.
+Pre-releases are not offered. `build.ps1` takes the repository from the git remote `origin`.
 
 To try out an update, build two versions with `-UpdateServer http://127.0.0.1:<port>` and `-InstanceName <name>` and serve GitHub's answer yourself.
+
+## Making a release
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+GitHub Actions (`.github/workflows/release.yml`) runs the tests, builds both files and creates a pre-release with them. Try it out. Then edit the release on GitHub, untick **Set as a pre-release** and tick **Set as the latest release**: from then on every overlay installs it by itself. The file names must stay as they are.
+
+Every push to `main` and every pull request runs `.github/workflows/check.yml`: types, tests and whether the overlay compiles.
 
 ## Checks without the game
 

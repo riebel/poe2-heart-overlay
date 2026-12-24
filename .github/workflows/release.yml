@@ -1,0 +1,51 @@
+# A tag such as v0.2.0 builds the setup and the portable version and puts them into a pre-release.
+# Overlays in use only see it once it is made the latest release by hand, see docs/DEVELOPMENT.md.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Version from the tag
+        run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "The tag $env:GITHUB_REF_NAME is not like v1.2.3: the overlay could not compare it." }
+          "VERSION=$($Matches[1])" >> $env:GITHUB_ENV
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # This node.exe is shipped: licenses/node-LICENSE.txt belongs to the same version.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Tests
+        working-directory: prices
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+      - name: Build
+        run: ./build.ps1 -Version $env:VERSION -Repository $env:GITHUB_REPOSITORY
+      - name: Try the finished program
+        run: |
+          $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP/places"
+          $run = Start-Process release/HeartOverlay/HeartOverlay.exe -ArgumentList '--places', $folder -PassThru
+          if (-not $run.WaitForExit(60000)) { $run.Kill(); throw 'The program did not end.' }
+          Get-Content "$folder/found.txt"
+          exit $run.ExitCode
+      - name: Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME "release/HeartOverlay-$env:VERSION-setup.exe" "release/HeartOverlay-$env:VERSION-portable.zip" --repo $env:GITHUB_REPOSITORY --verify-tag --prerelease --generate-notes --title "Heart Overlay $env:VERSION"
