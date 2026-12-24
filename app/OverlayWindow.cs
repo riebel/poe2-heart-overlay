@@ -131,9 +131,14 @@ internal sealed class OverlayWindow : Form
         }
         void Box(RectangleF r, Color fill, Color line, float width, bool dashed = false)
         {
-            width *= s;
+            // On whole pixels: otherwise a bright line gets a seam that a dark one does not show, and looks wider.
+            width = Math.Max(1, MathF.Round(width * s));
+            r = RectangleF.FromLTRB(MathF.Round(r.Left), MathF.Round(r.Top), MathF.Round(r.Right), MathF.Round(r.Bottom));
             r.Inflate(-width / 2, -width / 2);
-            var d = 20 * s;
+            // The same corner outside, however wide the line is.
+            var d = 24 * s - width;
+            var before = g.PixelOffsetMode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
             using var path = new GraphicsPath();
             path.AddArc(r.X, r.Y, d, d, 180, 90);
             path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -145,6 +150,7 @@ internal sealed class OverlayWindow : Form
             if (dashed) pen.DashPattern = [5, 3];
             g.FillPath(brush, path);
             g.DrawPath(pen, path);
+            g.PixelOffsetMode = before;
         }
     }
 }
