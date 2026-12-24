@@ -136,11 +136,14 @@ internal static class Checks
         }
         using var alone = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         alone.Save(Path.ChangeExtension(target, ".notice.png"));
-        g.Clear(Color.FromArgb(24, 40, 20));
-        (overlay, position) = OverlayWindow.Render(layout, "", [], false, "Updating to 0.2.0 · back in a moment");
-        using (overlay) g.DrawImage(overlay, position);
-        using var update = screen.Clone(new(1700, 820, 700, 200), screen.PixelFormat);
-        update.Save(Path.ChangeExtension(target, ".update.png"));
+        foreach (var (name, text) in new[] { ("running", "Heart Overlay is running"), ("update", "Updating to 0.20.10 · back in a moment"), ("updated", "Updated to version 0.20.10"), ("version", "Version 0.20.10 is out · right-click the tray icon") })
+        {
+            g.Clear(Color.FromArgb(24, 40, 20));
+            (overlay, position) = OverlayWindow.RenderMessage(layout, text);
+            using (overlay) g.DrawImage(overlay, position);
+            using var message = screen.Clone(new(1570, 1850, 700, 300), screen.PixelFormat);
+            message.Save(Path.ChangeExtension(target, $".{name}.png"));
+        }
         g.Clear(Color.FromArgb(24, 40, 20));
         g.DrawImage(panel, layout.Options);
         (overlay, position) = OverlayWindow.Render(layout, "Reveal 3/4 · Suffix", [new("1 div", "max 6.1 div: Extra Lightning", true, "tied · matter of taste", Side: "avg 2.3+ div"),

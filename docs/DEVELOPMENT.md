@@ -44,11 +44,11 @@ The game's log `logs\Client.txt` tells which area the player is in. `app/GameLog
 
 ## Updates
 
-`app/Updates.cs` asks GitHub for the latest release 15 seconds after the start and then once a day. It installs only a file of this repository whose SHA-256 matches the one GitHub states.
+`app/Updates.cs` asks GitHub for the latest release 15 seconds after the start, then every hour, and when the user chooses **Check for updates** in the menu of the tray icon. It installs only a file of this repository whose SHA-256 matches the one GitHub states.
 
 - Installed copy: runs the new setup silently (`/UPDATE`), which waits for the overlay to end and starts it again.
 - Portable copy: the unpacked new version replaces the old files (`--replace`) and keeps `userdata`.
-- A failed update is tried again after a day at the earliest. A copy you built yourself only tells about new versions.
+- A failed update or a damaged download is tried again after a day at the earliest. A copy you built yourself only tells about new versions.
 
 Pre-releases are not offered. `build.ps1` takes the repository from the git remote `origin`.
 

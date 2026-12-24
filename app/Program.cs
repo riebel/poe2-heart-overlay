@@ -7,9 +7,6 @@ internal static class Program
 {
     private static string DataPath => Path.Combine(AppContext.BaseDirectory, "data", "desecrated-mods.json");
 
-    /// <summary>Required by Grinding Gear Games for every public tool.</summary>
-    public const string Notice = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
-
     [STAThread]
     private static int Main(string[] args)
     {

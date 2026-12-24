@@ -17,12 +17,16 @@ internal sealed class OverlayApp : ApplicationContext
     private bool _updating;
     /// <summary>When the user last did something at the Well.</summary>
     private DateTime _busyAt;
-    private string? _flash;
-    private DateTime _flashUntil;
-    private readonly ToolStripMenuItem _update = new() { Visible = false };
+    /// <summary>Short lines for the player instead of Windows notifications. Each waits until the game is in front and no options are shown.</summary>
+    private readonly Queue<ShortLine> _messages = new();
+    /// <summary>Greeting: pointless once the overlay has shown options.</summary>
+    private sealed record ShortLine(string Text, int Seconds, bool Greeting = false);
+    private DateTime? _messageUntil;
+    private readonly ToolStripMenuItem _update = new() { Visible = Updates.Possible };
+    private Version? _installing;
     private readonly System.Windows.Forms.Timer _updateCheck = new() { Interval = FirstUpdateCheckMs };
-    /// <summary>After the greeting has gone, then once a day.</summary>
-    private const int FirstUpdateCheckMs = 15000, UpdateCheckMs = 24 * 3600000;
+    /// <summary>After the greeting has gone, then every hour.</summary>
+    private const int FirstUpdateCheckMs = 15000, UpdateCheckMs = 3600000;
     private readonly OptionReader _reader;
     private readonly int _delayMs;
     private readonly Session _session;
@@ -74,19 +78,23 @@ internal sealed class OverlayApp : ApplicationContext
         _listener = new(OnClick, OnKey);
         var menu = new ContextMenuStrip();
         menu.Items.Add(_update);
-        _update.Click += (_, _) => OpenUpdatePage();
+        _update.Click += (_, _) => _ = LookForUpdate(true);
         var reset = menu.Items.Add("", null, (_, _) => Reset());
-        menu.Opening += (_, _) => reset.Text = $"New Heart ({Settings.Name(_settings.NewHeart)})";
+        menu.Opening += (_, _) =>
+        {
+            reset.Text = $"New Heart ({Settings.Name(_settings.NewHeart)})";
+            _update.Text = _installing is { } next ? $"Installing version {next} …" : _newVersion is { } found ? $"Install version {found}" : "Check for updates";
+            _update.Enabled = _installing is null;
+        };
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
         menu.Items.Add("Data folder", null, (_, _) => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { Folders.Data } }));
+        menu.Items.Add(new ToolStripMenuItem("GitHub page", null, (_, _) => Open(Updates.Home)) { Visible = Updates.Possible });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem(Program.Notice) { Enabled = false });
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _icon = new() { Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, SystemInformation.SmallIconSize.Width) ?? SystemIcons.Application, Text = "Heart Overlay", ContextMenuStrip = menu, Visible = true };
         if (_session.Slot > 1) _busyAt = DateTime.Now;
-        if (updated) Flash($"Updated to version {Updates.Current}", 6);
+        _messages.Enqueue(updated ? new($"Updated to version {Updates.Current}", 6) : new("Heart Overlay is running", 5, true));
         Updates.CleanUp();
-        _icon.ShowBalloonTip(4000, updated ? $"Heart Overlay was updated to {Updates.Current}" : "Heart Overlay is running", $"Click Reveal at the Well. {Settings.Name(_settings.ReadAgain)} reads again, {Settings.Name(_settings.NewHeart)} hides everything and starts a new Heart.", ToolTipIcon.Info);
         _icon.DoubleClick += (_, _) => OpenSettings();
         _pricer.Answered += ShowPrices;
         _pricer.Noticed += notice => { _notice = notice; if (notice.Line(DateTimeOffset.Now) is null) _wellOpen = false; Log(new { type = "notice", line = notice.Line(DateTimeOffset.Now) }); };
@@ -95,7 +103,6 @@ internal sealed class OverlayApp : ApplicationContext
         _focus.Tick += (_, _) => FollowGame();
         _focus.Start();
         _countdown.Tick += (_, _) => { if (_window.Visible && _shown && _current is { } answer) Draw(answer); };
-        _icon.BalloonTipClicked += (_, _) => { if (_newVersion is not null) OpenUpdatePage(); };
         _updateCheck.Tick += (_, _) => { _updateCheck.Interval = UpdateCheckMs; _ = LookForUpdate(); };
         _updateCheck.Start();
         FollowGameLog();
@@ -111,38 +118,62 @@ internal sealed class OverlayApp : ApplicationContext
         Log(new { type = "game-log", path = found });
     }
 
-    private async Task LookForUpdate()
+    /// <summary>asked: from the menu, so every outcome gets an answer and nothing is installed without a yes.</summary>
+    private async Task LookForUpdate(bool asked = false)
     {
-        if (!Updates.Possible || _updating) return;
+        if (!Updates.Possible) return;
+        if (_updating) { if (asked) Tell(_installing is { } version ? $"Version {version} is being installed. The overlay restarts when it is done." : "Still checking. Try again in a moment."); return; }
         _updating = true;
         try
         {
-            if (await Updates.NewerAsync() is not { } release) return;
-            if (_settings.AutoUpdate && release.Download is not null && !Updates.TriedToday(release.Version)) { await Install(release); return; }
+            if (await Updates.NewerAsync() is not { } release) { if (asked) Tell($"You have the latest version: {Updates.Current}."); return; }
+            if (asked && release.Download is null)
+            {
+                if (Ask($"Version {release.Version} is out. Open the download page?")) Open(Updates.Page);
+                return;
+            }
+            if (release.Download is not null && (asked ? Ask($"Version {release.Version} is out. Install it now? The overlay will restart.") : _settings.AutoUpdate && !Updates.TriedToday(release.Version)))
+            {
+                _installing = release.Version;
+                await Install(release, asked);
+                return;
+            }
             if (release.Version == _newVersion) return;
             _newVersion = release.Version;
-            (_update.Text, _update.Visible) = ($"Get version {release.Version}", true);
-            _icon.ShowBalloonTip(8000, $"Heart Overlay {release.Version} is out", "Click here to open the download page.", ToolTipIcon.Info);
+            if (!asked) _messages.Enqueue(new($"Version {release.Version} is out · right-click the tray icon", 8));
             Log(new { type = "update", version = release.Version.ToString() });
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        { Log(new { type = "update-failed", message = error.Message }); }
-        finally { _updating = false; }
+        {
+            Log(new { type = "update-failed", message = error.Message });
+            if (asked) Tell($"{(_installing is null ? "Could not check for updates" : "The update did not work")}: {error.Message}");
+        }
+        finally { (_updating, _installing) = (false, null); }
     }
 
-    /// <summary>Never while a Heart is being revealed: neither the download, which would slow the searches down, nor the restart.</summary>
-    private async Task Install(Release release)
+    /// <summary>In front of the game too: only ever the answer to a click in the menu.</summary>
+    private const MessageBoxOptions OnTop = (MessageBoxOptions)0x40000;
+    private static void Tell(string text) => MessageBox.Show(text, "Heart Overlay", MessageBoxButtons.OK, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, OnTop);
+    private static bool Ask(string text) => MessageBox.Show(text, "Heart Overlay", MessageBoxButtons.YesNo, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, OnTop) == DialogResult.Yes;
+
+    /// <summary>Never while a Heart is being revealed: neither the download, which would slow the searches down, nor the restart. Unless the user wants it now.</summary>
+    private async Task Install(Release release, bool now)
     {
-        while (!Idle) await Task.Delay(5000);
-        var program = await Updates.DownloadAsync(release);
+        while (!now && !Idle) await Task.Delay(5000);
+        string program;
+        try { program = await Updates.DownloadAsync(release); }
+        // A damaged file would be loaded again every hour.
+        catch (InvalidDataException) { Updates.Remember(release.Version); throw; }
         Log(new { type = "update-ready", version = release.Version.ToString() });
         while (true)
         {
-            while (!Idle) await Task.Delay(5000);
-            Flash($"Updating to {release.Version} · back in a moment", 3);
+            while (!now && !Idle) await Task.Delay(5000);
+            _messages.Clear();
+            _messageUntil = null;
+            _messages.Enqueue(new($"Updating to {release.Version} · back in a moment", 3));
             await Task.Delay(3000);
             // A click on Reveal in the meantime goes first.
-            if (Idle) break;
+            if (now || Idle) break;
         }
         Updates.Start(release, program);
         Log(new { type = "update-start", version = release.Version.ToString() });
@@ -152,9 +183,7 @@ internal sealed class OverlayApp : ApplicationContext
     /// <summary>Nothing at the Well for two minutes. Options left on the screen count as forgotten after half an hour, like the Heart itself.</summary>
     private bool Idle => _settingsWindow is null && DateTime.Now - _busyAt > (_shown ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(2));
 
-    /// <summary>A short line in the game, also away from the Well.</summary>
-    private void Flash(string text, int seconds) => (_flash, _flashUntil) = (text, DateTime.Now.AddSeconds(seconds));
-    private static void OpenUpdatePage() => Process.Start(new ProcessStartInfo(Updates.Page) { UseShellExecute = true });
+    private static void Open(string page) => Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
 
     private void OpenSettings()
     {
@@ -213,9 +242,12 @@ internal sealed class OverlayApp : ApplicationContext
         // Always asked, so that an Escape from before the options is not taken for a new one.
         if (Native.EscapePressed() && active) { _wellOpen = false; if (_shown) Leave(); }
         if (active && (_shown || _wellOpen)) _busyAt = DateTime.Now;
-        if (_flash is not null && DateTime.Now > _flashUntil) _flash = null;
-        var line = !active || _shown ? null : _flash ?? (_wellOpen ? _notice.Line(DateTimeOffset.Now) : null);
-        if (line is not null && line != _noticeLine && Native.GameInFront() is { } client) _window.Display(new(client), "", [], false, line);
+        if (_messages.TryPeek(out var first) && (_shown ? first.Greeting : DateTime.Now > _messageUntil)) { _messages.Dequeue(); _messageUntil = null; }
+        var message = active && !_shown && _messages.TryPeek(out var next) ? next : null;
+        if (message is not null) _messageUntil ??= DateTime.Now.AddSeconds(message.Seconds);
+        var line = !active || _shown ? null : message?.Text ?? (_wellOpen ? _notice.Line(DateTimeOffset.Now) : null);
+        if (line is not null && line != _noticeLine && Native.GameInFront() is { } client)
+            if (message is not null) _window.Message(new(client), line); else _window.Display(new(client), "", [], false, line);
         _noticeLine = line;
         var visible = active && (_shown || line is not null);
         if (_window.Visible != visible) _window.Visible = visible;

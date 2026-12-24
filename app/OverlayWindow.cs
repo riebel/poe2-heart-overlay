@@ -17,10 +17,10 @@ internal sealed partial class OverlayWindow : Form
     private const float IconGap = 0.2f;
 
     /// <summary>The currency after an amount, as the price side writes it: "40c", "10c+", "4 div", "2.3+ div". A plus belongs to the amount.
-    /// Or the place before the omen's name, which stays.</summary>
-    [GeneratedRegex(@"(?<=\d)(\+?) ?(c|div)(\+?)(?!\w)|(?=Omen of Abyssal Echoes)")]
+    /// Or the place before the omen's name, which stays, or the mark for the overlay's own icon.</summary>
+    [GeneratedRegex(@"(?<=\d)(\+?) ?(c|div)(\+?)(?!\w)|(?=Omen of Abyssal Echoes)|♥")]
     private static partial Regex IconPlaces();
-    private static readonly Bitmap Chaos = Picture("chaos.png"), Divine = Picture("divine.png"), Omen = Picture("omen.png");
+    private static readonly Bitmap Chaos = Picture("chaos.png"), Divine = Picture("divine.png"), Omen = Picture("omen.png"), Heart = Picture("heart.png");
     private static Bitmap Picture(string name)
     {
         using var stream = typeof(OverlayWindow).Assembly.GetManifestResourceStream(name)!;
@@ -55,10 +55,23 @@ internal sealed partial class OverlayWindow : Form
 
     /// <summary>frame: false when the tags are no options of the game, as for the omen. pause: a line above the header. An empty header shows that line alone, in the same place.
     /// spin: step of the animation while prices are still being searched, or -1. The frame is dashed until then: it may still move.
-    /// reroll: frames the omen's button.</summary>
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false)
+    /// reroll: frames the omen's button. fitted: makes the header as wide as its text and tells how wide that is.</summary>
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false) => Present(Render(layout, header, tags, frame, pause, spin, reroll));
+
+    /// <summary>One line at the bottom of the game, not beside the Well. Its box is as wide as the text, and the icon tells which program it comes from.</summary>
+    public void Message(Layout layout, string text) => Present(RenderMessage(layout, text));
+    public static (Bitmap Picture, Point Position) RenderMessage(Layout layout, string text)
     {
-        var (picture, position) = Render(layout, header, tags, frame, pause, spin, reroll);
+        var width = 0f;
+        using var wide = Render(layout, "♥" + text, [], false, fitted: w => width = w).Picture;
+        // Only the line itself, which stands to the right of the empty place of the options.
+        var line = new Rectangle((int)MathF.Round(layout.Options.Width + TagGap * (float)layout.Scale), 0, (int)MathF.Ceiling(width), (int)Math.Ceiling(46 * layout.Scale));
+        return (wide.Clone(line, wide.PixelFormat), new(layout.Message.X - line.Width / 2, layout.Message.Y));
+    }
+
+    private void Present((Bitmap Picture, Point Position) drawn)
+    {
+        var (picture, position) = drawn;
         using (picture)
         {
             Bounds = new(position, picture.Size);
@@ -67,14 +80,15 @@ internal sealed partial class OverlayWindow : Form
         }
     }
 
-    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false)
+    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, Action<float>? fitted = null)
     {
         var s = (float)layout.Scale;
+        var most = fitted is null ? TagWidth : 2 * TagWidth;
         var options = layout.Options;
         var line = (int)(56 * s);
         var headerHeight = pause is null ? line : 2 * line;
         var position = new Point(options.X, options.Y - headerHeight);
-        var picture = new Bitmap(options.Width + (int)((TagGap + TagWidth + 8) * s), (reroll ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
+        var picture = new Bitmap(options.Width + (int)((TagGap + most + 8) * s), (reroll ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -92,7 +106,9 @@ internal sealed partial class OverlayWindow : Form
         var top = headerHeight - line;
         if (header.Length > 0)
         {
-            Box(new(left, top, TagWidth * s, 46 * s), Color.FromArgb(225, 20, 24, 20), reroll ? green : spin < 0 ? Color.FromArgb(70, 76, 70) : blue, 2);
+            var wide = most * s;
+            if (fitted is not null) fitted(wide = Math.Min(wide, MathF.Ceiling(Width(Parts(header), small) + 28 * s)));
+            Box(new(left, top, wide, 46 * s), Color.FromArgb(225, 20, 24, 20), reroll ? green : spin < 0 ? Color.FromArgb(70, 76, 70) : blue, 2);
             Write(header, small, reroll ? green : white, left + 14 * s, top + 7 * s, spin < 0 ? 0 : 40);
             if (spin >= 0) Spinner(left + (TagWidth - 26) * s, top + 23 * s);
         }
@@ -138,13 +154,13 @@ internal sealed partial class OverlayWindow : Form
         void Write(string text, Font font, Color color, float x, float y, int reserved = 0)
         {
             // A long line gets smaller before it loses its end.
-            var room = (TagWidth - 28 - reserved) * s;
+            var room = (most - 28 - reserved) * s;
             var parts = Parts(text);
             var needed = Width(parts, font);
-            using var fitted = needed > room ? new Font(font.FontFamily, font.Size * Math.Max(0.75f, room / needed * 0.99f), font.Style, GraphicsUnit.Pixel) : null;
-            y += (font.Height - (fitted ?? font).Height) / 2f;
+            using var smaller = needed > room ? new Font(font.FontFamily, font.Size * Math.Max(0.75f, room / needed * 0.99f), font.Style, GraphicsUnit.Pixel) : null;
+            y += (font.Height - (smaller ?? font).Height) / 2f;
             using var brush = new SolidBrush(color);
-            var used = fitted ?? font;
+            var used = smaller ?? font;
             var end = x + room;
             x += used.Size / 6;
             foreach (var (part, icon) in parts)
@@ -171,10 +187,10 @@ internal sealed partial class OverlayWindow : Form
             var space = "";
             foreach (Match match in IconPlaces().Matches(text))
             {
-                var icon = match.Groups[2].Value switch { "c" => Chaos, "div" => Divine, _ => Omen };
+                var icon = match.Groups[2].Value switch { "c" => Chaos, "div" => Divine, _ => match.Value == "♥" ? Heart : Omen };
                 parts.Add((space + text[at..match.Index] + match.Groups[1].Value + match.Groups[3].Value, icon));
                 at = match.Index + match.Length;
-                space = icon == Omen ? " " : "";
+                space = icon == Omen || icon == Heart ? " " : "";
             }
             parts.Add((space + text[at..], null));
             return parts;

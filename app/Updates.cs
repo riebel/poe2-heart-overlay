@@ -26,7 +26,8 @@ internal static class Updates
     private static string Api => TestServer.Length > 0 ? TestServer : "https://api.github.com";
     private static string Site => TestServer.Length > 0 ? TestServer : "https://github.com";
     public static bool Possible => Repository.Length > 0;
-    public static string Page => $"{Site}/{Repository}/releases/latest";
+    public static string Home => $"{Site}/{Repository}";
+    public static string Page => $"{Home}/releases/latest";
     public static Version Current => Short(Assembly.GetExecutingAssembly().GetName().Version!);
     /// <summary>The name both the program and its setup know a running overlay by.</summary>
     public static string InstanceName => Built("InstanceName") is { Length: > 0 } name ? name : "HeartOverlay.SingleInstance";
@@ -80,6 +81,8 @@ internal static class Updates
         catch (Exception error) when (error is JsonException or IOException) { return false; }
     }
 
+    public static void Remember(Version version) => File.WriteAllText(AttemptPath, JsonSerializer.Serialize(new Attempt(version.ToString(), DateTime.Now)));
+
     /// <summary>Downloads and checks the release. Returns the program that carries out the update.</summary>
     public static async Task<string> DownloadAsync(Release release)
     {
@@ -106,7 +109,7 @@ internal static class Updates
     /// <summary>Starts the update. It waits until this overlay has ended, so end it right afterwards.</summary>
     public static void Start(Release release, string program)
     {
-        File.WriteAllText(AttemptPath, JsonSerializer.Serialize(new Attempt(release.Version.ToString(), DateTime.Now)));
+        Remember(release.Version);
         var start = new ProcessStartInfo(program) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() };
         // A desktop icon the user has deleted stays deleted.
         foreach (var argument in Folders.IsPortable ? ["--replace", Own] : new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE", "/MERGETASKS=!desktopicon", $"/DIR={Own}" }) start.ArgumentList.Add(argument);
