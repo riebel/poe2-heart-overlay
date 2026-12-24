@@ -44,7 +44,7 @@ A **+** means it may be worth even more, because some prices are still missing. 
 
 ![Whether an Omen of Abyssal Echoes is worth it](docs/images/omen.png)
 
-The overlay compares what an Omen of Abyssal Echoes adds to your Heart with what it costs.
+The overlay compares what an Omen of Abyssal Echoes adds to your Heart with what it costs. **some prices missing** means the result could still change.
 
 ### When the Heart is done
 

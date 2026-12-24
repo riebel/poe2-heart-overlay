@@ -61,8 +61,10 @@ const ENOUGH_COVERAGE = 0.5;
 export type Market = { omen?: () => Promise<number | null>; meta?: Meta | null };
 /** Three modifiers looked up before the advice on the omen: a missing one hides what the best fourth modifier brings. */
 const MAX_OMEN_SEARCHES = 3;
-/** Above this share of missing prices the advice on the omen is only a tendency. */
-const OMEN_GAPS = 0.3;
+/** Above this share of missing prices the advice on the omen says so, unless the result is clear. Above the second one no result is. */
+const OMEN_GAPS = 0.3, OMEN_MANY_GAPS = 0.5;
+/** Clear: the gain is this many times the cost, or the cost this many times the gain. */
+const OMEN_CLEAR = 2;
 /** The gain comes from asking prices and rare hits, the cost is certain: a yes needs this much more, and the same below counts as close. */
 const OMEN_MARGIN = 0.2;
 
@@ -177,12 +179,13 @@ export class OverlayService {
     const { plain, withOmen, missing, missingTriples } = omenValue(this.table, mods, rates?.chaosPerDivine ?? Infinity, worth);
     const gain = withOmen - plain, show = (chaos: number) => rates ? money(chaos, rates.chaosPerDivine) : `${Math.round(chaos)}c`;
     const yes = cost !== null && gain > cost * (1 + OMEN_MARGIN), close = cost !== null && !yes && gain >= cost * (1 - OMEN_MARGIN);
-    const unsure = missing > OMEN_GAPS || mods.length < taken.length
-      // What a fourth modifier adds to an already valuable Heart shows only in prices for three together.
+    const clear = cost !== null && (gain > cost * OMEN_CLEAR || gain * OMEN_CLEAR < cost);
+    const gaps = missing > (clear ? OMEN_MANY_GAPS : OMEN_GAPS) || mods.length < taken.length
+      // What a fourth modifier adds to an already valuable Heart shows only in prices for three together: a single one can turn a clear result.
       || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS);
     if (yes) this.omen = { average: plain };
     this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(problem ? message : undefined), header: problem ? `${OMEN} · ${problem}` : OMEN, tags: [{ best: yes, title: cost === null ? 'Worth it?' : yes ? 'Worth it' : 'Not worth it',
-      detail: `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: `${close ? 'close · ' : ''}${unsure ? 'uncertain · ' : ''}Heart average ${show(plain)}` }] });
+      detail: `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: `${gaps ? 'some prices missing · ' : close ? 'close · ' : ''}Heart average ${show(plain)}` }] });
   }
 
   /** What a fourth modifier could make of the taken ones, not looked up yet: the most valuable known pair in it first. Other suffixes wait for the table. */

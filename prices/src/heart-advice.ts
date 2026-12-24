@@ -73,7 +73,7 @@ export function bestCase(table: Pairs & Pick<PairTable, 'getTriple' | 'triples'>
  * The omen shows the options of reveal 4 a second time if wanted, so it pays when the first three are worse than average.
  * worth: live price of the three modifiers together, if known.
  * missing: share of the pairs that matter for reveal 4 and have no price yet.
- * missingTriples: the same for three modifiers together, 1 if none of them is worth a search.
+ * missingTriples: the same for three modifiers together, 0 if none of them is worth a search.
  */
 export function omenValue(table: Pairs & Pick<PairTable, 'isWanted' | 'getTriple' | 'triples'>, taken: PoolMod[], chaosPerDivine: number, worth = 0): { plain: number; withOmen: number; missing: number; missingTriples: number } {
   const triples = table.triples(chaosPerDivine).flatMap(mods => {
@@ -88,7 +88,7 @@ export function omenValue(table: Pairs & Pick<PairTable, 'isWanted' | 'getTriple
   });
   const plain = expectedBest(values);
   return { plain, withOmen: expectedBest(values.map(v => Math.max(v, plain))), missing: wanted ? unknown / wanted : 0,
-    missingTriples: triples.length ? triples.filter(t => !t.entry).length / triples.length : 1 };
+    missingTriples: triples.length ? triples.filter(t => !t.entry).length / triples.length : 0 };
 }
 
 /** The most valuable known partner of a modifier among the given ones. */
