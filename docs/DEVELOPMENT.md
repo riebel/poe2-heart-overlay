@@ -26,6 +26,16 @@ One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes 
 - poe.ninja: currency rates and popular builds
 - `heart.vazzi.de`: price table, download only. The environment variable `HEART_TABLE_URL` names another server, empty turns it off.
 
+## Price table server
+
+One search every 47 seconds, around the clock, with a quota of its own. It knows nothing about the users. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
+
+- `table-server.mjs` to `/opt/heart-table/`
+- `server/heart-table.service` to `/etc/systemd/system/`; it keeps its prices in `/var/lib/heart-table`
+- `server/heart.vazzi.de.conf` to nginx, which hands out `GET /v1/table?since=<Unix milliseconds>` and nothing else
+
+Changes to the modifiers, the table or the search limits have to be brought there too.
+
 ## Settings and data
 
 The settings window writes `settings.json` in the data folder (right-click the icon, **Data folder**). The data folder is `%LOCALAPPDATA%\HeartOverlay`, in the portable version `userdata` next to the program. `HEART_DATA_DIR` overrides both. Uninstalling keeps it.

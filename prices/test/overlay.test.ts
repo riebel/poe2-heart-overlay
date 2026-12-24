@@ -10,7 +10,7 @@ import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
 import { money, OverlayService, type Market, type OverlayMessage } from '../src/overlay-service.js';
 import { parseRates } from '../src/rates.js';
-import { SERVER_PACE_MS } from '../src/table-sync.js';
+import { PACE_MS, TableFiller } from '../src/table-filler.js';
 import { CLOUDFLARE } from '../src/rate-limit.js';
 
 const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
@@ -268,7 +268,7 @@ test('third reveal: on a tie the suffix fits the prefix the Heart hopes for', as
 const heart24 = { type: 'options' as const, id: 1, slot: 2, taken: [{ slot: 1, text: '52% increased Ice Crystal Life' }],
   options: ['6% increased chance to inflict Ailments', '9% increased Life Regeneration rate', 'Recover 1% of maximum Life on Kill'] };
 test('Heart 24, second reveal: missing prices are looked up once and can turn the advice', async () => {
-  const { service, table, fill, sent, searches, clock, done } = await setup(shorts => ({ total: 100, divine: shorts.includes('Life Regen') ? 12 : 1 }));
+  const { service, table, fill, sent, searches, done } = await setup(shorts => ({ total: 100, divine: shorts.includes('Life Regen') ? 12 : 1 }));
   await fill('Extra Chaos', 'Rage on Hit', 9); await fill('Extra Fire', 'Extra Lightning', 2);
   for (const other of ['Extra Chaos', 'Extra Fire', 'Extra Cold']) await fill('Life on Kill', other, 1);
   await service.handle(heart24);
@@ -276,11 +276,6 @@ test('Heart 24, second reveal: missing prices are looked up once and can turn th
   assert.deepEqual(searches, [['Ailment Chance', 'Extra Chaos'], ['Life Regen', 'Extra Chaos']]);
   assert.deepEqual([last(sent).final, last(sent).tags.map(t => t.best)], [true, [false, true, false]]);
   assert.equal(table.get(by('Life Regen'), by('Extra Chaos'))!.chaos, 300);
-  // The gaps that are left are the server's business.
-  await service.handle({ type: 'done' });
-  clock.now += 16 * 60000;
-  await service.step();
-  assert.equal(searches.length, 2);
   await done();
 });
 test('Heart 25, second reveal: a price below 1 divine that was just found is shown', async () => {
@@ -336,8 +331,6 @@ test('after a pause the reveal still on the screen is priced again by itself, a 
   assert.deepEqual([last(sent).lockedUntil, last(sent).resumes, searches.length], [clock.now + 600000, true, 1]);
   clock.now += 9 * 60000;
   await service.resume();
-  // The table leaves the first searches after the pause to the reveal.
-  await service.step();
   assert.equal(searches.length, 1);
   refused = false;
   clock.now += 60000;
@@ -392,17 +385,17 @@ test('an older answer never overwrites a newer reveal', async () => {
   assert.equal(sent.filter(m => m.type === 'prices' && m.final).length, 0);
   await done();
 });
-/** The table is only filled on the server: same service, with a pace. */
-const onServer = ({ service, table, clock }: Awaited<ReturnType<typeof setup>>) => new OverlayService((service as any).service, async () => rates, table, 'Season', entries, () => {}, () => clock.now, {}, SERVER_PACE_MS);
-test('the server fills the most promising pairs first, the overlay itself never does', async () => {
-  const all = await setup(() => ({ total: 100, divine: 3 })), { service, table, searches, clock, path, done } = all, server = onServer(all);
-  for (let i = 0; i < 3; i++) { await service.step(); clock.now += HOUR; }
-  assert.equal(searches.length, 0);
-  assert.equal(await server.step(), SERVER_PACE_MS);
+/** Filling the table, which only the server does. */
+const onServer = ({ service, table, clock }: Awaited<ReturnType<typeof setup>>) => new TableFiller((service as any).service, async () => rates, table, 'Season', () => clock.now);
+test('the server fills the most promising pairs first', async () => {
+  const all = await setup(() => ({ total: 100, divine: 3 })), { table, searches, clock, path, done } = all, server = onServer(all);
+  assert.match(await server.progress(), /^Price table 0\/\d+$/);
+  assert.equal(await server.step(), PACE_MS);
   const known = JSON.parse(await readFile(path, 'utf8'));
   assert.deepEqual(Object.values(known.pairs), [{ at: clock.now, offers: 100, chaos: 75 }]);
   await server.step();
   assert.equal(searches.length, 2);
+  assert.match(await server.progress(), /^Price table 2\/\d+/);
   // Another process sees the same file; a new league starts empty.
   const same = new PairTable(path, 'Season', pool, () => clock.now), next = new PairTable(path, 'Next', pool, () => clock.now);
   await same.load(); await next.load();
@@ -524,7 +517,7 @@ test('a server or network error does not slow the table down', async () => {
   for (const error of [new TradeError('UPSTREAM_HTTP_ERROR', 'HTTP 502', undefined, 502), new TradeError('NETWORK_ERROR', 'offline')]) {
     const all = await setup(() => error), server = onServer(all);
     assert.equal(await server.step(), 300000);
-    assert.equal((server as any).pace, SERVER_PACE_MS);
+    assert.equal((server as any).pace, PACE_MS);
     await all.done();
   }
 });
@@ -659,15 +652,15 @@ test('the server never stops: nothing due means the oldest price again, a lock o
   const all = await setup(() => refused ? new TradeError('UPSTREAM_RATE_LIMIT', 'limit', 600) : { total: 100, divine: 1 });
   const server = onServer(all), { table, clock, searches, done } = all;
   let steps = 0;
-  while (table.next(25) && steps++ < 2000) { assert.equal(await server.step(), SERVER_PACE_MS); clock.now += SERVER_PACE_MS; }
+  while (table.next(25) && steps++ < 2000) { assert.equal(await server.step(), PACE_MS); clock.now += PACE_MS; }
   const count = searches.length;
-  assert.equal(await server.step(), SERVER_PACE_MS);
+  assert.equal(await server.step(), PACE_MS);
   assert.equal(searches.length, count + 1);
   // Never more than twelve others in the ten minutes before a search.
-  assert.ok(Math.floor(CLOUDFLARE.periodMs / SERVER_PACE_MS) < CLOUDFLARE.most);
+  assert.ok(Math.floor(CLOUDFLARE.periodMs / PACE_MS) < CLOUDFLARE.most);
   refused = true;
   assert.equal(await server.step(), 600000);
   refused = false;
-  assert.equal(await server.step(), 2 * SERVER_PACE_MS * 0.98);
+  assert.equal(await server.step(), 2 * PACE_MS * 0.98);
   await done();
 });

@@ -3,8 +3,6 @@ import { z } from 'zod';
 import { USER_AGENT } from './user-agent.js';
 import { entrySchema, type PairTable } from './heart-table.js';
 
-/** From one search of the server to the next: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE in rate-limit.ts). */
-export const SERVER_PACE_MS = 47000;
 const DOWNLOAD_MS = 5 * 60000;
 /** Entries are asked for again for a while, in case the clocks differ. */
 const OVERLAP_MS = 30 * 60000;
@@ -28,7 +26,7 @@ export class TableDownload {
   }
 }
 
-/** The server's read-only web API (overlay/server/). */
+/** The server's read-only web API (server/). */
 export const TABLE_URL = 'https://heart.vazzi.de/v1/table';
 export function webCall(url: string, fetcher: typeof fetch = fetch): (since: number) => Promise<string> {
   return async since => {

@@ -11,9 +11,8 @@ import { TradeService } from './trade.js';
 import { USER_AGENT } from './user-agent.js';
 import { buildPool } from './heart-pool.js';
 import { PairTable } from './heart-table.js';
-import { OverlayService } from './overlay-service.js';
 import { NinjaRates } from './rates.js';
-import { SERVER_PACE_MS } from './table-sync.js';
+import { PACE_MS, TableFiller } from './table-filler.js';
 
 const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-table'));
 const port = Number(process.env.HEART_TABLE_PORT ?? 8377);
@@ -41,10 +40,7 @@ try {
   const { league, entries } = await patiently(async () => ({ league: await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) }));
   const table = new PairTable(join(stateDir, 'poe2-heart-prices.json'), league, buildPool(entries).pool);
   await table.load();
-  let shown = '';
-  const ninja = new NinjaRates();
-  const service = new OverlayService(trade, () => ninja.get(league), table, league, entries,
-    message => { if (message.type === 'status' && message.text !== shown) console.log(shown = message.text); }, undefined, {}, SERVER_PACE_MS);
+  const ninja = new NinjaRates(), filler = new TableFiller(trade, () => ninja.get(league), table, league);
 
   const server = createServer((request, response) => {
     const reply = (status: number, body: unknown) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
@@ -54,11 +50,14 @@ try {
     reply(200, { league, entries: table.since(Number.isFinite(since) ? since : 0) });
   });
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done); });
-  console.log(`Table for ${league}, one search every ${SERVER_PACE_MS / 1000} s, port ${port}`);
+  console.log(`Table for ${league}, one search every ${PACE_MS / 1000} s, port ${port}`);
 
-  let checked = Date.now();
+  let checked = Date.now(), shown = '';
   while (!stop.signal.aborted) {
-    const wait = await service.step();
+    const wait = await filler.step(stop.signal);
+    if (stop.signal.aborted) break;
+    const progress = await filler.progress();
+    if (progress !== shown) console.log(shown = progress);
     await delay(Math.max(1000, wait), undefined, { signal: stop.signal }).catch(() => {});
     if (Date.now() - checked < LEAGUE_CHECK_MS || stop.signal.aborted) continue;
     checked = Date.now();

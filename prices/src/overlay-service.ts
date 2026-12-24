@@ -1,4 +1,4 @@
-/** Prices for the Heart overlay: answers reveals, and fills the pair table while no Heart is being revealed. */
+/** Prices for the Heart overlay: answers reveals. */
 import { z } from 'zod';
 import { TradeError } from './errors.js';
 import type { TradeService } from './trade.js';
@@ -11,7 +11,7 @@ import { cleanMarkup, resolveMod, type StatEntry } from './mods.js';
 import type { Rates, RateSource } from './rates.js';
 
 export const requestSchema = z.discriminatedUnion('type', [
-  /** The user clicked Reveal: stop background searches. */
+  /** The user clicked Reveal: the last one no longer counts. */
   z.object({ type: z.literal('busy') }),
   z.object({ type: z.literal('options'), id: z.number().int(), slot: z.number().int().min(1).max(4), taken: z.array(z.object({ slot: z.number().int().min(1).max(4), text: z.string() })).max(3), options: z.array(z.string()).length(3) }),
   /** Confirm was clicked with a choice: everything taken so far, this one last. */
@@ -45,15 +45,6 @@ const LOCK_MS = 30000;
 /** How often a reveal is priced again after a pause. */
 const MAX_RESUMES = 3;
 const ANSWER_MS = 10 * 60000;
-/** A Heart left lying mid-way must not stop the table forever. */
-const BUSY_MS = 3 * 60000;
-/** A lock doubles the pause between two table searches, up to this. */
-const MAX_PACE_MS = 5 * 60000;
-/** After a server or network error. */
-const OUTAGE_MS = 5 * 60000;
-/** Of all searches in the long quota window. Its count is only known from the last answer, so one search now and then finds out when there is room again. */
-const LONG_WINDOW_SHARE = 0.85, LONG_WINDOW_MS = 3600000;
-const PROBE_MS = 20 * 60000;
 /** Below this share of known pairs an option's value says more about the table than about the option. */
 const ENOUGH_COVERAGE = 0.5;
 
@@ -77,11 +68,7 @@ type Found = { mod: PoolMod; filter: StatFilter; value: number | null };
 type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; live?: Live; average?: boolean; now?: { chaos: number; open: boolean } };
 
 export class OverlayService {
-  private busyUntil = 0;
   private request = 0;
-  private background = new AbortController();
-  private lastSearch = 0;
-  private pace: number;
   private lockedUntil = 0;
   /** The reveal on the screen whose live search was refused. */
   private pending: { message: Extract<OverlayRequest, { type: 'options' | 'omen' }>; request: number } | null = null;
@@ -91,16 +78,13 @@ export class OverlayService {
   private noticed = '';
   /** The pause is our own short break, not a refusal. */
   private resting = false;
-  /** Last known rate, for the progress shown in the tray. */
-  private divine = 0;
   /** Set while an omen was advised for the Heart in progress: average value of reveal 4 and the first options seen there. */
   private omen: { average: number; first?: string } | null = null;
   /** Live prices of three modifiers from reveal 3, by their texts. */
   private readonly triples = new Map<string, { mods: PoolMod[]; offers: number; live: Live }>();
   constructor(private readonly service: TradeService, private readonly rates: RateSource, private readonly table: PairTable, private readonly league: string,
     private readonly entries: StatEntry[], private readonly send: (message: OverlayMessage) => void, private readonly now = Date.now,
-    private readonly market: Market = {}, /** Only on the server (table-server.ts): fills the table at this pace, start to start, and is never done. The overlay itself never does. */
-    private readonly tablePace?: number) { this.pace = tablePace ?? 0; }
+    private readonly market: Market = {}) {}
 
   /** Searches again for the reveal still on the screen once the pause is over. Reads nothing from the screen. */
   async resume(): Promise<void> {
@@ -109,8 +93,6 @@ export class OverlayService {
     this.pending = null;
     if (pending.request !== this.request) return;
     this.resumes++;
-    this.busyUntil = this.now() + BUSY_MS;
-    this.background.abort();
     if (pending.message.type === 'omen') await this.adviseOmen(pending.message); else await this.advise(pending.message);
   }
   /** Warns before the first reveal, called every few seconds. Knows the area from the game's log, not from the screen. */
@@ -146,11 +128,7 @@ export class OverlayService {
     this.pending = null;
     this.resumes = 0;
     // Whatever is still searched for the last reveal is no longer needed.
-    if (message.type === 'busy' || message.type === 'taken') this.request++;
-    if (message.type === 'done') { this.request++; this.busyUntil = 0; return; }
-    if (message.type === 'taken') return;
-    this.busyUntil = this.now() + BUSY_MS;
-    this.background.abort();
+    if (message.type === 'busy' || message.type === 'taken' || message.type === 'done') this.request++;
     if (message.type === 'options') await this.advise(message);
     if (message.type === 'omen') await this.adviseOmen(message);
   }
@@ -386,11 +364,10 @@ export class OverlayService {
       detail: pair ? `with ${pair.partner.short} · ${age(this.now() - pair.at)}` : complete ? 'nothing valuable' : 'not checked yet' };
   }
 
-  private async lookUp(stats: StatFilter[], rates: Rates, signal?: AbortSignal): Promise<{ offers: number; chaos: number | null; rivals: Rival[] }> {
-    const key = JSON.stringify(stats), known = signal ? undefined : this.answers.get(key);
+  private async lookUp(stats: StatFilter[], rates: Rates): Promise<{ offers: number; chaos: number | null; rivals: Rival[] }> {
+    const key = JSON.stringify(stats), known = this.answers.get(key);
     if (known && this.now() - known.at < ANSWER_MS) return known.found;
-    this.lastSearch = this.now();
-    const result = await this.service.search(this.league, stats, signal);
+    const result = await this.service.search(this.league, stats);
     const price = marketPrice(result);
     const searched = this.entries.filter(e => stats.some(s => s.id === e.id));
     const rivals = result.listings.flatMap(({ price: asked, item }) => {
@@ -404,49 +381,6 @@ export class OverlayService {
     for (const [old, { at }] of this.answers) if (this.now() - at >= ANSWER_MS) this.answers.delete(old);
     this.answers.set(key, { at: this.now(), found });
     return found;
-  }
-
-  /** One table search, only on the server. Returns how long to wait before the next try. */
-  async step(): Promise<number> {
-    if (this.tablePace === undefined) return 3600000;
-    // A reveal waiting for the end of the pause goes first.
-    if (this.now() < this.busyUntil || this.pending) return 2000;
-    if (this.background.signal.aborted) this.background = new AbortController();
-    const { signal } = this.background;
-    try {
-      return await this.fill(this.tablePace, signal);
-    } catch (error) {
-      if (signal.aborted) return 2000;
-      if (!(error instanceof TradeError)) { console.error(error); return 5 * 60000; }
-      console.error(`Price table: ${error.code} ${error.message}`);
-      // Waiting for our own quota is routine; anything GGG refused deserves a long pause.
-      if (error.code === 'RATE_LIMIT_WAIT' || error.code === 'SERVER_BUSY') return (error.retryAfterSeconds ?? 20) * 1000;
-      // An outage is no refusal: try again soon, at the same pace.
-      if (error.code === 'NETWORK_ERROR' || (error.status ?? 0) >= 500) return Math.max(OUTAGE_MS, (error.retryAfterSeconds ?? 0) * 1000);
-      this.pace = Math.min(MAX_PACE_MS, this.pace * 2);
-      return Math.max(60000, (error.retryAfterSeconds ?? 600) * 1000);
-    }
-  }
-  private async fill(tablePace: number, signal: AbortSignal): Promise<number> {
-    const { requestsLeft, policies, groups } = await this.service.status();
-    if (requestsLeft.search <= 1) return 20000;
-    const crowded = (policies[groups.search ?? ''] ?? []).some(w => w.periodMs > LONG_WINDOW_MS && w.resetAt > this.now() && w.count >= w.limit * LONG_WINDOW_SHARE);
-    if (crowded && this.now() - this.lastSearch < PROBE_MS) return 60000;
-    const rates = await this.rates();
-    if (!rates) return 60000;
-    this.divine = rates.chaosPerDivine;
-    const mods = this.table.next(rates.chaosPerDivine, true);
-    if (!mods) return 60000;
-    const start = this.now();
-    const { offers, chaos } = await this.lookUp(mods.map(m => m.filter), rates, signal);
-    await this.table.store(mods, { at: this.now(), offers, chaos });
-    this.status();
-    this.pace = Math.max(tablePace, this.pace * 0.98);
-    return Math.max(1000, start + this.pace - this.now());
-  }
-  status(): void {
-    const { known, wanted } = this.table.progress(), three = this.divine ? this.table.tripleProgress(this.divine) : { known: 0, wanted: 0 };
-    this.send({ type: 'status', text: `Price table ${known}/${wanted}${three.wanted ? ` · three mods ${three.known}/${three.wanted}` : ''}` });
   }
 }
 

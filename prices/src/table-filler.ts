@@ -1,0 +1,61 @@
+/** Searches the prices of the table one after the other, around the clock. Only the server does this (table-server.ts), the overlay never. */
+import { TradeError } from './errors.js';
+import { marketPrice, toChaos } from './heart.js';
+import type { PairTable } from './heart-table.js';
+import type { RateSource } from './rates.js';
+import type { TradeService } from './trade.js';
+
+/** From one search to the next: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE in rate-limit.ts). */
+export const PACE_MS = 47000;
+/** A lock doubles the pause between two searches, up to this. */
+const MAX_PACE_MS = 5 * 60000;
+/** After a server or network error. */
+const OUTAGE_MS = 5 * 60000;
+/** Of all searches in the long quota window. Its count is only known from the last answer, so one search now and then finds out when there is room again. */
+const LONG_WINDOW_SHARE = 0.85, LONG_WINDOW_MS = 3600000;
+const PROBE_MS = 20 * 60000;
+
+export class TableFiller {
+  private pace = PACE_MS;
+  private lastSearch = 0;
+  constructor(private readonly trade: Pick<TradeService, 'search' | 'status'>, private readonly rates: RateSource, private readonly table: PairTable, private readonly league: string,
+    private readonly now = Date.now) {}
+
+  /** One search. Returns how long to wait before the next one. */
+  async step(signal?: AbortSignal): Promise<number> {
+    try { return await this.fill(signal); }
+    catch (error) {
+      if (signal?.aborted) return 0;
+      if (!(error instanceof TradeError)) { console.error(error); return OUTAGE_MS; }
+      console.error(`Price table: ${error.code} ${error.message}`);
+      // Waiting for our own quota is routine; anything GGG refused deserves a long pause.
+      if (error.code === 'RATE_LIMIT_WAIT' || error.code === 'SERVER_BUSY') return (error.retryAfterSeconds ?? 20) * 1000;
+      // An outage is no refusal: try again soon, at the same pace.
+      if (error.code === 'NETWORK_ERROR' || (error.status ?? 0) >= 500) return Math.max(OUTAGE_MS, (error.retryAfterSeconds ?? 0) * 1000);
+      this.pace = Math.min(MAX_PACE_MS, this.pace * 2);
+      return Math.max(60000, (error.retryAfterSeconds ?? 600) * 1000);
+    }
+  }
+
+  private async fill(signal?: AbortSignal): Promise<number> {
+    const { requestsLeft, policies, groups } = await this.trade.status();
+    if (requestsLeft.search <= 1) return 20000;
+    const crowded = (policies[groups.search ?? ''] ?? []).some(w => w.periodMs > LONG_WINDOW_MS && w.resetAt > this.now() && w.count >= w.limit * LONG_WINDOW_SHARE);
+    if (crowded && this.now() - this.lastSearch < PROBE_MS) return 60000;
+    const rates = await this.rates();
+    if (!rates) return 60000;
+    const mods = this.table.next(rates.chaosPerDivine, true);
+    if (!mods) return 60000;
+    const start = this.lastSearch = this.now();
+    const result = await this.trade.search(this.league, mods.map(m => m.filter), signal), price = marketPrice(result);
+    await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: price && toChaos(price, rates.chaosPer) });
+    this.pace = Math.max(PACE_MS, this.pace * 0.98);
+    return Math.max(1000, start + this.pace - this.now());
+  }
+
+  /** For the server's log. */
+  async progress(): Promise<string> {
+    const { known, wanted } = this.table.progress(), rates = await this.rates(), three = rates && this.table.tripleProgress(rates.chaosPerDivine);
+    return `Price table ${known}/${wanted}${three?.wanted ? ` · three mods ${three.known}/${three.wanted}` : ''}`;
+  }
+}
