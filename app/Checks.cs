@@ -129,6 +129,11 @@ internal static class Checks
         g.Clear(Color.FromArgb(24, 40, 20));
         (overlay, position) = OverlayWindow.Render(layout, "", [], false, new Notice(Text: "Only 3 live searches left").Line(DateTimeOffset.Now));
         using (overlay) g.DrawImage(overlay, position);
+        foreach (var (name, header) in new[] { ("omen", "Omen of Abyssal Echoes"), ("omen-long", "Omen of Abyssal Echoes · live search failed"), ("omen-checking", "Omen of Abyssal Echoes · checking") })
+        {
+            var (advice, _) = OverlayWindow.Render(layout, header, [new("Not worth it", "adds about 1.1 div, costs 2.4 div", false, "uncertain · Heart average 2.3 div")], false);
+            using (advice) advice.Save(Path.ChangeExtension(target, $".{name}.png"));
+        }
         using var alone = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         alone.Save(Path.ChangeExtension(target, ".notice.png"));
         g.Clear(Color.FromArgb(24, 40, 20));
@@ -144,7 +149,7 @@ internal static class Checks
         using var average = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         average.Save(Path.ChangeExtension(target, ".average.png"));
         g.Clear(Color.Black);
-        (overlay, position) = OverlayWindow.Render(layout, "Final price 1.1 div · Omen: reroll", [new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false)], reroll: true);
+        (overlay, position) = OverlayWindow.Render(layout, "Final price 1.1 div · reroll now", [new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false)], reroll: true);
         using (overlay) g.DrawImage(overlay, position);
         using var reroll = screen.Clone(new(597, 376, 1794, 1371), screen.PixelFormat);
         reroll.Save(Path.ChangeExtension(target, ".reroll.png"));

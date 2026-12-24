@@ -32,6 +32,7 @@ export type OverlayMessage = { type: 'prices'; id: number; header: string; tags:
   /** Shown at the Well before a reveal while live searches are missing; without both fields it goes away. */
   | { type: 'notice'; lockedUntil?: number; rest?: boolean; text?: string };
 
+const OMEN = 'Omen of Abyssal Echoes';
 const MAX_LIVE_PAIRS = 3;
 /** Left for reveal 4 when reveal 3 searches live. */
 const KEEP_FOR_LAST = 4;
@@ -166,7 +167,7 @@ export class OverlayService {
       try {
         for (const [n, triple] of open.entries()) {
           if (request !== this.request) return;
-          this.send({ type: 'prices', id, final: false, omen: true, header: `Before reveal 4 · looking up price ${n + 1}/${open.length}`, tags: [] });
+          this.send({ type: 'prices', id, final: false, omen: true, header: `${OMEN} · price ${n + 1}/${open.length}`, tags: [] });
           const { offers, chaos } = await this.lookUp(triple.map(m => m.filter), rates);
           await this.table.store(triple, { at: this.now(), offers, chaos });
         }
@@ -180,7 +181,7 @@ export class OverlayService {
       // What a fourth modifier adds to an already valuable Heart shows only in prices for three together.
       || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS);
     if (yes) this.omen = { average: plain };
-    this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(problem ? message : undefined), header: problem ? `Before reveal 4 · ${problem}` : 'Before reveal 4', tags: [{ best: yes, title: cost === null ? 'Omen: ?' : yes ? 'Omen: yes' : 'Omen: no',
+    this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(problem ? message : undefined), header: problem ? `${OMEN} · ${problem}` : OMEN, tags: [{ best: yes, title: cost === null ? 'Worth it?' : yes ? 'Worth it' : 'Not worth it',
       detail: `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: `${close ? 'close · ' : ''}${unsure ? 'uncertain · ' : ''}Heart average ${show(plain)}` }] });
   }
 
@@ -314,7 +315,7 @@ export class OverlayService {
     const result = values(), best = Math.max(...result.map(v => v.chaos)), seen = options.join('|');
     // The omen allows one more set: advise it for the first options only, also when they are read twice.
     const again = this.omen !== null && (this.omen.first ??= seen) === seen && best < this.omen.average;
-    reveal(problem ? `Reveal 4/4 · ${problem}` : again ? `Final price ${money(best, divine)} · Omen: reroll` : `Reveal 4/4 · final price ${money(best, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine), problem !== '', again && !problem);
+    reveal(problem ? `Reveal 4/4 · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : `Reveal 4/4 · final price ${money(best, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine), problem !== '', again && !problem);
   }
 
   /** What to do with the Heart once the framed option is taken. Only from live offers: the table does not know the own rolls. */

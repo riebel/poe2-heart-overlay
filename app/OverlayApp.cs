@@ -242,7 +242,7 @@ internal sealed class OverlayApp : ApplicationContext
             if (slot == 4) _pricer.Done();
             Log(new { type = "confirm", slot });
             // Before the click on the next Reveal is the only moment to use the omen.
-            if (slot == 3 && _pricer.Running) { (_shown, _shownFor) = (true, layout); Draw(new(_request, "Reveal 4 · checking omen", [], false, true)); _pricer.AskOmen(_request, _session.Taken); }
+            if (slot == 3 && _pricer.Running) { (_shown, _shownFor) = (true, layout); Draw(new(_request, "Omen of Abyssal Echoes · checking", [], false, true)); _pricer.AskOmen(_request, _session.Taken); }
             return;
         }
         if (!_shown)

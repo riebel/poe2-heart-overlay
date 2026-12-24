@@ -7,7 +7,7 @@
 - **Marks the best option** after every reveal at the Well of Souls
 - **Knows the prices** from the official trade site
 - **Checks whether the modifiers fit together**, so you don't mix caster and attack stats
-- **Tells you if the omen is worth it** before the last reveal
+- **Tells you if an Omen of Abyssal Echoes is worth it** before the last reveal
 - **Suggests a price** for the finished Heart, or tells you to reforge it
 
 ## Get started
@@ -42,9 +42,9 @@ A **+** means it may be worth even more, because some prices are still missing. 
 
 ### Before the last reveal
 
-![Advice on the omen](docs/images/omen.png)
+![Whether an Omen of Abyssal Echoes is worth it](docs/images/omen.png)
 
-Is an Omen of Abyssal Echoes worth it? The overlay compares what it adds with what it costs.
+The overlay compares what an Omen of Abyssal Echoes adds to your Heart with what it costs.
 
 ### When the Heart is done
 

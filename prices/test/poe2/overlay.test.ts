@@ -189,7 +189,7 @@ test('Heart 21, omen: prices for three modifiers show what the pairs hide', asyn
   await service.handle({ type: 'options', id: 1, slot: 3, taken: heart21.slice(0, 2), options: third21 });
   const ask = async () => { await service.handle({ type: 'omen', id: 2, taken: heart21 }); return last(sent).tags[0]!; };
   let answer = await ask();
-  assert.deepEqual([answer.title, answer.detail], ['Omen: no', 'adds about 0c, costs 2.5 div']);
+  assert.deepEqual([answer.title, answer.detail], ['Not worth it', 'adds about 0c, costs 2.5 div']);
   assert.match(answer.note!, /^uncertain/);
   for (const mods of table.triples(25)) {
     const other = mods.find(m => m.side === 'prefix' && m.short !== 'Extra Chaos')!.short;
@@ -197,10 +197,10 @@ test('Heart 21, omen: prices for three modifiers show what the pairs hide', asyn
   }
   answer = await ask();
   // 13 + 32 * 3/33 + 3 * 0.085 = 16.2 divine on average, 18.8 with a second try.
-  assert.deepEqual([answer.title, answer.detail, answer.note], ['Omen: no', 'adds about 2.6 div, costs 2.5 div', 'close · Heart average 16 div']);
+  assert.deepEqual([answer.title, answer.detail, answer.note], ['Not worth it', 'adds about 2.6 div, costs 2.5 div', 'close · Heart average 16 div']);
   cost = 50;
   answer = await ask();
-  assert.deepEqual([answer.title, answer.note, searches.length], ['Omen: yes', 'Heart average 16 div', 6]);
+  assert.deepEqual([answer.title, answer.note, searches.length], ['Worth it', 'Heart average 16 div', 6]);
   await done();
 });
 const heart25 = [{ slot: 1, text: 'Gain 15% of Damage as Extra Lightning Damage' }, { slot: 2, text: 'Recover 1% of maximum Mana on Kill' }, { slot: 3, text: 'Gain 1 Rage on Melee Hit' }];
@@ -216,7 +216,7 @@ test('Heart 25, omen: missing prices for three modifiers are looked up first and
   await service.handle({ type: 'omen', id: 1, taken: heart25 });
   // Only what a fourth prefix can still make of this Heart, the most valuable known pair first.
   assert.deepEqual(searches.map(s => [...s].sort()), [['Extra Cold', 'Extra Lightning', 'Rage on Hit'], ['Extra Chaos', 'Extra Lightning', 'Rage on Hit']]);
-  assert.deepEqual([sent.at(-2)!.type === 'prices' && (sent.at(-2) as any).final, (sent.at(-2) as any).tags, last(sent).final, last(sent).tags[0]!.title], [false, [], true, 'Omen: yes']);
+  assert.deepEqual([sent.at(-2)!.type === 'prices' && (sent.at(-2) as any).final, (sent.at(-2) as any).tags, last(sent).final, last(sent).tags[0]!.title], [false, [], true, 'Worth it']);
   assert.equal(table.getTriple(['Extra Chaos', 'Extra Lightning', 'Rage on Hit'].map(by))!.offers, 28);
   // Known now: the next question costs nothing.
   await service.handle({ type: 'omen', id: 2, taken: heart25 });
@@ -227,7 +227,7 @@ test('a refused search still gives the omen advice, and a reveal in between drop
   const refused = await table25();
   (refused.service as any).lookUp = async () => { throw new TradeError('UPSTREAM_RATE_LIMIT', 'refused', 600); };
   await refused.service.handle({ type: 'omen', id: 1, taken: heart25 });
-  assert.deepEqual([last(refused.sent).final, last(refused.sent).tags[0]!.title], [true, 'Omen: no']);
+  assert.deepEqual([last(refused.sent).final, last(refused.sent).tags[0]!.title], [true, 'Not worth it']);
   assert.match(last(refused.sent).tags[0]!.note!, /uncertain/);
   await refused.done();
   const left = await table25();
@@ -239,7 +239,7 @@ test('a refused search still gives the omen advice, and a reveal in between drop
 test('without room in the quota the omen stays with the table and says so', async () => {
   const { service, sent, searches, done } = await table25(7);
   await service.handle({ type: 'omen', id: 1, taken: heart25 });
-  assert.deepEqual([searches.length, last(sent).final, last(sent).tags[0]!.title], [0, true, 'Omen: no']);
+  assert.deepEqual([searches.length, last(sent).final, last(sent).tags[0]!.title], [0, true, 'Not worth it']);
   assert.match(last(sent).tags[0]!.note!, /uncertain/);
   await done();
 });
@@ -464,22 +464,22 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
   await fill('Extra Chaos', 'Rage on Hit', 10);
   let answer = await ask();
   // 3 of 33 draws show Chaos (250c): 31.8c on average, 50.5c with a second try.
-  assert.deepEqual([answer.omen, answer.tags.length, answer.tags[0]!.title, answer.tags[0]!.detail], [true, 1, 'Omen: no', 'adds about 20c, costs 2.3 div']);
+  assert.deepEqual([answer.omen, answer.tags.length, answer.tags[0]!.title, answer.tags[0]!.detail], [true, 1, 'Not worth it', 'adds about 20c, costs 2.3 div']);
   assert.match(answer.tags[0]!.note!, /^uncertain · Heart average 1.3 div$/);
   cost = 10;
   answer = await ask();
-  assert.deepEqual([answer.tags[0]!.title, answer.tags[0]!.best, searches.length], ['Omen: yes', true, 1]);
+  assert.deepEqual([answer.tags[0]!.title, answer.tags[0]!.best, searches.length], ['Worth it', true, 1]);
   await service.handle({ type: 'done' });
   const reveal = async (options: string[]) => { await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options }); return last(sent).header; };
   const poor = ['12% increased speed of Recoup Effects', '20% increased Culling Strike Threshold', 'Minions Revive 10% faster'];
-  assert.equal(await reveal(poor), 'Final price 10c · Omen: reroll');
-  assert.equal(await reveal(poor), 'Final price 10c · Omen: reroll');
+  assert.equal(await reveal(poor), 'Final price 10c · reroll now');
+  assert.equal(await reveal(poor), 'Final price 10c · reroll now');
   // The button gets the frame, no option does; the second set has no such button left.
   assert.deepEqual([last(sent).reroll, last(sent).tags.some(t => t.best)], [true, false]);
   assert.equal(await reveal([...poor].reverse()), 'Reveal 4/4 · final price 10c');
   assert.deepEqual([last(sent).reroll, last(sent).tags.filter(t => t.best).length], [undefined, 1]);
   cost = null;
-  assert.equal((await ask()).tags[0]!.title, 'Omen: ?');
+  assert.equal((await ask()).tags[0]!.title, 'Worth it?');
   await done();
 });
 test('an option that was not read does not hold back the others', async () => {
@@ -623,7 +623,7 @@ test('the omen advice is completed after a short break as well', async () => {
   assert.deepEqual([last(sent).rest, last(sent).resumes, last(sent).omen, searches.length], [true, true, true, 0]);
   open = true; clock.now += 60000;
   await service.resume();
-  assert.deepEqual([last(sent).tags[0]!.title, last(sent).lockedUntil, searches.length], ['Omen: yes', undefined, 2]);
+  assert.deepEqual([last(sent).tags[0]!.title, last(sent).lockedUntil, searches.length], ['Worth it', undefined, 2]);
   await done();
 });
 test('the server never stops: nothing due means the oldest price again, a lock only lasts as long as it is', async () => {
