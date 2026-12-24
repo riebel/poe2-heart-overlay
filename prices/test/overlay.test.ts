@@ -10,8 +10,8 @@ import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
 import { money, OverlayService, type Market, type OverlayMessage } from '../src/overlay-service.js';
 import { parseRates } from '../src/rates.js';
-import { PACE_MS, TableFiller } from '../src/table-filler.js';
-import { CLOUDFLARE } from '../src/rate-limit.js';
+import { CAREFUL_PACE_MS, PACE_MS, TableFiller } from '../src/table-filler.js';
+import { CLOUDFLARE, CLOUDFLARE_SERVER } from '../src/rate-limit.js';
 
 const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
 const { pool, missing } = buildPool(entries);
@@ -403,7 +403,7 @@ test('the server fills the most promising pairs first', async () => {
   await done();
 });
 test('the server slows down near the six-hour limit and only probes beyond that', async () => {
-  const all = await setup(() => ({ total: 100, divine: 3 }), 20, 510), server = onServer(all);
+  const all = await setup(() => ({ total: 100, divine: 3 }), 20, 570), server = onServer(all);
   await server.step();
   assert.equal(await server.step(), 60000);
   assert.equal(all.searches.length, 1);
@@ -656,11 +656,17 @@ test('the server never stops: nothing due means the oldest price again, a lock o
   const count = searches.length;
   assert.equal(await server.step(), PACE_MS);
   assert.equal(searches.length, count + 1);
-  // Never more than twelve others in the ten minutes before a search.
-  assert.ok(Math.floor(CLOUDFLARE.periodMs / PACE_MS) < CLOUDFLARE.most);
+  // Neither pace reaches the break of its own limit.
+  assert.ok(Math.floor(CLOUDFLARE_SERVER.periodMs / PACE_MS) < CLOUDFLARE_SERVER.most && Math.floor(CLOUDFLARE.periodMs / CAREFUL_PACE_MS) < CLOUDFLARE.most);
   refused = true;
   assert.equal(await server.step(), 600000);
   refused = false;
+  const trade = (all.service as any).service, { status } = trade;
+  trade.status = async () => ({ ...await status(), refused: true });
   assert.equal(await server.step(), 2 * PACE_MS * 0.98);
+  // The pause shrinks again, but the first pace never comes back.
+  for (let i = 0; i < 100; i++) { clock.now += PACE_MS; await server.step(); }
+  assert.equal(await server.step(), CAREFUL_PACE_MS);
+  assert.equal(await onServer(all).step(), CAREFUL_PACE_MS);
   await done();
 });

@@ -5,14 +5,14 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TradeError } from './errors.js';
 import { TradeHttp } from './http.js';
-import { RateLimiter } from './rate-limit.js';
+import { CLOUDFLARE_SERVER, RateLimiter } from './rate-limit.js';
 import { StateStore } from './state.js';
 import { TradeService } from './trade.js';
 import { USER_AGENT } from './user-agent.js';
 import { buildPool } from './heart-pool.js';
 import { PairTable } from './heart-table.js';
 import { NinjaRates } from './rates.js';
-import { PACE_MS, TableFiller } from './table-filler.js';
+import { paceFor, TableFiller } from './table-filler.js';
 
 const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-table'));
 const port = Number(process.env.HEART_TABLE_PORT ?? 8377);
@@ -21,7 +21,7 @@ const stop = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
 
 const store = new StateStore(stateDir);
-const http = new TradeHttp(new RateLimiter(await store.read(), value => store.save(value)), USER_AGENT);
+const http = new TradeHttp(new RateLimiter(await store.read(), value => store.save(value), 0, undefined, CLOUDFLARE_SERVER), USER_AGENT);
 const trade = new TradeService(http, process.env.POE2_LEAGUE);
 
 async function patiently<T>(work: () => Promise<T>): Promise<T> {
@@ -50,7 +50,7 @@ try {
     reply(200, { league, entries: table.since(Number.isFinite(since) ? since : 0) });
   });
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done); });
-  console.log(`Table for ${league}, one search every ${PACE_MS / 1000} s, port ${port}`);
+  console.log(`Table for ${league}, one search every ${paceFor(http.limiter.status().refused) / 1000} s, port ${port}`);
 
   let checked = Date.now(), shown = '';
   while (!stop.signal.aborted) {

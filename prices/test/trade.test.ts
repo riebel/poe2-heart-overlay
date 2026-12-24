@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { TradeError } from '../src/errors.js';
 import { marketPrice, toChaos } from '../src/heart.js';
 import { TradeHttp } from '../src/http.js';
-import { CLOUDFLARE, RateLimiter } from '../src/rate-limit.js';
+import { CLOUDFLARE, CLOUDFLARE_SERVER, RateLimiter } from '../src/rate-limit.js';
 import { StateStore } from '../src/state.js';
+import { CAREFUL_PACE_MS, PACE_MS } from '../src/table-filler.js';
 import { heartQuery, selectLeague, TradeService } from '../src/trade.js';
 
 const HOUR = 3600000;
@@ -59,6 +60,26 @@ test('searches rest before Cloudflare locks them, and go on when enough are free
   clock.at += wait.search! * 1000;
   for (let i = 0; i < CLOUDFLARE.free; i++) await limiter.acquire('search');
   await assert.rejects(limiter.acquire('search'), code('RATE_LIMIT_WAIT'));
+});
+
+test('the server keeps its pace without a break, after a refusal the careful one for good', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'state-')), store = new StateStore(directory), clock = clockAt(1000 * HOUR);
+  const open = async () => new RateLimiter(await store.read(), state => store.save(state), 0, clock, CLOUDFLARE_SERVER);
+  const run = async (limiter: RateLimiter, pace: number, searches: number) => {
+    for (let i = 0; i < searches; i++) { const start = clock.at; await limiter.acquire('search'); assert.equal(clock.at, start); clock.at += pace; }
+  };
+  let limiter = await open();
+  // Wide official limits, so that only the own break counts.
+  Object.assign(limiter.state, { groups: { search: 'p' }, policies: { p: [{ limit: 1000, count: 0, periodMs: HOUR, resetAt: 0 }] } });
+  await run(limiter, PACE_MS, 30);
+  assert.equal(limiter.status().refused, false);
+  await limiter.observe('search', new Headers({ 'retry-after': '600', server: 'cloudflare' }), 429);
+  clock.at += 601000;
+  limiter = await open();
+  assert.equal(limiter.status().refused, true);
+  await run(limiter, CAREFUL_PACE_MS, 30);
+  await assert.rejects(run(limiter, 30000, 20), code('RATE_LIMIT_WAIT'));
+  await rm(directory, { recursive: true });
 });
 
 test('a refusal stops all requests for as long as the trade site says', async () => {

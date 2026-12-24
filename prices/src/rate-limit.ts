@@ -8,6 +8,8 @@ export const rateStateSchema = z.object({
   groups: z.record(z.string(), z.string()), policies: z.record(z.string(), z.array(windowSchema)),
   /** Times of the last searches, and the end of the break they made necessary. */
   searches: z.array(z.number().nonnegative()).optional(), restUntil: z.number().nonnegative().optional(),
+  /** Time of the last refusal (429). */
+  refusedAt: z.number().nonnegative().optional(),
 });
 export type RateState = z.infer<typeof rateStateSchema>;
 export type RequestGroup = 'search' | 'fetch' | 'data';
@@ -25,6 +27,11 @@ const bootstrap: Record<RequestGroup, [number, number][]> = {
  * On 24 Dec 2026 that came after about 14 and 16 searches in ten minutes, once 15 went through. At `most` the searches rest until `free` fit in again.
  */
 export const CLOUDFLARE = { most: 13, free: 5, periodMs: 600000 };
+/**
+ * For the table server until its first refusal, then CLOUDFLARE counts there too. From its address another program searched the PoE 1 trade site
+ * 15 to 17 times in ten minutes, for hours a day from September to December 2026, and was never refused.
+ */
+export const CLOUDFLARE_SERVER: typeof CLOUDFLARE = { ...CLOUDFLARE, most: 16 };
 
 /** Between two requests. */
 const MIN_INTERVAL_MS = 4000;
@@ -35,7 +42,7 @@ export class RateLimiter {
   readonly state: RateState;
   constructor(state?: RateState, private readonly save: (state: RateState) => Promise<void> = async () => {},
     /** Requests out of 30 left to the player's own price checks in the game, which share the limit. */
-    private readonly keepFree = 0, private readonly clock = defaultClock) {
+    private readonly keepFree = 0, private readonly clock = defaultClock, private readonly burst = CLOUDFLARE) {
     this.state = state ?? { version: 1, nextRequestAt: 0, blockedUntil: 0, groups: {}, policies: {} };
   }
   private windows(group: RequestGroup) {
@@ -53,7 +60,7 @@ export class RateLimiter {
   }
   /** End of the break after many searches, 0 without one. */
   private rest(now: number): number {
-    const { most, free, periodMs } = CLOUDFLARE, recent = (this.state.searches ?? []).filter(at => at > now - periodMs);
+    const { most, free, periodMs } = this.state.refusedAt === undefined ? this.burst : CLOUDFLARE, recent = (this.state.searches ?? []).filter(at => at > now - periodMs);
     if (recent.length >= most) this.state.restUntil = Math.max(this.state.restUntil ?? 0, recent[recent.length - 1 - (most - free)]! + periodMs);
     return (this.state.restUntil ?? 0) > now ? this.state.restUntil! : 0;
   }
@@ -113,7 +120,10 @@ export class RateLimiter {
     const retry = headers.get('retry-after');
     const retryMs = retry === null ? 0 : /^\d+(\.\d+)?$/.test(retry.trim()) ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - now);
     if (Number.isFinite(retryMs) && retryMs > 0) this.state.blockedUntil = Math.max(this.state.blockedUntil, now + retryMs + 1000);
-    if (status === 429) this.state.blockedUntil = Math.max(this.state.blockedUntil, now + (retryMs > 0 ? retryMs : 60000) + 1000);
+    if (status === 429) {
+      this.state.refusedAt = now;
+      this.state.blockedUntil = Math.max(this.state.blockedUntil, now + (retryMs > 0 ? retryMs : 60000) + 1000);
+    }
     if (status === 401 || status === 403) this.state.blockedUntil = Math.max(this.state.blockedUntil, now + 15 * 60 * 1000);
     if (status >= 500) this.state.blockedUntil = Math.max(this.state.blockedUntil, now + 15000);
     if (malformed) this.state.blockedUntil = Math.max(this.state.blockedUntil, now + 15 * 60 * 1000);
@@ -133,6 +143,8 @@ export class RateLimiter {
     return { blockedUntil: this.state.blockedUntil > now ? new Date(this.state.blockedUntil).toISOString() : null,
       retryAfterSeconds: Math.max(0, Math.ceil((this.state.blockedUntil - now) / 1000)), retryAfterSecondsByEndpoint, requestsLeft, policies: structuredClone(this.state.policies),
       /** Which policy each request group used last (keys of policies); missing before the first response. */
-      groups: { ...this.state.groups } };
+      groups: { ...this.state.groups },
+      /** Whether the trade site ever refused a request, also before a restart. */
+      refused: this.state.refusedAt !== undefined };
   }
 }

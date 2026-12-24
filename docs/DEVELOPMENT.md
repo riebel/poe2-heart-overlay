@@ -28,7 +28,7 @@ One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes 
 
 ## Price table server
 
-One search every 47 seconds, around the clock, with a quota of its own. It knows nothing about the users. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
+One search every 40 seconds, after a first refusal by the trade site every 47 seconds for good (`refusedAt` in `rate-state.json`), around the clock, with a quota of its own. It knows nothing about the users. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
 
 - `table-server.mjs` to `/opt/heart-table/`
 - `server/heart-table.service` to `/etc/systemd/system/`; it keeps its prices in `/var/lib/heart-table`

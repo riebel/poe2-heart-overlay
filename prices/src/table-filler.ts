@@ -5,14 +5,17 @@ import type { PairTable } from './heart-table.js';
 import type { RateSource } from './rates.js';
 import type { TradeService } from './trade.js';
 
-/** From one search to the next: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE in rate-limit.ts). */
-export const PACE_MS = 47000;
+/** From one search to the next: 540 of the 600 the trade site allows in six hours, and 15 in ten minutes (CLOUDFLARE_SERVER in rate-limit.ts). */
+export const PACE_MS = 40000;
+/** For good after the first refusal: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE). */
+export const CAREFUL_PACE_MS = 47000;
+export const paceFor = (refused: boolean) => refused ? CAREFUL_PACE_MS : PACE_MS;
 /** A lock doubles the pause between two searches, up to this. */
 const MAX_PACE_MS = 5 * 60000;
 /** After a server or network error. */
 const OUTAGE_MS = 5 * 60000;
 /** Of all searches in the long quota window. Its count is only known from the last answer, so one search now and then finds out when there is room again. */
-const LONG_WINDOW_SHARE = 0.85, LONG_WINDOW_MS = 3600000;
+const LONG_WINDOW_SHARE = 0.95, LONG_WINDOW_MS = 3600000;
 const PROBE_MS = 20 * 60000;
 
 export class TableFiller {
@@ -38,7 +41,7 @@ export class TableFiller {
   }
 
   private async fill(signal?: AbortSignal): Promise<number> {
-    const { requestsLeft, policies, groups } = await this.trade.status();
+    const { requestsLeft, policies, groups, refused } = await this.trade.status();
     if (requestsLeft.search <= 1) return 20000;
     const crowded = (policies[groups.search ?? ''] ?? []).some(w => w.periodMs > LONG_WINDOW_MS && w.resetAt > this.now() && w.count >= w.limit * LONG_WINDOW_SHARE);
     if (crowded && this.now() - this.lastSearch < PROBE_MS) return 60000;
@@ -49,7 +52,7 @@ export class TableFiller {
     const start = this.lastSearch = this.now();
     const result = await this.trade.search(this.league, mods.map(m => m.filter), signal), price = marketPrice(result);
     await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: price && toChaos(price, rates.chaosPer) });
-    this.pace = Math.max(PACE_MS, this.pace * 0.98);
+    this.pace = Math.max(paceFor(refused), this.pace * 0.98);
     return Math.max(1000, start + this.pace - this.now());
   }
 
