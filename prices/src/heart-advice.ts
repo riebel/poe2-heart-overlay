@@ -111,8 +111,8 @@ export function livePairs(table: Pairs, taken: PoolMod[], options: PoolMod[], ma
   return all.filter(p => p.value > 0 && p.value >= all[0]!.value * 0.4).slice(0, max).map(({ option, partner }) => ({ option, partner }));
 }
 
-/** Below this value a Heart is only reforging material, as in the Heart check. */
-const REFORGE_BELOW_CHAOS = 25;
+/** Below this value a Heart is only reforging material. Twice MATERIAL_CHAOS, and low enough that a Heart shown as 1 div gets a price. */
+const REFORGE_BELOW_CHAOS = 20;
 /** From here on one divine more or less is a small step; cheaper Hearts are listed in chaos. */
 const WHOLE_DIVINES_FROM = 5;
 export type Rival = { chaos: number; rolls: (number | null)[] };

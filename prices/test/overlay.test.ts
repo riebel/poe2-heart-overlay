@@ -137,6 +137,8 @@ test('the price to ask: undercut rolls that are as good, keep the value for bett
   assert.deepEqual([18, 10, 6].map(d => ask(d, offer(d, 10, 1, 10))), ['16 div 1', '9 div 1', '5 div 1']);
   assert.deepEqual([5, 3, 1.2].map(d => ask(d, offer(d, 10, 1, 10))), ['105 c 1', '65 c 1', '25 c 1']);
   assert.deepEqual([3, 1.5, 0.8].map(d => ask(d)), ['3 div 0', '35 c 0', 'reforge']);
+  // A divine under 25 chaos (24 Dec 2026).
+  assert.deepEqual([ask(1), ask(1, offer(1, 10, 1, 10)), ask(0.84)], ['1 div 0', '20 c 1', 'reforge']);
 });
 test('Heart 19, fourth reveal: shows the value and what to ask', async () => {
   const { service, fill, sent, done } = await setup((_, stats) => ({ total: 84, divine: stats.length === 3 ? 8 : 5, mods: ['Gain 12% of Damage as Extra [Cold] Damage', '11% increased [Cooldown] Recovery Rate', 'Gain 1 [Rage] on [Melee] Hit'] }));

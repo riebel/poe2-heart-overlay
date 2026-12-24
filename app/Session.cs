@@ -44,7 +44,7 @@ internal sealed class Session(int slot = 1, IEnumerable<(int Slot, string Text)>
         if (++Slot > 4) { Slot = 1; Taken.Clear(); }
         Drop();
     }
-    /// <summary>The Well was closed. Nobody knows whether the game keeps the mark, so only a new click or the options being gone tells.</summary>
+    /// <summary>The Well was closed. The game keeps the options but forgets the mark (seen on 24 Dec 2026).</summary>
     public void Unmark() => Picked = -1;
     /// <summary>The options no longer count, the Heart does.</summary>
     public void Drop() { Options = null; Picked = -1; _mayBeNew = false; }

@@ -60,8 +60,8 @@ internal static class Game
     public static bool CanReroll => Well && !Applying && _omen && AllVisible;
     public static void Reroll() { Roll(); _omen = false; Rerolls++; }
     public static bool CanLeave => Well && !Applying;
-    /// <summary>The Heart keeps its options. Whether the mark stays is not known, so both happen.</summary>
-    public static void Leave(bool keepsMark) => (Well, Selected) = (false, keepsMark ? Selected : -1);
+    /// <summary>The Heart keeps its options, but none stays marked (seen in the game on 24 Dec 2026).</summary>
+    public static void Leave() => (Well, Selected) = (false, -1);
     public static void Open() { Well = true; Returns++; }
     public static void NewHeart() { Taken.Clear(); (Rows, Selected, _omen) = (null, -1, false); }
 }
