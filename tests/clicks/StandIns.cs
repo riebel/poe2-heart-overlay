@@ -73,6 +73,7 @@ internal sealed class Pricer : IDisposable
     public void Say(Notice notice) => Noticed?.Invoke(notice);
     public void Say(string status) => StatusChanged?.Invoke(status);
     public void GameLog(string path) { }
+    public void Use(Settings settings) { }
     public void Busy() { }
     public void Done() { }
     public void Taken(IEnumerable<(int Slot, string Text)> taken) { }

@@ -56,6 +56,10 @@ internal sealed partial class OverlayApp : ApplicationContext
     private bool _wellOpen;
     /// <summary>Time for the window to appear after a click.</summary>
     private const int WellDelayMs = 600;
+    /// <summary>The character walks to the Well first: so many looks after a click until it is open.</summary>
+    private const int WellLooks = 6;
+    /// <summary>Only the last click goes on looking.</summary>
+    private int _wellClick;
     private readonly string _folder = Folders.Log;
     private int _request;
     private bool _keys, _shown;
@@ -140,6 +144,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         _countdown.Tick += (_, _) => { if (_window.Visible && _shown && _current is { } answer) Draw(answer); };
         _updateCheck.Tick += (_, _) => { _updateCheck.Interval = UpdateCheckMs; _ = LookForUpdate(); };
         _updateCheck.Start();
+        _pricer.Use(_settings);
         _ = FollowGameLog();
         Log(new { type = "start", ocr = _reader.Language, delayMs, slot = _session.Slot, taken = _session.Taken.Select(t => t.Text) });
     }
@@ -248,7 +253,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             window.Chosen.Save();
             Use(window.Chosen);
             _ = FollowGameLog();
-            Log(new { type = "settings", read = Settings.Name(_settings.ReadAgain), reset = Settings.Name(_settings.NewHeart) });
+            Log(new { type = "settings", read = Settings.Name(_settings.ReadAgain), reset = Settings.Name(_settings.NewHeart), reforgeUpTo = _settings.ReforgeUpTo });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { MessageBox.Show($"The settings could not be saved: {error.Message}", "Heart Overlay"); }
         finally { _settingsWindow = null; }
@@ -256,6 +261,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private void Use(Settings chosen)
     {
         _settings = chosen;
+        _pricer.Use(chosen);
         if (!chosen.AutoUpdate) _autoInstall?.Cancel();
     }
     /// <summary>Asks Windows by taking the key for a moment.</summary>
@@ -386,25 +392,30 @@ internal sealed partial class OverlayApp : ApplicationContext
         void MayBeNew() { if (layout.Reroll.Contains(point)) _session.MayBeNew(); }
     }
 
-    /// <summary>One look at the title's place for one click or one key to walk with, only while the Well counts as open or there is something to say once it is.
-    /// Putting the Heart into the Well is such a click.</summary>
+    /// <summary>One look at the title's place for one click or one key to walk with while the Well counts as open. While there is something to say once it is open,
+    /// a click on it may take a moment to open it: a few looks, no more after the first that finds it.</summary>
     private async Task LookForWell()
     {
-        var request = _request;
+        var (request, click) = (_request, ++_wellClick);
         try
         {
-            await Clock.Delay(WellDelayMs);
-            // What was read in the meantime may show the Well from before the click.
-            var known = _shown || _wellOpen;
-            if (request != _request || !(known || WaitsForWell) || Native.GameInFront() is not { } client) return;
-            var layout = new Layout(client);
-            using var title = Native.Photo(layout.Title);
-            var open = await _reader.IsWellAsync(title);
-            if (request != _request || (_shown || _wellOpen) != known || open == known) return;
-            if (known) { Leave(); return; }
-            (_wellOpen, _busyAt) = (true, Clock.Now);
-            Log(new { type = "well-open" });
-            if (OmenDue) AskOmen(layout);
+            for (var look = 0; look < WellLooks && (look == 0 || click == _wellClick); look++)
+            {
+                await Clock.Delay(WellDelayMs);
+                // What was read in the meantime may show the Well from before the click.
+                var known = _shown || _wellOpen;
+                if (request != _request || (known ? look > 0 : !WaitsForWell) || Native.GameInFront() is not { } client) return;
+                var layout = new Layout(client);
+                using var title = Native.Photo(layout.Title);
+                var open = await _reader.IsWellAsync(title);
+                if (request != _request || (_shown || _wellOpen) != known) return;
+                if (known) { if (!open) Leave(); return; }
+                if (!open) continue;
+                (_wellOpen, _busyAt) = (true, Clock.Now);
+                Log(new { type = "well-open", look = look + 1 });
+                if (OmenDue) AskOmen(layout);
+                return;
+            }
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
     }

@@ -31,10 +31,15 @@ const lines = createInterface({ input: process.stdin });
 /** The overlay finds the game's log and names it here, also later when the user chose another one. */
 const gameLogSchema = z.object({ type: z.literal('gamelog'), path: z.string().min(1) });
 let areas: AreaLog | null = null;
+/** Sent at the start and whenever the user saves the settings. */
+const settingsSchema = z.object({ type: z.literal('settings'), reforgeUpTo: z.number().nonnegative() });
+let reforgeUpTo: number | undefined;
 const parse = (line: string) => {
   try {
     const message: unknown = JSON.parse(line), log = gameLogSchema.safeParse(message);
     if (log.success) { areas = new AreaLog(log.data.path); return undefined; }
+    const settings = settingsSchema.safeParse(message);
+    if (settings.success) { ({ reforgeUpTo } = settings.data); return undefined; }
     return requestSchema.parse(message);
   }
   catch { console.error('Unreadable request:', line.slice(0, 200)); return undefined; }
@@ -110,7 +115,7 @@ async function serve(begun?: string): Promise<string | undefined> {
   };
   await lookAround();
   const service = new OverlayService(trade, rates, table, league, entries, send, undefined,
-    { meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
+    { reforgeUpTo: () => reforgeUpTo, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
   receive = line => {
     heard = Date.now();
     const request = parse(line);

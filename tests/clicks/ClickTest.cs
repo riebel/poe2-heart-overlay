@@ -93,11 +93,18 @@ internal static class ClickTest
     {
         if (random.Next(3) == 0) return [.. Enumerable.Range(0, 30).Select(_ => Make(random, Any[random.Next(Any.Length)]))];
         var steps = new List<Step>();
-        for (var reveal = 0; reveal < 9; reveal++) foreach (var kind in (Kind[])[Kind.Button, Kind.Reroll, Kind.Row, Kind.Button])
+        for (var reveal = 0; reveal < 9; reveal++)
         {
-            if (kind is Kind.Reroll && random.Next(2) == 0) continue;
-            steps.Add(Make(random, kind));
-            if (random.Next(4) == 0) steps.Add(Make(random, Any[random.Next(Any.Length - (random.Next(4) == 0 ? 0 : 1))]));
+            foreach (var kind in (Kind[])[Kind.Button, Kind.Reroll, Kind.Row, Kind.Button])
+            {
+                if (kind is Kind.Reroll && random.Next(2) == 0) continue;
+                steps.Add(Make(random, kind));
+                if (random.Next(4) == 0) steps.Add(Make(random, Any[random.Next(Any.Length - (random.Next(4) == 0 ? 0 : 1))]));
+            }
+            // Off to buy the omen before the fourth reveal.
+            if (reveal % 4 != 2 || random.Next(2) == 0) continue;
+            steps.Add(Make(random, Kind.Beside) with { WaitMs = 3000 });
+            steps.Add(Make(random, Kind.Leave));
         }
         // Straight on after coming back to the Well: rare by chance.
         for (var i = steps.Count - 1; i >= 0; i--)
@@ -207,9 +214,12 @@ internal static class ClickTest
                 Pass(1000);
                 if (_overlay.Shown) _fault = "still shown although the Well is closed";
                 if (step.Which == 4) _overlay.Prices.Say(new Notice());
-                Game.Open();
+                // The character walks to the Well first, so it opens some time after the click on it.
                 _overlay.Click(At(new(2800, 1200)));
+                Pass(step.ApplyMs * 3);
+                Game.Open();
                 Pass(1000);
+                if (_omenDue && !_overlay.Shown) _fault = "no word on the omen after coming back";
                 // The manual: F7 shows the options of a Heart that was put back.
                 if (Game.AllVisible) { _expected = true; _overlay.Press(false); }
                 break;

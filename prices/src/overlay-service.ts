@@ -51,8 +51,8 @@ const ANSWER_MS = 10 * 60000;
 /** Below this share of known pairs an option's value says more about the table than about the option. */
 const ENOUGH_COVERAGE = 0.5;
 
-/** Facts from poe.ninja, both optional: the price of an Omen of Abyssal Echoes in chaos and what is played. */
-export type Market = { omen?: () => Promise<number | null>; meta?: Meta | null };
+/** Facts from poe.ninja, both optional: the price of an Omen of Abyssal Echoes in chaos and what is played. reforgeUpTo: the user's own limit in chaos. */
+export type Market = { omen?: () => Promise<number | null>; meta?: Meta | null; reforgeUpTo?: () => number | undefined };
 /** Three modifiers looked up before the advice on the omen: a missing one hides what the best fourth modifier brings. */
 const MAX_OMEN_SEARCHES = 3;
 /** Above this share of missing prices the advice on the omen says so, unless the result is clear. Above the second one no result is. */
@@ -371,7 +371,8 @@ export class OverlayService {
   private ask(values: Value[], taken: PoolMod[], divine: number): string | undefined {
     const choice = this.pick(values, taken, 4), value = choice && values[choice.index]!;
     if (!value?.reliable || (!value.live && value.chaos > MATERIAL_CHAOS)) return undefined;
-    return advice(listing(value, divine), divine);
+    const listing = listingPrice(value.chaos, divine, value.live?.own ?? [], value.live?.rivals ?? [], this.market.reforgeUpTo?.());
+    return value.live || listing.reforge ? advice(listing, divine) : undefined;
   }
   /** The most valuable combination among the modifiers taken: live from reveal 3, otherwise the best pair of the table. */
   private base(taken: { text: string }[], mods: PoolMod[]): Base | null {
@@ -483,10 +484,10 @@ export function money(chaos: number, divine: number): string {
 }
 const age = (ms: number) => ms < 3600000 ? `${Math.max(1, Math.round(ms / 60000))} min old` : `${Math.round(ms / 3600000)} h old`;
 
-const listing = (value: Value, divine: number): Listing => listingPrice(value.chaos, divine, value.live?.own ?? [], value.live?.rivals ?? []);
 function advice(listing: Listing, divine: number): string {
-  if (listing.reforge) return 'Reforge, hardly worth listing';
-  const why = listing.rivals ? ` · ${listing.rivals} equal from ${money(listing.from, divine)}` : ' · best rolls at that price';
+  const equal = ` · ${listing.rivals} equal from ${money(listing.from, divine)}`;
+  if (listing.reforge) return listing.rivals ? `Reforge${equal}` : 'Reforge, hardly worth listing';
+  const why = listing.rivals ? equal : ' · best rolls at that price';
   return `List at: ${listing.amount} ${listing.currency}${why}`;
 }
 

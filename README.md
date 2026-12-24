@@ -46,11 +46,13 @@ A **+** means it may be worth even more, because some prices are still missing. 
 
 The overlay compares what an Omen of Abyssal Echoes adds to your Heart with what it costs. **some prices missing** means the result could still change.
 
+Need to buy one first? Just walk away from the Well: the advice disappears and comes back when you open the Well again.
+
 ### When the Heart is done
 
 ![The final price of the Heart](docs/images/final-price.png)
 
-**List at** is the price to ask. If you see **Reforge** instead, selling is hardly worth it.
+**List at** is the price to ask. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 25 chaos. You can choose another limit in the settings.
 
 ## Keys
 
@@ -66,6 +68,7 @@ Right-click the icon next to the clock and choose **Settings**.
 ![The settings](docs/images/settings.png)
 
 - **Keys:** click a field, press the key you like, save.
+- **Reforge up to (chaos):** if the finished Heart sells for this much or less, you see **Reforge** instead of a price. With 0 nearly every Heart gets a price.
 - **Folder of Path of Exile 2:** found by itself, for the standalone version and for Steam. Only choose it yourself if it says "Not found".
 - **Updates:** new versions install themselves and the overlay restarts. It waits until you are done at the Well. Turn it off and you will only see a short line in the game. To check or install yourself, right-click the icon next to the clock and choose **Check for updates**.
 
@@ -81,7 +84,7 @@ Check the three game settings above. Then press `F7` while the three options are
 Prices come from what other players are asking, not from finished sales. Treat them as a good guide, not a promise.
 
 **Does it play for me?**
-No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it or press `F7`, and it reads in the game's log file which area you enter. Your chat is not saved or sent anywhere, and it never asks for your account.
+No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. It also reads in the game's log file which area you enter. Your chat is not saved or sent anywhere, and it never asks for your account.
 
 **Is it allowed?**
 It is not an official tool, and Grinding Gear Games has not approved it. Use it at your own risk.

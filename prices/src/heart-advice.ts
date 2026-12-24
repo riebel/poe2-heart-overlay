@@ -111,28 +111,28 @@ export function livePairs(table: Pairs, taken: PoolMod[], options: PoolMod[], ma
   return all.filter(p => p.value > 0 && p.value >= all[0]!.value * 0.4).slice(0, max).map(({ option, partner }) => ({ option, partner }));
 }
 
-/** Below this value a Heart is only reforging material. Twice MATERIAL_CHAOS, and low enough that a Heart shown as 1 div gets a price. */
-const REFORGE_BELOW_CHAOS = 20;
+/** Up to this price, in chaos or as a divine worth no more, a Heart is only reforging material. The user can choose another limit. */
+const REFORGE_UP_TO_CHAOS = 25;
 /** From here on one divine more or less is a small step; cheaper Hearts are listed in chaos. */
 const WHOLE_DIVINES_FROM = 5;
 export type Rival = { chaos: number; rolls: (number | null)[] };
-export type Listing = { reforge: true } | { reforge: false; amount: number; currency: 'div' | 'c'; rivals: number; from: number };
+/** Rivals with reforge: the value was enough, but equal offers leave too little to ask. */
+export type Listing = { reforge: true; rivals: number; from: number } | { reforge: false; amount: number; currency: 'div' | 'c'; rivals: number; from: number };
 
 /**
  * What to ask for a finished Heart. Buyers take the cheapest of equal offers: where rolls at least as good are for sale
  * up to the market value, ask about a tenth less, otherwise the value itself. Trade prices are whole numbers.
  */
-export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[]): Listing {
-  if (value < REFORGE_BELOW_CHAOS) return { reforge: true };
+export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[], reforgeUpTo = REFORGE_UP_TO_CHAOS): Listing {
+  if (value <= reforgeUpTo) return { reforge: true, rivals: 0, from: 0 };
   const asGood = offers.filter(o => o.chaos <= value * 1.001 && own.every((roll, i) => {
     const theirs = o.rolls[i];
     return roll === null || (theirs != null && (roll < 0 ? theirs <= roll : theirs >= roll));
   }));
   const rivals = asGood.length, from = rivals ? Math.min(...asGood.map(o => o.chaos)) : 0, target = rivals ? value * 0.9 : value;
   const whole = Math.round(target / divine), isWhole = Math.abs(target / divine - whole) < 0.03;
-  if (whole >= 1 && (target >= WHOLE_DIVINES_FROM * divine || isWhole)) {
-    return { reforge: false, amount: rivals && whole * divine >= value * 0.99 ? whole - 1 : whole, currency: 'div', rivals, from };
-  }
-  const chaos = Math.round(target / 5) * 5;
-  return { reforge: false, amount: rivals && chaos >= value * 0.99 ? chaos - 5 : chaos, currency: 'c', rivals, from };
+  const inDivines = whole >= 1 && (target >= WHOLE_DIVINES_FROM * divine || isWhole);
+  const step = inDivines ? divine : 5, steps = Math.round(target / step), price = rivals && steps * step >= value * 0.99 ? steps - 1 : steps;
+  if (price * step <= reforgeUpTo) return { reforge: true, rivals, from };
+  return { reforge: false, amount: inDivines ? price : price * step, currency: inDivines ? 'div' : 'c', rivals, from };
 }

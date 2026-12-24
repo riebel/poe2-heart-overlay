@@ -135,10 +135,22 @@ test('the price to ask: undercut rolls that are as good, keep the value for bett
   assert.equal(ask(8, offer(8, 10, 1, 11), offer(8, 12, 2, 10), offer(8, 12, 1, 12), offer(8, 10, 1, 12), offer(9, 12, 1, 12)), '7 div 4');
   assert.equal(ask(8, offer(8, 9, 1, 15), offer(9, 12, 1, 12)), '8 div 0');
   assert.deepEqual([18, 10, 6].map(d => ask(d, offer(d, 10, 1, 10))), ['16 div 1', '9 div 1', '5 div 1']);
-  assert.deepEqual([5, 3, 1.2].map(d => ask(d, offer(d, 10, 1, 10))), ['105 c 1', '65 c 1', '25 c 1']);
+  assert.deepEqual([5, 3, 1.4].map(d => ask(d, offer(d, 10, 1, 10))), ['105 c 1', '65 c 1', '30 c 1']);
   assert.deepEqual([3, 1.5, 0.8].map(d => ask(d)), ['3 div 0', '35 c 0', 'reforge']);
-  // A divine under 25 chaos (24 Dec 2026).
-  assert.deepEqual([ask(1), ask(1, offer(1, 10, 1, 10)), ask(0.84)], ['1 div 0', '20 c 1', 'reforge']);
+  // Up to 25 chaos it is material (25 Dec 2026), also when only an equal offer pushes the price down to that.
+  assert.deepEqual([ask(1), ask(1.2), ask(1.2, offer(1.2, 10, 1, 10))], ['reforge', '30 c 0', 'reforge']);
+  assert.deepEqual(listingPrice(28, 24.7, [5], [{ chaos: 28, rolls: [5] }]), { reforge: true, rivals: 1, from: 28 });
+});
+test('the limit for reforging is the one the user chose', async () => {
+  const ask = (value: number, limit: number) => { const l = listingPrice(value, 100, [], [], limit); return l.reforge ? 'reforge' : `${l.amount} ${l.currency}`; };
+  assert.deepEqual([ask(10, 0), ask(20, 15), ask(40, 40), ask(45, 40), ask(300, 300), ask(300, 299)], ['10 c', '20 c', 'reforge', '45 c', 'reforge', '3 div']);
+  let limit: number | undefined;
+  const { service, sent, done } = await setup(() => ({ total: 84, divine: 8, mods: ['Gain 12% of Damage as Extra [Cold] Damage', '11% increased [Cooldown] Recovery Rate', 'Gain 1 [Rage] on [Melee] Hit'] }), 20, 0, { reforgeUpTo: () => limit });
+  const note = async (id: number) => { await service.handle({ type: 'options', id, slot: 4, taken: heart17, options: fourth }); return last(sent).tags.find(t => t.best)?.note ?? ''; };
+  assert.match(await note(1), /^List at: \d+ div/);
+  limit = 200;
+  assert.match(await note(2), /^Reforge/);
+  await done();
 });
 test('Heart 19, fourth reveal: shows the value and what to ask', async () => {
   const { service, fill, sent, done } = await setup((_, stats) => ({ total: 84, divine: stats.length === 3 ? 8 : 5, mods: ['Gain 12% of Damage as Extra [Cold] Damage', '11% increased [Cooldown] Recovery Rate', 'Gain 1 [Rage] on [Melee] Hit'] }));
@@ -841,7 +853,7 @@ test('offers nobody can convert are no reason to reforge', async () => {
 });
 test('a cheap Heart is offered below an equal one as well', () => {
   const ask = (value: number, rivals: number[]) => (listingPrice(value, 100, [], rivals.map(chaos => ({ chaos, rolls: [] }))) as { amount: number }).amount;
-  assert.deepEqual([ask(25, [25]), ask(25, []), ask(30, [30]), ask(35, [35]), ask(60, [60])], [20, 25, 25, 30, 55]);
+  assert.deepEqual([ask(30, []), ask(30, [30]), ask(35, [35]), ask(60, [60])], [30, undefined, 30, 55]);
 });
 const rich4 = [{ slot: 1, text: 'Gain 9% of Damage as Extra Chaos Damage' }, { slot: 2, text: 'Gain 1 Rage on Melee Hit' }, { slot: 3, text: '6% increased Stun Threshold' }];
 test('reveal 4 looks first at three modifiers whose table price leads', async () => {
