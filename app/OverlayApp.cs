@@ -55,6 +55,10 @@ internal sealed class OverlayApp : ApplicationContext
     private bool _keys, _shown;
     /// <summary>The last complete answer and the options it belongs to.</summary>
     private (string Options, PriceAnswer Answer)? _answered;
+    /// <summary>The request whose options are being read, and what the player did in the meantime: the option clicked, or -1, and whether the button followed.</summary>
+    private int _readingFor = -1, _early = -1;
+    private bool _earlyConfirm;
+    private bool Reading => _readingFor == _request;
     private string _asked = "";
 
     private void Clear() { _shown = false; _current = null; _countdown.Stop(); _noticeLine = null; _window.Hide(); }
@@ -100,6 +104,7 @@ internal sealed class OverlayApp : ApplicationContext
         _icon.DoubleClick += (_, _) => OpenSettings();
         _pricer.Answered += ShowPrices;
         _pricer.Noticed += notice => { _notice = notice; if (notice.Line(DateTimeOffset.Now) is null) _wellOpen = false; Log(new { type = "notice", line = notice.Line(DateTimeOffset.Now) }); };
+        _pricer.Stopped += () => { if (_shown && _current is { Final: false } open) Draw(open with { Header = "No prices · please restart the overlay", Tags = [.. open.Tags.Select(t => t.Title == "…" ? new("…", "prices unavailable", false) : t with { Best = false })], Final = true }); };
         _pricer.StatusChanged += text => _icon.Text = $"Heart Overlay · {text}"[..Math.Min(127, text.Length + 16)];
         _pricer.Logged += text => Log(new { type = "prices-log", text });
         _focus.Tick += (_, _) => FollowGame();
@@ -145,7 +150,7 @@ internal sealed class OverlayApp : ApplicationContext
             if (!asked) _messages.Enqueue(new($"v{release.Version} is out · right-click the tray icon", 8));
             Log(new { type = "update", version = release.Version.ToString() });
         }
-        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             Log(new { type = "update-failed", message = error.Message });
             if (asked) Tell($"{(_installing is null ? "Could not check for updates" : "The update did not work")}: {error.Message}");
@@ -162,6 +167,8 @@ internal sealed class OverlayApp : ApplicationContext
     private async Task Install(Release release, bool now)
     {
         while (!now && !Idle) await Task.Delay(5000);
+        // Switched off in the meantime.
+        if (!now && !_settings.AutoUpdate) return;
         string program;
         try { program = await Updates.DownloadAsync(release); }
         // A damaged file would be loaded again every hour.
@@ -170,6 +177,7 @@ internal sealed class OverlayApp : ApplicationContext
         while (true)
         {
             while (!now && !Idle) await Task.Delay(5000);
+            if (!now && !_settings.AutoUpdate) return;
             _messages.Clear();
             _messageUntil = null;
             _messages.Enqueue(new($"Updating to v{release.Version} · back in a moment", 3));
@@ -225,7 +233,7 @@ internal sealed class OverlayApp : ApplicationContext
     private sealed record Saved(DateTime At, string[] Taken);
     private string SavedPath => Path.Combine(_folder, "heart.json");
     /// <summary>The Heart in progress survives a restart; after half an hour it is no longer the one on the screen.</summary>
-    private void Save() => File.WriteAllText(SavedPath, JsonSerializer.Serialize(new Saved(DateTime.Now, [.. _session.Taken.Select(t => t.Text)]), Program.Json));
+    private void Save() => Quietly(() => File.WriteAllText(SavedPath, JsonSerializer.Serialize(new Saved(DateTime.Now, [.. _session.Taken.Select(t => t.Text)]), Program.Json)));
     private Session Restore()
     {
         try
@@ -243,7 +251,7 @@ internal sealed class OverlayApp : ApplicationContext
     {
         var active = Native.GameInFront() is not null;
         // Always asked, so that an Escape from before the options is not taken for a new one.
-        if (Native.EscapePressed() && active) { _wellOpen = false; if (_shown) Leave(); }
+        if (Native.EscapePressed() && active) { _wellOpen = false; if (_shown || Reading) Leave(); }
         if (active && (_shown || _wellOpen)) _busyAt = DateTime.Now;
         var ended = _messages.TryPeek(out var first) && (_shown ? first.Greeting : DateTime.Now > _messageUntil);
         if (ended) { _messages.Dequeue(); _messageUntil = null; }
@@ -270,6 +278,12 @@ internal sealed class OverlayApp : ApplicationContext
         {
             if (_shown || _wellOpen) _busyAt = DateTime.Now;
             var (slot, taken) = (_session.Slot, _session.AfterConfirm);
+            // Chosen and confirmed faster than the options were read. Whether the game took it shows in the next look: then the options are gone.
+            if (Reading && _early >= 0)
+            {
+                if (!_earlyConfirm) { _ = ReadOnce(layout, _delayMs, "click", _early); return; }
+                if (_wellOpen) ConfirmUnread();
+            }
             // Without a noticed choice this may still be a reveal, so look once instead of guessing. The same after the Well was left.
             if (!_shown || !_session.Confirm()) { _ = ReadOnce(layout, _delayMs, "click"); return; }
             Save();
@@ -281,6 +295,12 @@ internal sealed class OverlayApp : ApplicationContext
             Log(new { type = "confirm", slot });
             // Before the click on the next Reveal is the only moment to use the omen.
             if (slot == 3 && _pricer.Running) { (_shown, _shownFor) = (true, layout); Draw(new(_request, "Omen of Abyssal Echoes · checking", [], false, true)); _pricer.AskOmen(_request, _session.Taken); }
+            return;
+        }
+        if (Reading)
+        {
+            if (layout.Leaves(point)) Leave();
+            else if (layout.RowAt(point) is >= 0 and var early) _early = early;
             return;
         }
         if (!_shown)
@@ -318,15 +338,26 @@ internal sealed class OverlayApp : ApplicationContext
 
     private void OnKey(int key)
     {
-        if (key == ResetKey) Reset();
-        else if (Native.GameInFront() is { } client) _ = ReadOnce(new(client), 0, "key");
+        // The keys are given back a moment after the game has lost the focus.
+        if (Native.GameInFront() is not { } client) return;
+        if (key == ResetKey) Reset(); else _ = ReadOnce(new(client), 0, "key");
     }
 
     private void Reset() { _request++; _session.Reset(); Save(); Clear(); _pricer.Done(); Log(new { type = "reset" }); }
 
-    private async Task ReadOnce(Layout layout, int delayMs, string trigger)
+    private void ConfirmUnread()
+    {
+        Log(new { type = "confirm-unread", slot = _session.Slot });
+        _wellOpen = true;
+        _session.ConfirmUnread();
+        Save();
+    }
+
+    /// <summary>confirmed: the option that was clicked and confirmed before the last look was over, or -1.</summary>
+    private async Task ReadOnce(Layout layout, int delayMs, string trigger, int confirmed = -1)
     {
         var request = ++_request;
+        (_readingFor, _early, _earlyConfirm) = (request, confirmed, confirmed >= 0);
         _busyAt = DateTime.Now;
         Clear();
         _pricer.Busy();
@@ -336,19 +367,23 @@ internal sealed class OverlayApp : ApplicationContext
             await Task.Delay(Math.Max(delayMs, 60));
             if (request != _request || Native.GameInFront() is null) return;
             using var picture = Native.Photo(layout.Options);
+            // In the middle of a fight the same clicks mean nothing.
+            using var title = _earlyConfirm && !_wellOpen ? Native.Photo(layout.Title) : null;
             var timer = Stopwatch.StartNew();
             var options = await _reader.ReadAsync(picture);
             if (request != _request) return;
             var read = options.Count(o => o.Ok);
             // A click on this spot outside the Well, or the empty Well: nothing to show. After a key press the user expects an answer.
-            if (read == 0 && trigger != "key" && options.All(o => o.Score < 0.5)) { _pricer.Done(); Log(new { type = "read-nothing" }); return; }
-            picture.Save(Path.Combine(_folder, "last-read.png"));
+            if (read == 0 && trigger != "key" && options.All(o => o.Score < 0.5)) { _pricer.Done(); Log(new { type = "read-nothing" }); if (_earlyConfirm && (_wellOpen || (title is not null && await _reader.IsWellAsync(title))) && request == _request) ConfirmUnread(); return; }
+            Quietly(() => picture.Save(Path.Combine(_folder, "last-read.png")));
             Log(new { type = "read", trigger, delayMs, ocrMs = timer.ElapsedMilliseconds, options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }) });
-            if (read > 0) { _session.Read(options); _wellOpen = true; }
+            // Nothing recognised: what was read before must not be taken for what is on the screen now.
+            if (read > 0 || _wellOpen) { _session.Read(options); _wellOpen = true; } else _session.Drop();
+            if (_early >= 0 && _session.Pick(_early)) Log(new { type = "pick", slot = _session.Slot, row = _early + 1, mod = options[_early].Text, early = true });
             (_shown, _shownFor) = (true, layout);
             Draw(new(request, read == 3 ? $"Reveal {_session.Slot}/4 · {_session.Side}" : $"Not all read: press {Settings.Name(_settings.ReadAgain)}",
                 options.Select(o => !o.Ok ? new Tag("?", "not recognized", false) : new Tag("…", _pricer.Running ? "loading price" : "prices unavailable", false)).ToArray(), read == 0 || !_pricer.Running));
-            var asked = $"{_session.Slot}|{string.Join('|', options.Select(o => o.Text))}";
+            var asked = string.Join('|', [$"{_session.Slot}", .. _session.Taken.Select(t => t.Text), .. options.Select(o => o.Text)]);
             // The same options again: no second live search.
             if (trigger == "reroll" && _answered is { } known && known.Options == asked && known.Answer.LockedUntil is null) { Draw(known.Answer); _pricer.Busy(); return; }
             _asked = asked;
@@ -356,6 +391,7 @@ internal sealed class OverlayApp : ApplicationContext
             if (read > 0) _pricer.Ask(request, _session.Slot, _session.Taken, options.Select(o => o.Text));
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
+        finally { if (_readingFor == request) _readingFor = -1; }
     }
 
     private void ShowPrices(PriceAnswer answer)
@@ -368,8 +404,14 @@ internal sealed class OverlayApp : ApplicationContext
         if (answer.Final) Log(new { type = "prices", answer.Header, answer.Tags });
     }
 
-    private void Log(object entry) => File.AppendAllText(Path.Combine(_folder, "overlay-log.jsonl"),
-        JsonSerializer.Serialize(new { at = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff"), entry }, Program.Json) + "\n");
+    private void Log(object entry) => Quietly(() => File.AppendAllText(Path.Combine(_folder, "overlay-log.jsonl"),
+        JsonSerializer.Serialize(new { at = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff"), entry }, Program.Json) + "\n"));
+    /// <summary>A full disk or a file in use must not stop the overlay in the middle of a Heart.</summary>
+    private static void Quietly(Action write)
+    {
+        try { write(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException) { /* goes on without the file */ }
+    }
 
     protected override void ExitThreadCore() { _focus.Stop(); _countdown.Stop(); _updateCheck.Stop(); _pricer.Dispose(); _icon.Visible = false; _icon.Dispose(); _listener.DestroyHandle(); base.ExitThreadCore(); }
 

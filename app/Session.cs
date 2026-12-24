@@ -29,6 +29,15 @@ internal sealed class Session(int slot = 1, IEnumerable<(int Slot, string Text)>
         Picked = -1;
         return true;
     }
+    /// <summary>An option was taken before it could be read: the count goes on, its text stays unknown.</summary>
+    public void ConfirmUnread()
+    {
+        Taken.Add((Slot, ""));
+        if (++Slot > 4) { Slot = 1; Taken.Clear(); }
+        Drop();
+    }
+    /// <summary>The options no longer count, the Heart does.</summary>
+    public void Drop() { Options = null; Picked = -1; }
     /// <summary>What the Heart carries once the marked option is confirmed.</summary>
     public IReadOnlyList<(int Slot, string Text)> AfterConfirm => Options is null || Picked < 0 ? [] : [.. Taken, (Slot, Options[Picked].Text)];
     public bool Pick(int row)

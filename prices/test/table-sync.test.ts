@@ -33,13 +33,27 @@ test('the overlay downloads the newer prices only and notices a missing server',
   clock.now += 3600000;
   assert.equal(download.due, true);
   await server.set(chaos, cold, entry(clock.now, 70));
-  assert.deepEqual([await download.load(), await download.load(), asked], [1, 0, [0, first - 1800000, clock.now - 1800000]]);
+  assert.deepEqual([await download.load(), await download.load(), asked], [1, 0, [0, first - 1000 - 1800000, clock.now - 1800000]]);
   up = false;
   await assert.rejects(download.load(), /offline/);
   // The last table stays, the next try waits its turn.
   assert.deepEqual([download.due, pc.get(chaos, cold)!.chaos], [false, 70]);
   up = true; league = 'Next';
   await assert.rejects(download.load(), /Next/);
+  await rm(directory, { recursive: true });
+});
+test('a wrong clock on this computer does not cut it off from new prices', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sync-')), clock = { now: 1_000_000_000 }, [chaos, rage, fire] = ['Extra Chaos', 'Rage on Hit', 'Extra Fire'].map(by) as any[];
+  for (const wrong of [2, -2]) {
+    const server = new PairTable(join(directory, `server${wrong}`), 'Season', pool, () => clock.now), own = () => clock.now + wrong * 3600000, pc = new PairTable(join(directory, `pc${wrong}`), 'Season', pool, own);
+    const download = new TableDownload(async since => JSON.stringify({ league: 'Season', entries: server.since(since) }), 'Season', pc, own);
+    await server.set(chaos, rage, entry(clock.now - 3 * 3600000, 100));
+    await download.load();
+    await server.set(chaos, fire, entry(clock.now, 200));
+    // Behind: a price from the future waits until this clock has reached it, but is not lost.
+    for (let i = 0; i < 5; i++) { clock.now += 1800000; await download.load(); }
+    assert.equal(pc.get(chaos, fire)?.chaos, 200);
+  }
   await rm(directory, { recursive: true });
 });
 test('the web API is asked for what is new, an error answer is no table', async () => {

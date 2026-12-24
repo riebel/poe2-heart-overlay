@@ -10,22 +10,23 @@ internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F
     private sealed record Stored(string? ReadAgain, string? NewHeart, string? GameFolder, bool? AutoUpdate);
 
     /// <summary>A missing or damaged entry falls back to its default.</summary>
-    public static Settings Load()
+    public static Settings Load(string? path = null)
     {
+        path ??= FilePath;
         var standard = new Settings();
         try
         {
-            if (!File.Exists(FilePath) || JsonSerializer.Deserialize<Stored>(File.ReadAllText(FilePath)) is not { } stored) return standard;
+            if (!File.Exists(path) || JsonSerializer.Deserialize<Stored>(File.ReadAllText(path)) is not { } stored) return standard;
             var loaded = new Settings(Parse(stored.ReadAgain) ?? standard.ReadAgain, Parse(stored.NewHeart) ?? standard.NewHeart, stored.GameFolder ?? "", stored.AutoUpdate ?? true);
             return loaded.ReadAgain == loaded.NewHeart ? loaded with { ReadAgain = standard.ReadAgain, NewHeart = standard.NewHeart } : loaded;
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return standard; }
     }
 
-    public void Save()
+    public void Save(string? path = null)
     {
         Directory.CreateDirectory(Folders.Data);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate), new JsonSerializerOptions(Program.Json) { WriteIndented = true }));
+        File.WriteAllText(path ?? FilePath, JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate), new JsonSerializerOptions(Program.Json) { WriteIndented = true }));
     }
 
     public static string Name(Keys keys) => Names.ConvertToInvariantString(keys) ?? "";

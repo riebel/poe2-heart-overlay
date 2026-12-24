@@ -19,12 +19,17 @@ export function toChaos(price: Price, chaosPer: Record<string, number>): number 
 }
 
 /**
- * The third-cheapest offer, one per seller: a single mispriced or bait offer must not set the price.
- * Offers without a seller's name cannot be told apart and do not count. null: too few offers or sellers.
+ * The third-cheapest offer in chaos, one per seller: a single mispriced or bait offer must not set the price.
+ * Offers without a seller's name cannot be told apart and do not count, nor do those in a currency without a rate. null: too few offers or sellers.
  */
-export function marketPrice({ totalMatches, listings }: SearchResult): Price | null {
+export function marketPrice({ totalMatches, listings }: SearchResult, chaosPer: Record<string, number>): number | null {
   if (totalMatches < MIN_OFFERS) return null;
   const sellers = new Set<string>();
-  const distinct = listings.filter(({ seller }) => { if (!seller || sellers.has(seller)) return false; sellers.add(seller); return true; });
-  return distinct.length < MIN_SELLERS ? null : distinct[REFERENCE_RANK - 1]!.price;
+  const prices = listings.flatMap(({ seller, price }) => {
+    const chaos = toChaos(price, chaosPer);
+    if (!seller || sellers.has(seller) || chaos === null) return [];
+    sellers.add(seller);
+    return [chaos];
+  });
+  return prices.length < MIN_SELLERS ? null : prices[REFERENCE_RANK - 1]!;
 }

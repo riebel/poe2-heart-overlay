@@ -37,8 +37,8 @@ internal sealed class Layout(Rectangle client)
     /// <summary>The X of the Well, or the game world beside it: walking away closes the Well.</summary>
     public bool Leaves(Point point) => ToScreen(CloseRef).Contains(point)
         || (client.Contains(point) && point.X < client.X + WorldRight * _scale && !ToScreen(WellRef).Contains(point));
-    /// <summary>Inside the Well but on no option and not on the big button: this is where the omen's reroll can be.</summary>
-    public bool MayReroll(Point point) => ToScreen(WellRef).Contains(point) && !Options.Contains(point) && !Button.Contains(point) && !ToScreen(CloseRef).Contains(point);
+    /// <summary>On the omen's reroll button or right beside it, but on no option.</summary>
+    public bool MayReroll(Point point) => ToScreen(Rectangle.Inflate(RerollRef, 30, 30)).Contains(point) && !Options.Contains(point);
     private Rectangle ToScreen(Rectangle r) => new(client.X + (int)Math.Round(r.X * _scale), client.Y + (int)Math.Round(r.Y * _scale),
         (int)Math.Round(r.Width * _scale), (int)Math.Round(r.Height * _scale));
 }

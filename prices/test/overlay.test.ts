@@ -675,3 +675,74 @@ test('the server never stops: nothing due means the oldest price again, a lock o
   assert.equal(await onServer(all).step(), CAREFUL_PACE_MS);
   await done();
 });
+test('a suffix that shares its stat with a prefix is searched without the prefix rolls', async () => {
+  const asked: any[] = [];
+  const { service, done } = await setup((_, stats) => { asked.push(...stats); return { total: 100, divine: 1 }; });
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: [{ slot: 1, text: '25% increased Exposure Effect' }, { slot: 2, text: '6% increased Cooldown Recovery Rate' }, { slot: 3, text: 'Gain 1 Rage on Melee Hit' }], options: fourth });
+  const cooldown = asked.filter(s => s.id === by('Cooldown (Suffix)').statId);
+  assert.ok(cooldown.length > 0);
+  for (const { min, max } of cooldown) assert.deepEqual([min, max], [5, 9]);
+  asked.length = 0;
+  await service.handle({ type: 'options', id: 2, slot: 4, taken: [{ slot: 1, text: '10% increased Cooldown Recovery Rate' }, ...heart17.slice(1)], options: fourth });
+  for (const { min, max } of asked.filter(s => s.id === by('Cooldown (Prefix)').statId)) assert.deepEqual([min, max], [10, undefined]);
+  await done();
+});
+test('reveal 4: a low live price does not hide a higher known one with another modifier', async () => {
+  const { service, fill, sent, searches, done } = await setup((_, stats) => stats.length === 3 ? { total: 5, divine: 0 } : { total: 400, divine: 1 });
+  await fill('Extra Chaos', 'Rage on Hit', 20); await fill('Extra Chaos', 'Exposure', 6);
+  for (const own of ['Exposure', 'Rage on Hit']) await fill('Mana Cost', own, 0.5);
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: heart17, options: fourth });
+  assert.ok(!searches.some(s => s.length === 2 && s.includes('Exposure') && s.includes('Extra Chaos')));
+  const { tags } = last(sent);
+  assert.deepEqual([tags[0]!.title, tags[0]!.detail.startsWith('with Exposure')], ['6+ div', true]);
+  await done();
+});
+test('reveal 4: the header names the price of the framed option', async () => {
+  const { service, fill, sent, done } = await setup(() => ({ total: 5, divine: 0 }), 20);
+  // Both count as equal; Attack Speed (Rare) is dearer, but clashes with Spell Crit.
+  await fill('Attack Speed (Rare)', 'Spell Crit', 4); await fill('Exposure', 'Spell Crit', 3.8);
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: [{ slot: 1, text: '12% increased Mana Cost Efficiency' }, { slot: 2, text: '8% increased Critical Hit Chance for Spells' }, { slot: 3, text: '6% increased Stun Threshold' }],
+    options: ['8% increased Attack Speed while a Rare or Unique Enemy is in your Presence', '25% increased Exposure Effect', 'Minions Revive 10% faster'] });
+  const { header, tags } = last(sent), framed = tags.find(t => t.best)!;
+  assert.deepEqual([tags[1]!.best, header], [true, `Reveal 4/4 · final price ${framed.title.replace('+', '')}`]);
+  await done();
+});
+test('a reveal that is left while the quota is asked for costs no further search', async () => {
+  const { service, fill, searches, done } = await setup((_, stats) => ({ total: 100, divine: stats.length === 3 ? 18 : 10 }));
+  for (const own of ['Exposure', 'Stun Threshold', 'Rage on Hit']) for (const option of ['Extra Chaos', 'Mana Cost', 'Minion Revive']) await fill(option, own, option === 'Extra Chaos' && own === 'Rage on Hit' ? 9 : 1);
+  const trade = (service as any).service, status = trade.status;
+  // The question before the second look at three modifiers.
+  trade.status = async () => { if (searches.length === 2) await service.handle({ type: 'done' }); return status(); };
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: heart17, options: fourth });
+  assert.equal(searches.length, 2);
+  await done();
+});
+test('without an exchange rate there is no verdict on the omen', async () => {
+  const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 20, 0, { omen: async () => 5000 });
+  await fill('Extra Chaos', 'Rage on Hit', 10);
+  (service as any).rates = async () => null;
+  await service.handle({ type: 'omen', id: 1, taken: heart17 });
+  const { tags: [tag] } = last(sent);
+  assert.deepEqual([tag!.title, tag!.best, tag!.note], ['Worth it?', false, 'some prices missing']);
+  assert.match(tag!.detail, /costs \?$/);
+  await done();
+});
+test('with one search left in the six hours the server still probes', async () => {
+  const { table, clock, searches, done } = await setup(() => ({ total: 100, divine: 1 }));
+  const crowded = { requestsLeft: { search: 1, fetch: 40 }, groups: { search: 'p' }, policies: { p: [{ limit: 600, count: 596, periodMs: 6 * HOUR, resetAt: clock.now + HOUR }] } };
+  let status: any = crowded;
+  const filler = new TableFiller({ status: async () => status, search: async () => { searches.push([]); return { totalMatches: 0, listings: [] }; } } as any, async () => rates, table, 'Season', () => clock.now);
+  await filler.step(); await filler.step();
+  assert.equal(searches.length, 1);
+  clock.now += 21 * 60000;
+  await filler.step();
+  assert.equal(searches.length, 2);
+  // One left in a short window is kept, and nothing is searched at zero.
+  clock.now += 21 * 60000;
+  status = { ...crowded, policies: { p: [{ limit: 30, count: 26, periodMs: 300000, resetAt: clock.now + 60000 }] } };
+  assert.equal(await filler.step(), 20000);
+  status = { ...crowded, requestsLeft: { search: 0, fetch: 40 } };
+  assert.equal(await filler.step(), 20000);
+  assert.equal(searches.length, 2);
+  await done();
+});

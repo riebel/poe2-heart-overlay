@@ -56,13 +56,19 @@ internal static class GameLog
     private static IEnumerable<string> Epic()
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Epic", "EpicGamesLauncher", "Data", "Manifests");
-        return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.item").Select(f => EpicFolder(File.ReadAllText(f))).OfType<string>() : [];
+        return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.item").Select(Read).OfType<string>().Select(EpicFolder).OfType<string>() : [];
     }
+    private static string? Read(string file) { try { return File.ReadAllText(file); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; } }
+    /// <summary>Null for another game and for a file that is no such manifest.</summary>
     public static string? EpicFolder(string manifest)
     {
-        using var item = JsonDocument.Parse(manifest);
-        return item.RootElement.TryGetProperty("DisplayName", out var name) && name.GetString()?.StartsWith(Game, StringComparison.OrdinalIgnoreCase) == true
-            && item.RootElement.TryGetProperty("InstallLocation", out var place) ? place.GetString() : null;
+        try
+        {
+            using var item = JsonDocument.Parse(manifest);
+            string? Text(string name) => item.RootElement.ValueKind == JsonValueKind.Object && item.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            return Text("DisplayName")?.StartsWith(Game, StringComparison.OrdinalIgnoreCase) == true ? Text("InstallLocation") : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static IEnumerable<string> Usual()

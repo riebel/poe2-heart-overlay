@@ -1,6 +1,6 @@
 /** Searches the prices of the table one after the other, around the clock. Only the server does this (table-server.ts), the overlay never. */
 import { TradeError } from './errors.js';
-import { marketPrice, toChaos } from './heart.js';
+import { marketPrice } from './heart.js';
 import type { PairTable } from './heart-table.js';
 import type { RateSource } from './rates.js';
 import type { TradeService } from './trade.js';
@@ -42,16 +42,17 @@ export class TableFiller {
 
   private async fill(signal?: AbortSignal): Promise<number> {
     const { requestsLeft, policies, groups, refused } = await this.trade.status();
-    if (requestsLeft.search <= 1) return 20000;
     const crowded = (policies[groups.search ?? ''] ?? []).some(w => w.periodMs > LONG_WINDOW_MS && w.resetAt > this.now() && w.count >= w.limit * LONG_WINDOW_SHARE);
+    // The last one of a short window is kept. In the long one it would wait for hours, so it goes to the search that finds out.
+    if (requestsLeft.search < (crowded ? 1 : 2)) return 20000;
     if (crowded && this.now() - this.lastSearch < PROBE_MS) return 60000;
     const rates = await this.rates();
     if (!rates) return 60000;
     const mods = this.table.next(rates.chaosPerDivine, true);
     if (!mods) return 60000;
     const start = this.lastSearch = this.now();
-    const result = await this.trade.search(this.league, mods.map(m => m.filter), signal), price = marketPrice(result);
-    await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: price && toChaos(price, rates.chaosPer) });
+    const result = await this.trade.search(this.league, mods.map(m => m.filter), signal);
+    await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: marketPrice(result, rates.chaosPer) });
     this.pace = Math.max(paceFor(refused), this.pace * 0.98);
     return Math.max(1000, start + this.pace - this.now());
   }

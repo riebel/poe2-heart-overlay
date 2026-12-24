@@ -10,6 +10,8 @@ type Entry = z.infer<typeof entrySchema>;
 const fileSchema = z.object({ version: z.literal(1), league: z.string(), pairs: z.record(z.string(), entrySchema) });
 
 const keyOf = (mods: PoolMod[]) => mods.map(m => m.key).sort().join('+');
+/** A price from later than this counts as a wrong clock. */
+export const CLOCK_SLACK_MS = 60000;
 /** From this value on a third modifier matters: "Chaos + Rage" 9 divine, with Lightning 45 (24 Dec 2026). */
 export const VALUABLE_DIVINES = 2;
 /** From this value on two prefixes are searched with every wanted suffix: "Chaos + Lightning" 6 divine, with Attack Speed 14 (24 Dec 2026). */
@@ -65,7 +67,7 @@ export class PairTable {
   since(at: number): Record<string, Entry> { return Object.fromEntries([...this.pairs].filter(([, entry]) => entry.at > at)); }
   /** The newer price wins. Returns how many were taken over. */
   async merge(entries: Record<string, Entry>): Promise<number> {
-    const newer = Object.entries(entries).filter(([key, entry]) => this.isKey(key) && entry.at <= this.now() + 60000 && entry.at > (this.pairs.get(key)?.at ?? 0));
+    const newer = Object.entries(entries).filter(([key, entry]) => this.isKey(key) && entry.at <= this.now() + CLOCK_SLACK_MS && entry.at > (this.pairs.get(key)?.at ?? 0));
     for (const [key, entry] of newer) this.pairs.set(key, entry);
     if (newer.length) await this.save();
     return newer.length;

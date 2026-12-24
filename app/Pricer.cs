@@ -37,6 +37,8 @@ internal sealed class Pricer : IDisposable
     public event Action<PriceAnswer>? Answered;
     public event Action<Notice>? Noticed;
     public event Action<string>? StatusChanged;
+    /// <summary>The price program has ended by itself: no answer comes any more.</summary>
+    public event Action? Stopped;
     public event Action<string>? Logged;
     public bool Running => _process is { HasExited: false };
 
@@ -53,7 +55,7 @@ internal sealed class Pricer : IDisposable
         var process = new Process { StartInfo = start, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is { } line) Raise(() => Receive(line)); };
         process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) Raise(() => Logged?.Invoke(line)); };
-        process.Exited += (_, _) => Raise(() => { if (!_closing) StatusChanged?.Invoke("prices stopped, please restart the overlay"); });
+        process.Exited += (_, _) => Raise(() => { if (_closing) return; StatusChanged?.Invoke("prices stopped, please restart the overlay"); Stopped?.Invoke(); });
         try { process.Start(); }
         catch (System.ComponentModel.Win32Exception) { Raise(() => StatusChanged?.Invoke("no prices: the price program did not start")); return; }
         process.BeginOutputReadLine();

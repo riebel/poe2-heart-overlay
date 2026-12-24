@@ -48,7 +48,7 @@ The game's log `logs\Client.txt` tells which area the player is in. `app/GameLog
 
 - Installed copy: runs the new setup silently (`/UPDATE`), which waits for the overlay to end and starts it again.
 - Portable copy: the unpacked new version replaces the old files (`--replace`) and keeps `userdata`.
-- A failed update or a damaged download is tried again after a day at the earliest. A copy you built yourself only tells about new versions.
+- A failed update or a damaged download is tried again after a day at the earliest, a download that was cut off with the next look. A copy you built yourself only tells about new versions.
 
 Pre-releases are not offered. `build.ps1` takes the repository from the git remote `origin`.
 
@@ -67,4 +67,4 @@ Every push to `main` and every pull request runs `.github/workflows/check.yml`: 
 
 ## Checks without the game
 
-`HeartOverlay.exe --places <empty folder>` checks finding the log and changing the files, `--settings <picture.png>` draws the settings window, `--check <pictures> <result.json>` reads pictures of the options.
+`HeartOverlay.exe --places <empty folder>` checks finding the log, changing the files and counting the reveals, `--settings <picture.png>` draws the settings window, `--check <pictures> <result.json>` reads pictures of the options.

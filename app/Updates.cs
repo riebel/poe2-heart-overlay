@@ -89,13 +89,15 @@ internal static class Updates
         CleanUp();
         Directory.CreateDirectory(Folder);
         var file = Path.Combine(Folder, Folders.IsPortable ? "new.zip" : "setup.exe");
-        using (var client = Client(TimeSpan.FromMinutes(20)))
-        using (var answer = await client.GetAsync(release.Download, HttpCompletionOption.ResponseHeadersRead))
+        // The client's own limit ends with the headers: a connection that falls silent afterwards would be waited for forever.
+        using (var limit = new CancellationTokenSource(TimeSpan.FromMinutes(20)))
+        using (var client = Client(Timeout.InfiniteTimeSpan))
+        using (var answer = await client.GetAsync(release.Download, HttpCompletionOption.ResponseHeadersRead, limit.Token))
         {
             answer.EnsureSuccessStatusCode();
             if (answer.Content.Headers.ContentLength is null or > MaxBytes) throw new InvalidDataException("The download has an unexpected size.");
             await using var target = File.Create(file);
-            await answer.Content.CopyToAsync(target);
+            await answer.Content.CopyToAsync(target, limit.Token);
         }
         await using (var written = File.OpenRead(file))
             if (!Convert.ToHexString(await SHA256.HashDataAsync(written)).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The download is damaged: its checksum is wrong.");
@@ -122,7 +124,9 @@ internal static class Updates
         if (!File.Exists(Path.Combine(target, Program)) || !File.Exists(Path.Combine(target, Folders.PortableMark))) return 1;
         for (var until = DateTime.Now.AddSeconds(40); Running(); Thread.Sleep(200)) if (DateTime.Now > until) return 1;
         Thread.Sleep(500);
-        var files = Directory.GetFiles(Own, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(Own, f)).Where(f => !f.StartsWith(Folders.PortableData + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var files = Directory.GetFiles(Own, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(Own, f)).Where(f => !f.StartsWith(Folders.PortableData + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            // The program itself last: if the computer goes off in between, there is still one to start.
+            .OrderBy(f => f.Equals(Program, StringComparison.OrdinalIgnoreCase)).ToArray();
         var done = Swap(Own, target, files);
         using var _ = Process.Start(new ProcessStartInfo(Path.Combine(target, Program)) { UseShellExecute = false, WorkingDirectory = target, Arguments = done ? "--updated" : "" });
         return done ? 0 : 1;
@@ -131,7 +135,7 @@ internal static class Updates
     /// <summary>First puts all new files next to the old ones, then changes places. If anything fails, the old files come back.</summary>
     public static bool Swap(string source, string target, string[] files)
     {
-        var moved = new List<string>();
+        List<string> moved = [], stuck = [];
         try
         {
             foreach (var file in files)
@@ -150,10 +154,29 @@ internal static class Updates
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            foreach (var place in moved.Select(f => Path.Combine(target, f))) Quietly(() => { if (File.Exists(place + ".old")) File.Move(place + ".old", place, true); else File.Delete(place); });
+            stuck.AddRange(moved.Where(f => !Restore(Path.Combine(target, f))));
             return false;
         }
-        finally { foreach (var place in files.Select(f => Path.Combine(target, f))) { Quietly(() => File.Delete(place + ".new")); Quietly(() => File.Delete(place + ".old")); } }
+        finally
+        {
+            foreach (var file in files)
+            {
+                var place = Path.Combine(target, file);
+                Quietly(() => File.Delete(place + ".new"));
+                // The only copy of a file that could not be put back stays.
+                if (!stuck.Contains(file)) Quietly(() => File.Delete(place + ".old"));
+            }
+        }
+    }
+    /// <summary>Puts the old file back, or removes one that was not there before. A virus scanner may hold the new one for a moment.</summary>
+    public static bool Restore(string place, int tries = 50)
+    {
+        while (true)
+        {
+            try { if (File.Exists(place + ".old")) File.Move(place + ".old", place, true); else File.Delete(place); return true; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { if (--tries <= 0) return false; }
+            Thread.Sleep(200);
+        }
     }
 
     private static bool Running() { if (!Mutex.TryOpenExisting(InstanceName, out var running)) return false; running.Dispose(); return true; }

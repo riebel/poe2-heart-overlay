@@ -43,9 +43,12 @@ test('a search asks for instant buyout only and keeps only offers that prove it'
 
 test('the market price is the third-cheapest offer of different sellers', () => {
   const listings = ['a', 'a', 'b', null, 'c', 'd', 'e', 'f'].map((seller, i) => ({ seller, price: { amount: i + 1, currency: 'divine' }, item: {} }));
-  assert.deepEqual(marketPrice({ totalMatches: 50, listings }), { amount: 5, currency: 'divine' });
-  assert.equal(marketPrice({ totalMatches: 19, listings }), null);
-  assert.equal(marketPrice({ totalMatches: 50, listings: listings.slice(0, 7) }), null);
+  assert.equal(marketPrice({ totalMatches: 50, listings }, { divine: 25 }), 125);
+  assert.equal(marketPrice({ totalMatches: 19, listings }, { divine: 25 }), null);
+  assert.equal(marketPrice({ totalMatches: 50, listings: listings.slice(0, 7) }, { divine: 25 }), null);
+  // An offer in a currency nobody knows the rate of is left out instead of spoiling the price.
+  const odd = [...listings, { seller: 'g', price: { amount: 9, currency: 'divine' }, item: {} }].map((l, i) => i === 4 ? { ...l, price: { amount: 1, currency: 'odd' } } : l);
+  assert.equal(marketPrice({ totalMatches: 50, listings: odd }, { divine: 25 }), 150);
   assert.deepEqual([toChaos({ amount: 2, currency: 'divine' }, { divine: 25 }), toChaos({ amount: 2, currency: 'chaos' }, {}), toChaos({ amount: 2, currency: 'mirror' }, {})], [50, 2, null]);
 });
 

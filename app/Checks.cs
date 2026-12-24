@@ -27,8 +27,8 @@ internal static class Checks
         Expect(layout.Leaves(new(1495, 444)) && layout.Leaves(new(300, 1000)) && layout.Leaves(new(2100, 1000)), "closing the Well");
         Expect(!layout.Leaves(new(1255, 1520)) && !layout.Leaves(new(1260, 1070)) && !layout.Leaves(new(3000, 1500)) && !layout.Leaves(new(-500, 1000)), "clicks that do not close the Well");
 
-        Expect(layout.MayReroll(new(1255, 700)) && layout.MayReroll(new(1600, 1520)) && layout.MayReroll(new(1739, 1525)) && layout.Reroll.Contains(1739, 1525), "a click that may be the reroll");
-        Expect(!layout.MayReroll(new(1255, 1520)) && !layout.MayReroll(new(1260, 1070)) && !layout.MayReroll(new(1495, 444)) && !layout.MayReroll(new(2100, 1000)), "clicks that cannot be the reroll");
+        Expect(layout.MayReroll(new(1739, 1525)) && layout.MayReroll(new(1702, 1490)) && layout.MayReroll(new(1782, 1571)) && layout.MayReroll(new(1680, 1500)) && layout.Reroll.Contains(1739, 1525), "a click that may be the reroll");
+        Expect(!layout.MayReroll(new(1255, 700)) && !layout.MayReroll(new(1600, 1520)) && !layout.MayReroll(new(1739, 1400)) && !layout.MayReroll(new(1255, 1520)) && !layout.MayReroll(new(1260, 1070)) && !layout.MayReroll(new(1495, 444)) && !layout.MayReroll(new(2100, 1000)), "clicks that cannot be the reroll");
 
         ModMatch[] Set(string a) => [catalog.Match($"{a}% increased Skill Speed"), catalog.Match("3% increased Cast Speed"), catalog.Match("Gain 1 Rage on Melee Hit")];
         var session = new Session();
@@ -182,8 +182,12 @@ internal static class Checks
         picture.Save(target);
         Keys[] good = [Keys.F7, Keys.Control | Keys.R, Keys.Shift | Keys.F9, Keys.Insert], bad = [Keys.R, Keys.Shift | Keys.R, Keys.Escape, Keys.D1, Keys.Enter, Keys.Alt | Keys.F4];
         var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false);
-        changed.Save();
-        return good.All(k => Settings.Refusal(k) is null) && bad.All(k => Settings.Refusal(k) is not null) && Settings.Load() == changed ? 0 : 1;
+        // Beside the picture: the user's own settings stay as they are.
+        var file = target + ".json";
+        changed.Save(file);
+        var loaded = Settings.Load(file);
+        File.Delete(file);
+        return good.All(k => Settings.Refusal(k) is null) && bad.All(k => Settings.Refusal(k) is not null) && loaded == changed ? 0 : 1;
     }
 
     /// <summary>Finding the game's log, tried out in an empty folder. The result is written to found.txt there.</summary>
@@ -206,10 +210,35 @@ internal static class Checks
             ("the folder logs may be chosen too", GameLog.InFolder(Path.Combine(places[0], "logs")) == older),
             ("nothing found is no error", GameLog.Newest([places[1], ""]) is null),
             ("Steam libraries on other drives", GameLog.SteamLibraries(steam).SequenceEqual([@"C:\Program Files (x86)\Steam", @"E:\Spiele"])),
-            ("Epic", GameLog.EpicFolder("{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":\"F:\\\\PoE2\"}") == @"F:\PoE2" && GameLog.EpicFolder("{\"DisplayName\":\"Other\",\"InstallLocation\":\"F:\"}") is null)];
+            ("Epic", GameLog.EpicFolder("{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":\"F:\\\\PoE2\"}") == @"F:\PoE2" && GameLog.EpicFolder("{\"DisplayName\":\"Other\",\"InstallLocation\":\"F:\"}") is null),
+            ("a damaged entry of Epic is skipped", new[] { "[]", "", "{", "{\"DisplayName\":7}", "{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":[]}" }.All(m => GameLog.EpicFolder(m) is null)),
+            .. Early()];
         results = [.. results, .. Update(folder)];
         File.WriteAllLines(Path.Combine(folder, "found.txt"), results.Select(r => $"{(r.Ok ? "ok" : "FAILED")} {r.Name}").Append($"this computer: {GameLog.Find() ?? "none"}"));
         return results.All(r => r.Ok) ? 0 : 1;
+    }
+
+    /// <summary>Choices made before the options were read, and options that could not be read.</summary>
+    private static (string Name, bool Ok)[] Early()
+    {
+        ModMatch Known(string text) => new(text, text, text, [], 1);
+        ModMatch Unknown() => new("x", null, "x", [], 0.6);
+        var session = new Session();
+        session.Read([Known("a"), Known("b"), Known("c")]);
+        session.Pick(1);
+        session.Drop();
+        var dropped = !session.Confirm() && session.Slot == 1 && session.Taken.Count == 0;
+        session.ConfirmUnread();
+        var counted = session.Slot == 2 && session.Taken.SequenceEqual([(1, "")]) && session.Options is null;
+        session.Read([Unknown(), Unknown(), Unknown()]);
+        session.Pick(0);
+        var unread = session.Confirm() && session.Slot == 3;
+        session.ConfirmUnread();
+        session.ConfirmUnread();
+        return [
+            ("options that are gone cannot be confirmed", dropped),
+            ("a choice made before the options were read counts", counted && unread),
+            ("after the fourth one a new Heart begins", session.Slot == 1 && session.Taken.Count == 0)];
     }
 
     /// <summary>Reading GitHub's answer and changing the files, without a network.</summary>
@@ -233,6 +262,12 @@ internal static class Checks
         using (File.Open(Path.Combine(old, @"in\b.txt"), FileMode.Open, FileAccess.Read, FileShare.Read)) failed = !Updates.Swap(fresh, old, files);
         string Text(string file) => File.ReadAllText(Path.Combine(old, file));
         var restored = Text("a.txt") == "old" && Text(@"in\b.txt") == "old" && !File.Exists(Path.Combine(old, "c.txt"));
+        // The new file is in use when the old one has to come back: the old one must not be lost.
+        var place = Path.Combine(old, "a.txt");
+        File.Move(place, place + ".old");
+        bool kept;
+        using (var other = File.Open(place, FileMode.CreateNew, FileAccess.Write, FileShare.None)) kept = !Updates.Restore(place, 2) && File.ReadAllText(place + ".old") == "old";
+        kept &= Updates.Restore(place) && Text("a.txt") == "old";
         var swapped = Updates.Swap(fresh, old, files);
         return [
             ("a newer version is offered with its file", Read("v1.3.0") is { Download: from + "v9/x.exe" } found && found.Sha256 == sum && found.Version == new Version(1, 3, 0)),
@@ -240,6 +275,7 @@ internal static class Checks
             ("a file from elsewhere or without a checksum is not installed", Read("v2.0", "https://example.com/x.exe") is { Download: null } && Read("v2.0", digest: "") is { Download: null }),
             ("a build of one's own only tells", Read("v2.0", package: null) is { Download: null }),
             ("a failed update leaves the old version", failed && restored),
+            ("a file that cannot be put back at once is not lost", kept),
             ("an update replaces the files and keeps the user's data", swapped && files.All(f => Text(f) == "new") && Text(@"userdata\keep.txt") == "mine" && Directory.GetFiles(old, "*", SearchOption.AllDirectories).Length == 4)];
     }
 
