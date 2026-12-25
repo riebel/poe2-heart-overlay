@@ -1089,7 +1089,7 @@ test('one search is enough for a Heart that is reforging material by every price
     return { searches: searches.length, first: searches[0]!.length, header, note: tags.find(t => t.best)?.note };
   };
   const cheap = await run();
-  assert.deepEqual([cheap.searches, cheap.first, cheap.header], [1, 3, 'Reveal 4/4 · final price 15c']);
+  assert.deepEqual([cheap.searches, cheap.first, cheap.header], [1, 2, 'Reveal 4/4 · final price 15c']);
   assert.match(cheap.note!, /^Reforge/);
   // The market pays more for these rolls, the table lacks a price or has an old one, or the player lists everything.
   assert.ok((await run({ divines: 3 })).searches > 1);
@@ -1103,10 +1103,8 @@ test('one search is enough for a Heart that is reforging material by every price
   const close = await run({ divines: 1, table: 1, three: 3 });
   assert.ok(close.searches > 1);
   assert.match(close.header, /final price 3 div/);
-  // The three bring more than the table lets hope.
-  assert.match((await run({ three: 3 })).header, /final price 3 div/);
-  // Hardly anybody sells the three: then two of them are asked for.
-  assert.equal((await run({ offers: 4 })).searches, 2);
+  // Hardly anybody sells three such modifiers together: that costs no search.
+  assert.equal((await run({ offers: 4 })).searches, 1);
   // Nobody sells rolls like these: the table's price is little too.
   const alone = await run({ table: 0.6, divines: 0.2 });
   assert.deepEqual([alone.searches, /^Reforge/.test(alone.note!)], [1, true]);

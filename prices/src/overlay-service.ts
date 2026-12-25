@@ -48,7 +48,7 @@ const GAP_SHARE = 0.5;
 /** The server looks up cheap pairs every two days. Older prices do not spare a search. */
 const CHEAP_AGE_MS = 4 * 24 * 60 * 60000;
 /**
- * One search for three modifiers is enough when the table stays clearly below the limit for reforging, or below what the omen's reroll brings on average.
+ * One search is enough when the table stays clearly below the limit for reforging, or below what the omen's reroll brings on average.
  * A third modifier can triple a price the table knows for two only: Lightning + Armour 1 divine, with Movement Speed 3 (25 Dec 2026, limit 1 divine).
  */
 const CLEAR = { material: 0.8, reroll: 0.5, afterSearch: 0.8 };
@@ -323,7 +323,7 @@ export class OverlayService {
     };
     // The table answers that at once, unless it lacks a price that could turn it.
     const likely = (now: Value[]) => complete && now.every(v => v.reliable) && rerolls(now);
-    // Clear by every known price: then the first search asks for three modifiers with the real rolls, and when it agrees more of them would only bring the next break closer.
+    // Clear by every known price: when the first search agrees, more of them would only bring the next break closer.
     const table = values(), known = fresh && complete && !unread && found.every(o => o) && table.every(v => v.reliable);
     const poor = known && table.every(v => this.isMaterial(v.chaos / CLEAR.material, divine)), hopeless = known && rerolls(table, CLEAR.reroll);
     /** Too few offers for the three are no answer: then two of them are searched as well. */
@@ -376,7 +376,8 @@ export class OverlayService {
         if (!current()) return;
       }
       const [first] = optionPairs;
-      if ((poor || hopeless) && first && !lead && !settled) {
+      // Before a reroll three modifiers say most. For material hardly anybody sells the three (none of six Hearts on 25 Dec 2026), so there the pair comes at once.
+      if (hopeless && !poor && first && !lead && !settled) {
         const [third] = this.thirds(first.option, first.partner, mods);
         if (third) {
           searching('checking three mods');
