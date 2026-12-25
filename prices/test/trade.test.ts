@@ -9,7 +9,7 @@ import { TradeHttp } from '../src/http.js';
 import { CLOUDFLARE, CLOUDFLARE_SERVER, RateLimiter } from '../src/rate-limit.js';
 import { StateStore } from '../src/state.js';
 import { CAREFUL_PACE_MS, PACE_MS } from '../src/table-filler.js';
-import { heartQuery, selectLeague, TradeService } from '../src/trade.js';
+import { heartQuery, selectLeague, TradeService, type SearchResult } from '../src/trade.js';
 
 const HOUR = 3600000;
 const clockAt = (now: number) => { const clock = { at: now, now: () => clock.at, sleep: async (ms: number) => { clock.at += ms; } }; return clock; };
@@ -41,6 +41,24 @@ test('a search asks for instant buyout only and keeps only offers that prove it'
   assert.equal(calls[1]!.url, 'https://www.pathofexile.com/api/trade2/fetch/1,2,3,4,5?query=Q&realm=poe2');
 });
 
+test('one seller with all of the cheapest offers: more are loaded until there is a price, at most fifty', async () => {
+  const run = async (sellers: number, deep = true) => {
+    const fetched: number[] = [], ids = Array.from({ length: 100 }, (_, i) => `o${i}`), price = (r: SearchResult) => marketPrice(r, { divine: 25 });
+    const http = { request: async (group: string, path: string) => {
+      if (group === 'search') return { id: 'q', result: ids, total: 3227 };
+      const page = path.split('/fetch/')[1]!.split('?')[0]!.split(',');
+      fetched.push(page.length);
+      return { result: page.map(id => ({ id, listing: { fee: 1, price: { amount: 1 + Number(id.slice(1)), currency: 'divine' }, account: { name: Number(id.slice(1)) < 18 ? 'bulk' : `s${Number(id.slice(1)) % sellers}` } }, item: { league: 'Season' } })) };
+    } };
+    const result = await new TradeService(http as any).search('Season', [{ id: 'x' }], undefined, ...(deep ? [(r: SearchResult) => price(r) !== undefined] : []));
+    return [fetched.length, price(result)];
+  };
+  // Bulk from 1, two others from 19 and 20 divine.
+  assert.deepEqual(await run(30), [3, 20 * 25]);
+  assert.deepEqual(await run(2), [5, undefined]);
+  // A player's own search stays at one request.
+  assert.deepEqual(await run(30, false), [1, undefined]);
+});
 test('the market price is the third-cheapest offer of different sellers', () => {
   const listings = ['a', 'a', 'b', null, 'c', 'd', 'e', 'f'].map((seller, i) => ({ seller, price: { amount: i + 1, currency: 'divine' }, item: {} }));
   assert.equal(marketPrice({ totalMatches: 50, listings }, { divine: 25 }), 125);

@@ -300,7 +300,7 @@ export class OverlayService {
           if (live.chaos === null) this.triples.delete(textKey([...taken, { text: options[i]! }]));
           if (live.chaos != null) this.triples.set(textKey([...taken, { text: options[i]! }]), { mods: [option.mod, ...mods], offers: live.offers, live: { ...live, chaos: live.chaos } });
           // Too few offers are no price: the pairs still count.
-          values[i] = live.chaos == null ? { ...values[i]!, detail: live.chaos === null ? `three mods: only ${live.offers} offers` : 'three mods: exchange rate missing' }
+          values[i] = live.chaos == null ? { ...values[i]!, detail: live.chaos === null ? `three mods: only ${live.offers} offers` : 'three mods: no clear price' }
             // What the fourth reveal can add comes on top of the live price, so the average is worked out anew. The offers are shown when nothing can be added.
             : (outlook => ({ ...outlook, ...(outlook.detail === NOTHING_BETTER ? { detail: live.detail } : {}), reliable: true }))(this.outlook(option.mod, mods, slot, divine, live.chaos));
         }

@@ -682,16 +682,41 @@ test('valuable pairs are refreshed after hours, cheap ones after days', async ()
   const { table, fill, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
   await fill('Extra Chaos', 'Rage on Hit', 10);
-  // A valuable pair with a suffix is searched with every strong prefix first.
+  // A valuable pair with a suffix is searched with every strong prefix first, then with every other modifier a Heart can have besides.
   let three = 0;
   for (let mods = table.next(25); mods; mods = table.next(25)) {
     assert.ok(mods.length === 3 && mods.includes(by('Extra Chaos')) && mods.includes(by('Rage on Hit')));
+    if (three < 14) assert.ok(mods.every(m => m.tier >= 2) && mods.filter(m => m.side === 'prefix').length === 2);
     await table.store(mods, { at: clock.now, offers: 100, chaos: 10 });
     three++;
   }
-  assert.deepEqual([three, table.tripleProgress(25)], [14, { known: 14, wanted: 14 }]);
+  assert.deepEqual([three, table.tripleProgress(25)], [68, { known: 68, wanted: 68 }]);
   clock.now += 5 * HOUR;
   assert.deepEqual(table.next(25)!.map(m => m.short).sort(), ['Extra Chaos', 'Rage on Hit']);
+  await done();
+});
+test('every third modifier around a valuable pair is searched, except where two of the three have no market', async () => {
+  const { table, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  const entry = { at: clock.now, offers: 100, chaos: 10 as number | null };
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), entry);
+  const [fire, cold, thorns] = [by('Extra Fire'), by('Extra Cold'), by('Thorns Crit')];
+  await table.set(fire, cold, { ...entry, chaos: 60 });
+  await table.set(fire, by('Flask Charges'), { ...entry, offers: 19, chaos: null });
+  const found: PoolMod[][] = [];
+  for (let mods = table.next(25); mods; mods = table.next(25)) { found.push(mods); await table.store(mods, entry); }
+  // Two prefixes with 36 suffixes less one, never with a third prefix.
+  assert.equal(found.length, 35);
+  assert.ok(found.every(mods => mods.includes(fire) && mods.includes(cold) && !mods.includes(by('Flask Charges')) && !mods.includes(thorns)));
+  await done();
+});
+test('many offers without a price are no answer: the price before stays, a saved one is searched again', async () => {
+  const { table, clock, path, done } = await setup(() => ({ total: 100, divine: 1 })), pair = [by('Extra Cold'), by('Extra Chaos')] as const, key = pair.map(m => m.key).sort().join('+');
+  await table.set(...pair, { at: clock.now, offers: 3227, chaos: null });
+  const again = new PairTable(path, 'Season', pool, () => clock.now);
+  await again.load();
+  assert.equal(again.get(...pair), undefined);
+  assert.equal(await again.merge({ [key]: { at: clock.now, offers: 3227, chaos: null } }), 0);
+  assert.equal(await again.merge({ [key]: { at: clock.now, offers: 12, chaos: null } }), 1);
   await done();
 });
 test('three valuable modifiers stay fresh when their pair loses value, cheap ones are dropped', async () => {
@@ -703,7 +728,7 @@ test('three valuable modifiers stay fresh when their pair loses value, cheap one
   await table.store(poor, { at: clock.now, offers: 100, chaos: 30 });
   assert.equal(table.triples(25).length, 0);
   clock.now += 13 * HOUR;
-  await fill('Extra Chaos', 'Evasion', 3);
+  await fill('Extra Chaos', 'Evasion', 1.9);
   assert.deepEqual(table.next(25)!.map(m => m.short).sort(), ['Crit Damage', 'Evasion', 'Extra Chaos']);
   // Looked up and cheap now: not searched again, not even when nothing else is due.
   await table.store(rich, { at: clock.now, offers: 100, chaos: 30 });
@@ -734,18 +759,19 @@ test('Heart 27: strong prefixes are searched with every wanted suffix and then d
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 20 });
   await fill('Extra Chaos', 'Extra Lightning', 6); await fill('Extra Lightning', 'Extra Cold', 12); await fill('Extra Chaos', 'Extra Cold', 3);
   const suffixes = pool.filter(m => m.side === 'suffix' && m.tier >= 2).length, value = (slot3: string) => expectedValue(table, [by('Extra Chaos'), by('Cooldown (Suffix)'), by(slot3)], 4, table.settledTriples(25));
-  assert.deepEqual(table.tripleProgress(25), { known: 0, wanted: 2 * suffixes });
+  // Those come first, the others around the three valuable pairs after them.
+  assert.deepEqual(table.tripleProgress(25), { known: 0, wanted: 3 * 36 });
   // The more valuable prefixes are completed first.
   const order: string[][] = [];
   for (let mods = table.next(25); mods; mods = table.next(25)) {
     order.push(mods.map(m => m.short));
     const speed = mods.includes(by('Attack Speed'));
     // One suffix alone known must not win over the others.
-    if (order.length > suffixes) assert.equal(value('Attack Speed'), value('Max Cold Res'));
+    if (order.length > suffixes && order.length <= 2 * suffixes) assert.equal(value('Attack Speed'), value('Max Cold Res'));
     await table.store(mods, { at: clock.now, offers: 100, chaos: 25 * (speed ? 14 : 6) });
   }
-  assert.equal(order.length, 2 * suffixes);
-  assert.ok(order.slice(0, suffixes).every(o => o.includes('Extra Cold')) && order.slice(suffixes).every(o => o.includes('Extra Chaos')));
+  assert.equal(order.length, 3 * 36);
+  assert.ok(order.slice(0, suffixes).every(o => o.includes('Extra Cold')) && order.slice(suffixes, 2 * suffixes).every(o => o.includes('Extra Chaos')));
   // The Cooldown suffix rules out its prefix. Extra Lightning is among three of the other 32 with probability 3/32: 8 divine more with Attack Speed.
   assert.ok(Math.abs(value('Attack Speed') - value('Max Cold Res') - 8 * 25 * 3 / 32) < 1e-6);
   await service.handle({ type: 'options', id: 1, slot: 3, taken: [{ slot: 1, text: 'Gain 8% of Damage as Extra Chaos Damage' }, { slot: 2, text: '3% increased Cooldown Recovery Rate' }],

@@ -35,6 +35,8 @@ One search every 40 seconds, after a first refusal by the trade site every 47 se
 - `server/heart-table.service` to `/etc/systemd/system/`; it keeps its prices in `/var/lib/heart-table`
 - `server/heart.vazzi.de.conf` to nginx, which hands out `GET /v1/table?since=<Unix milliseconds>` and nothing else
 
+It looks up pairs, every third modifier around a pair worth 2 divine or more, and again whatever is valuable or old. When one seller has all of the cheapest offers it loads up to fifty; without a price even then the one before stays.
+
 Changes to the modifiers, the table or the search limits have to be brought there too.
 
 ## Settings and data

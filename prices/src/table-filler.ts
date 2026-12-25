@@ -3,7 +3,7 @@ import { TradeError } from './errors.js';
 import { marketPrice } from './heart.js';
 import type { PairTable } from './heart-table.js';
 import type { RateSource } from './rates.js';
-import type { TradeService } from './trade.js';
+import type { SearchResult, TradeService } from './trade.js';
 
 /** From one search to the next: 540 of the 600 the trade site allows in six hours, and 15 in ten minutes (CLOUDFLARE_SERVER in rate-limit.ts). */
 export const PACE_MS = 40000;
@@ -51,8 +51,9 @@ export class TableFiller {
     const mods = this.table.next(rates.chaosPerDivine, true);
     if (!mods) return 60000;
     const start = this.lastSearch = this.now();
-    const result = await this.trade.search(this.league, mods.map(m => m.filter), signal);
-    await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: marketPrice(result, rates.chaosPer) });
+    // One seller may have all of the cheapest offers: then the next ones too, until there is a price.
+    const price = (result: SearchResult) => marketPrice(result, rates.chaosPer), result = await this.trade.search(this.league, mods.map(m => m.filter), signal, r => price(r) !== undefined);
+    await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: price(result) });
     this.pace = Math.max(paceFor(refused), this.pace * 0.98);
     return Math.max(1000, start + this.pace - this.now());
   }

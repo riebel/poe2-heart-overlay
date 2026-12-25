@@ -10,6 +10,9 @@ const SEARCH_TTL_MS = 20000;
 const LEAGUES_TTL_MS = 30 * 60000, STATS_TTL_MS = 24 * 3600000;
 /** As many offers as one request returns. */
 const OFFERS = 10;
+/** So many requests at most for the offers of one search. */
+const MOST_PAGES = 5;
+export const MOST_OFFERS = OFFERS * MOST_PAGES;
 
 const text = z.string().trim().min(1).max(200);
 const leaguesSchema = z.object({ result: z.array(z.object({ id: text, realm: z.string().optional() })) });
@@ -28,7 +31,8 @@ const offerSchema = z.object({
 
 export type StatFilter = { id: string; min?: number; max?: number };
 type Offer = { price: { amount: number; currency: string }; seller: string | null; item: { explicitMods?: string[] } };
-export type SearchResult = { totalMatches: number; listings: Offer[] };
+/** more: there are further offers that were not loaded. */
+export type SearchResult = { totalMatches: number; listings: Offer[]; more?: boolean };
 
 function parse<T>(schema: z.ZodType<T>, data: unknown): T {
   const result = schema.safeParse(data);
@@ -66,22 +70,28 @@ export class TradeService {
     return stats.result.find(group => group.id === 'desecrated')?.entries ?? [];
   }
 
-  /** Costs one search and one fetch. */
-  search(league: string, stats: StatFilter[], signal?: AbortSignal): Promise<SearchResult> {
+  /** Costs one search and one fetch, or up to MOST_PAGES of them while the offers are not enough. */
+  search(league: string, stats: StatFilter[], signal?: AbortSignal, enough: (result: SearchResult) => boolean = () => true): Promise<SearchResult> {
     return this.cache.get(`search:${league}:${JSON.stringify(stats)}`, SEARCH_TTL_MS, async () => {
       const found = parse(searchSchema, await this.http.request('search', `${API}/search/poe2/${encodeURIComponent(league)}`, heartQuery(stats), signal));
-      const ids = [...new Set(found.result)].slice(0, OFFERS);
-      if (!ids.length) return { totalMatches: found.total, listings: [] };
-      const { result } = parse(fetchSchema, await this.http.request('fetch', `${API}/fetch/${ids.map(encodeURIComponent).join(',')}?query=${encodeURIComponent(found.id)}&realm=poe2`, undefined, signal));
-      const offers = new Map<string, Offer>();
-      for (const raw of result) {
-        const offer = offerSchema.safeParse(raw).data;
-        if (!offer || !ids.includes(offer.id) || offers.has(offer.id) || offer.item.league !== league || (offer.item.id && offer.item.id !== offer.id)) continue;
-        offers.set(offer.id, { price: offer.listing.price, seller: offer.listing.account?.name ?? null, item: { explicitMods: offer.item.explicitMods } });
+      const all = [...new Set(found.result)], answer: SearchResult = { totalMatches: found.total, listings: [], more: all.length > 0 };
+      for (let from = 0; answer.more && from < MOST_OFFERS && (!from || !enough(answer)); from += OFFERS) {
+        answer.listings.push(...await this.offers(league, found.id, all.slice(from, from + OFFERS), signal));
+        answer.more = found.total > from + OFFERS && all.length > from + OFFERS;
       }
-      // In the order of the search, the cheapest first.
-      return { totalMatches: found.total, listings: ids.flatMap(id => offers.get(id) ?? []) };
+      return answer;
     });
+  }
+  /** Up to ten offers, in the order of the search: the cheapest first. */
+  private async offers(league: string, query: string, ids: string[], signal?: AbortSignal): Promise<Offer[]> {
+    const { result } = parse(fetchSchema, await this.http.request('fetch', `${API}/fetch/${ids.map(encodeURIComponent).join(',')}?query=${encodeURIComponent(query)}&realm=poe2`, undefined, signal));
+    const offers = new Map<string, Offer>();
+    for (const raw of result) {
+      const offer = offerSchema.safeParse(raw).data;
+      if (!offer || !ids.includes(offer.id) || offers.has(offer.id) || offer.item.league !== league || (offer.item.id && offer.item.id !== offer.id)) continue;
+      offers.set(offer.id, { price: offer.listing.price, seller: offer.listing.account?.name ?? null, item: { explicitMods: offer.item.explicitMods } });
+    }
+    return ids.flatMap(id => offers.get(id) ?? []);
   }
 
   status() { return this.http.status(); }

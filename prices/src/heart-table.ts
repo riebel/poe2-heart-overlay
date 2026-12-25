@@ -1,12 +1,16 @@
 /** Market prices of modifier pairs, and of three modifiers around the valuable ones, filled slowly in the background so that a reveal costs no search. */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { MIN_OFFERS } from './heart.js';
 import { excluded, type PoolMod } from './heart-pool.js';
+import { MOST_OFFERS } from './trade.js';
 
 const HOUR = 3600000;
 export const entrySchema = z.object({ at: z.number(), offers: z.number(), chaos: z.number().nullable() });
-/** chaos null: fewer than 20 offers, so no market price. */
+/** chaos null: too few offers or sellers, so no market price. */
 type Entry = z.infer<typeof entrySchema>;
+/** Before 25 Dec 2026 null also meant that one seller had the ten cheapest of many offers. That says nothing about the price. */
+const isAnswer = ({ chaos, offers }: Entry) => chaos !== null || offers <= MOST_OFFERS;
 const fileSchema = z.object({ version: z.literal(1), league: z.string(), pairs: z.record(z.string(), entrySchema) });
 
 const keyOf = (mods: PoolMod[]) => mods.map(m => m.key).sort().join('+');
@@ -19,6 +23,8 @@ export const STRONG_DIVINES = 4;
 /** Before every missing pair (1.4 to 1.6), after a valuable price that is long overdue. */
 const MISSING_TRIPLE = 1.8;
 const MISSING_SUFFIX = 1.7;
+/** After those and every missing pair, but before prices that are only a little overdue. */
+const MISSING_AROUND = 1.3;
 /** Valuable pairs move the advice most and are looked up again first. */
 function maxAge(entry: Entry, chaosPerDivine: number, mods: number): number {
   const divines = (entry.chaos ?? 0) / chaosPerDivine;
@@ -46,7 +52,7 @@ export class PairTable {
   async load(): Promise<void> {
     try {
       const file = fileSchema.parse(JSON.parse(await readFile(this.path, 'utf8')));
-      if (file.league === this.league) this.pairs = new Map(Object.entries(file.pairs));
+      if (file.league === this.league) this.pairs = new Map(Object.entries(file.pairs).filter(([, entry]) => isAnswer(entry)));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Price table is unreadable and starts empty:', error instanceof Error ? error.message : error);
     }
@@ -73,7 +79,7 @@ export class PairTable {
   since(at: number): Record<string, Entry> { return Object.fromEntries([...this.pairs].filter(([, entry]) => entry.at > at)); }
   /** The newer price wins. Returns how many were taken over. */
   async merge(entries: Record<string, Entry>): Promise<number> {
-    const newer = Object.entries(entries).filter(([key, entry]) => this.isKey(key) && entry.at <= this.now() + CLOCK_SLACK_MS && entry.at > (this.pairs.get(key)?.at ?? 0));
+    const newer = Object.entries(entries).filter(([key, entry]) => this.isKey(key) && isAnswer(entry) && entry.at <= this.now() + CLOCK_SLACK_MS && entry.at > (this.pairs.get(key)?.at ?? 0));
     for (const [key, entry] of newer) this.pairs.set(key, entry);
     if (newer.length) await this.save();
     return newer.length;
@@ -128,6 +134,22 @@ export class PairTable {
     });
   }
 
+  /**
+   * Every third modifier on top of every valuable pair, for the server: the best option of reveal 4 often depends on one that triples() leaves out.
+   * Not where two of the three have too few offers already: then the three have no market either.
+   */
+  private around(chaosPerDivine: number): PoolMod[][] {
+    const found = new Map<string, PoolMod[]>();
+    for (const [i, a] of this.pool.entries()) for (const b of this.pool.slice(i + 1)) {
+      if ((this.get(a, b)?.chaos ?? 0) < VALUABLE_DIVINES * chaosPerDivine) continue;
+      for (const third of this.pool) {
+        const mods = [a, b, third];
+        if (excluded(third, [a, b]) || (a.side === b.side && b.side === third.side) || [a, b].some(m => (this.get(m, third)?.offers ?? MIN_OFFERS) < MIN_OFFERS)) continue;
+        found.set(keyOf(mods), mods);
+      }
+    }
+    return [...found.values()];
+  }
   /** Known prices of three that are valuable themselves. They stay fresh when their pairs lose value and triples() drops them: reveal 4 still reads them. */
   private valuableTriples(chaosPerDivine: number): PoolMod[][] {
     return [...this.pairs].flatMap(([key, entry]) => {
@@ -139,13 +161,13 @@ export class PairTable {
   /** The next pair or three modifiers to look up, or null while everything is recent. always: then the one closest to its age limit. */
   next(chaosPerDivine: number, always = false): PoolMod[] | null {
     let best: PoolMod[] | null = null, top = 0;
-    const carried = new Set(this.carried(chaosPerDivine).map(keyOf));
-    for (const mods of [...this.wanted, ...this.triples(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)]) {
+    const carried = new Set(this.carried(chaosPerDivine).map(keyOf)), triples = this.triples(chaosPerDivine), first = new Set(triples.map(keyOf));
+    for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)]) {
       const key = keyOf(mods), entry = this.pairs.get(key);
       if ((this.unclear.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.
       const urgency = entry ? (this.now() - entry.at) / maxAge(entry, chaosPerDivine, mods.length)
-        : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : this.rankSuffix(mods, chaosPerDivine) : 1 + (mods[0]!.tier + mods[1]!.tier) / 10;
+        : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : first.has(key) ? this.rankSuffix(mods, chaosPerDivine) : MISSING_AROUND : 1 + (mods[0]!.tier + mods[1]!.tier) / 10;
       if ((always || urgency >= 1) && urgency > top) { best = mods; top = urgency; }
     }
     return best;
@@ -154,7 +176,7 @@ export class PairTable {
   private rankSuffix([a, b]: PoolMod[], chaosPerDivine: number): number {
     return MISSING_SUFFIX + Math.min(0.09, (this.get(a!, b!)?.chaos ?? 0) / chaosPerDivine / 1000);
   }
-  tripleProgress(chaosPerDivine: number) { const all = this.triples(chaosPerDivine); return { known: all.filter(mods => this.getTriple(mods)).length, wanted: all.length }; }
+  tripleProgress(chaosPerDivine: number) { const all = new Map([...this.triples(chaosPerDivine), ...this.around(chaosPerDivine)].map(mods => [keyOf(mods), mods])); return { known: [...all.values()].filter(mods => this.getTriple(mods)).length, wanted: all.size }; }
   progress() { return { known: this.wanted.filter(([a, b]) => this.get(a, b)).length, wanted: this.wanted.length }; }
   /** Share of the wanted pairs with this modifier that have been looked up. */
   coverage(mod: PoolMod): number {
