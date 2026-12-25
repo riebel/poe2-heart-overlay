@@ -128,11 +128,19 @@ export class PairTable {
     });
   }
 
+  /** Known prices of three that are valuable themselves. They stay fresh when their pairs lose value and triples() drops them: reveal 4 still reads them. */
+  private valuableTriples(chaosPerDivine: number): PoolMod[][] {
+    return [...this.pairs].flatMap(([key, entry]) => {
+      if ((entry.chaos ?? 0) < VALUABLE_DIVINES * chaosPerDivine) return [];
+      const mods = key.split('+').flatMap(part => this.pool.find(m => m.key === part) ?? []);
+      return mods.length === 3 ? [mods] : [];
+    });
+  }
   /** The next pair or three modifiers to look up, or null while everything is recent. always: then the one closest to its age limit. */
   next(chaosPerDivine: number, always = false): PoolMod[] | null {
     let best: PoolMod[] | null = null, top = 0;
     const carried = new Set(this.carried(chaosPerDivine).map(keyOf));
-    for (const mods of [...this.wanted, ...this.triples(chaosPerDivine)]) {
+    for (const mods of [...this.wanted, ...this.triples(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)]) {
       const key = keyOf(mods), entry = this.pairs.get(key);
       if ((this.unclear.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.

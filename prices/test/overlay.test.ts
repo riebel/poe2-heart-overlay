@@ -694,6 +694,24 @@ test('valuable pairs are refreshed after hours, cheap ones after days', async ()
   assert.deepEqual(table.next(25)!.map(m => m.short).sort(), ['Extra Chaos', 'Rage on Hit']);
   await done();
 });
+test('three valuable modifiers stay fresh when their pair loses value, cheap ones are dropped', async () => {
+  const { table, fill, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  const rich = [by('Extra Chaos'), by('Evasion'), by('Crit Damage')], poor = [by('Extra Chaos'), by('Evasion'), by('Stun Threshold')];
+  await fill('Extra Chaos', 'Evasion', 3);
+  await table.store(rich, { at: clock.now, offers: 100, chaos: 250 });
+  await table.store(poor, { at: clock.now, offers: 100, chaos: 30 });
+  assert.equal(table.triples(25).length, 0);
+  clock.now += 13 * HOUR;
+  await fill('Extra Chaos', 'Evasion', 3);
+  assert.deepEqual(table.next(25)!.map(m => m.short).sort(), ['Crit Damage', 'Evasion', 'Extra Chaos']);
+  // Looked up and cheap now: not searched again, not even when nothing else is due.
+  await table.store(rich, { at: clock.now, offers: 100, chaos: 30 });
+  assert.equal(table.next(25), null);
+  clock.now += 100 * HOUR;
+  assert.equal(table.next(25, true)!.length, 2);
+  await done();
+});
 test('a damaged price file starts over instead of blocking the overlay', async () => {
   const { path, done } = await setup(() => ({ total: 100, divine: 1 }));
   await writeFile(path, '{"version":1,');
