@@ -220,6 +220,15 @@ internal static class ClickTest
                 Pass(1000);
                 if (_overlay.Shown) _fault = "still shown although the Well is closed";
                 if (step.Which == 4) _overlay.Prices.Say(new Notice());
+                // A trade meanwhile: a click where the button would be, then the key.
+                Game.Trade = true;
+                Click(Middle(Places.Button));
+                Pass(3000);
+                if (_overlay.Shown) _fault = "shown in a trade after a click";
+                _overlay.Press(false);
+                Pass(1000);
+                if (_overlay.Shown) _fault ??= "shown in a trade after the key";
+                Game.Trade = false;
                 // The character walks to the Well first, so it opens some time after the click on it.
                 Click(At(new(2800, 1200)));
                 Pass(step.ApplyMs * 3);

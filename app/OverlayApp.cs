@@ -191,7 +191,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             }
             if (release.Version == _newVersion) return;
             _newVersion = release.Version;
-            if (!asked) _messages.Enqueue(new($"Heart Overlay v{release.Version} is out · right-click the tray icon", 8));
+            if (!asked) _messages.Enqueue(new($"Heart Overlay v{release.Version} is out · right-click the tray icon to update", 8));
             Log(new { type = "update", version = release.Version.ToString() });
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -547,7 +547,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             layout = now;
             var (titles, picture) = (Native.Photo(layout.Titles), Native.Photo(layout.Options));
             _lookAhead = false;
-            // In the middle of a fight the same clicks mean nothing.
+            // Clicks that counted only if this was the Well.
             var asks = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 || OmenDue;
             var timer = Stopwatch.StartNew();
             // At the wrong place half of each option could pass for another one.
@@ -564,7 +564,15 @@ internal sealed partial class OverlayApp : ApplicationContext
             }
             using var first = titles;
             using var second = picture;
-            if (request == _request && _unsure.Any(c => c.Place != _place)) CatchUp(layout.Client);
+            if (request != _request) return;
+            // Other windows show texts like the options too, such as an item in a trade. Without the name of the Well nothing is shown or counted, not even after the key.
+            if (seenAt is null)
+            {
+                Log(new { type = "no-well", trigger });
+                if (open) Leave(); else { _unsure.Clear(); _pricer.Done(); }
+                return;
+            }
+            if (_unsure.Any(c => c.Place != _place)) CatchUp(layout.Client);
             if (request != _request) return;
             var options = await _reader.ReadAsync(picture);
             if (request != _request) return;
@@ -572,10 +580,10 @@ internal sealed partial class OverlayApp : ApplicationContext
             var read = options.Count(o => o.Ok);
             // Options, even if none of them could be read for certain.
             var seen = options.Any(o => o.Likely);
-            // A click on this spot outside the Well, or the empty Well: nothing to show. After a key press the user expects an answer.
+            // The empty Well: nothing to show. After a key press the user expects an answer.
             if (!seen)
             {
-                if (asks) open = seenAt is not null;
+                if (asks) open = true;
                 var (well, waiting) = (open, unproven + (_earlyConfirm ? 1 : 0));
                 if (open && waiting + _over > 0)
                 {

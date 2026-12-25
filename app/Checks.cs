@@ -73,6 +73,8 @@ internal static class Checks
         using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => !o.Likely), "nothing to read");
         foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
             Expect(!catalog.Match(text).Likely, "text of the empty Well");
+        Expect(new[] { "THE WELL OF SOULS", "THE WELL OF", "WELL", "SOULS" }.All(OptionReader.Names), "the name of the Well");
+        Expect(!new[] { "HEART OF THE WELL", "Heart of the Well", "OF THE WELL", "DIAMOND", "" }.Any(OptionReader.Names), "the name of a Heart is not the Well");
         // Optional pictures of the title's place, named open-… or closed-…. Of the whole strip: open-p1-… for the middle.
         var titles = Path.Combine(folder, "well");
         foreach (var file in Directory.Exists(titles) ? Directory.GetFiles(titles, "*.png") : [])
@@ -179,7 +181,7 @@ internal static class Checks
         }
         using var alone = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         alone.Save(Path.ChangeExtension(target, ".notice.png"));
-        foreach (var (name, text) in new[] { ("running", "Heart Overlay v0.20.10 is running"), ("update", "Heart Overlay updating to v0.20.10"), ("updated", "Heart Overlay updated to v0.20.10"), ("version", "Heart Overlay v0.20.10 is out · right-click the tray icon") })
+        foreach (var (name, text) in new[] { ("running", "Heart Overlay v0.20.10 is running"), ("update", "Heart Overlay updating to v0.20.10"), ("updated", "Heart Overlay updated to v0.20.10"), ("version", "Heart Overlay v0.20.10 is out · right-click the tray icon to update") })
         {
             g.Clear(Color.FromArgb(24, 40, 20));
             (overlay, position) = OverlayWindow.RenderMessage(layout, text);

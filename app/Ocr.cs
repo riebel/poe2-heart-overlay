@@ -45,8 +45,10 @@ internal sealed class OptionReader(ModCatalog catalog)
             }
         }
         return null;
-        static bool Names(string text) => string.Concat(text.Where(char.IsLetter)).ToUpperInvariant() is var letters && (letters.Contains("WELL") || letters.Contains("SOULS"));
     }
+    /// <summary>One of the two words is enough, as Windows may drop the other. But a "Heart of the Well", for example in a trade, is not the Well.</summary>
+    public static bool Names(string text) => string.Concat(text.Where(char.IsLetter)).ToUpperInvariant() is var letters
+        && (letters.Contains("SOULS") || (letters.Contains("WELL") && !letters.Contains("HEART") && !letters.Contains("OFTHEWELL")));
 
     /// <summary>Windows reads one picture at a time and fails on a second one meanwhile: two clicks in a row can ask for both.</summary>
     private readonly SemaphoreSlim _one = new(1);
