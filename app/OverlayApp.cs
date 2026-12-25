@@ -50,8 +50,17 @@ internal sealed partial class OverlayApp : ApplicationContext
     /// <summary>What to warn of while no reveal is shown, and the line on the screen for it.</summary>
     private Notice _notice = new();
     private string? _noticeLine;
-    /// <summary>The keys to walk with that were down at the last look at them.</summary>
-    private int _walkKeys;
+    /// <summary>The keys to walk with and those for the game's windows: which were down at the last look at them, and the player's own for the windows.</summary>
+    private int _heldKeys;
+    private int[] _windowKeys = [];
+    /// <summary>Where the Well was seen last, see Layout.</summary>
+    private int _place;
+    /// <summary>Clicks at another place of the Well that wait for the look at where it stands.</summary>
+    private readonly List<(DateTime At, int Place, Point Point)> _unsure = [];
+    /// <summary>After a key or an X of a window at the edge: until the next look the Well may stand elsewhere already.</summary>
+    private DateTime _mayMove;
+    /// <summary>Another program was in front when the look was due.</summary>
+    private bool _lookMissed;
     /// <summary>As far as the user's own clicks have shown it.</summary>
     private bool _wellOpen;
     /// <summary>Time for the window to appear after a click.</summary>
@@ -101,7 +110,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         _countdown.Interval = searching ? SpinMs : 1000;
         _countdown.Enabled = searching || pause is not null;
         // From the clock, so that a new answer does not restart the circle.
-        _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll);
+        _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll, answer.Likely);
     }
 
     public OverlayApp(OptionReader reader, int delayMs, int slot, bool updated)
@@ -304,17 +313,18 @@ internal sealed partial class OverlayApp : ApplicationContext
         var active = Native.GameInFront() is not null;
         // Always asked, so that an Escape from before the options is not taken for a new one.
         if (Native.EscapePressed() && active) { _wellOpen = false; if (_shown || Reading) Leave(); }
-        // Walking away closes the Well. The same letters may be written in the chat, so the title decides: one look for each key pressed or let go.
-        var keys = Native.WalkKeys();
-        if (keys != _walkKeys && active && (_shown || _wellOpen)) _ = LookForWell();
-        _walkKeys = keys;
+        // Walking away closes the Well, a window at the edge moves it. The same letters may be written in the chat, so the title decides: one look for each key pressed, and for one to walk with also when it is let go.
+        int keys = Native.HeldKeys(_windowKeys), changed = keys ^ _heldKeys;
+        if ((changed & (keys | Native.WalkBits)) != 0 && active && (_shown || _wellOpen || Reading)) _ = LookForWell();
+        if ((changed & keys & ~Native.WalkBits) != 0 && active) _mayMove = Clock.Now.AddMilliseconds(WellDelayMs + 100);
+        _heldKeys = keys;
         var ended = _messages.TryPeek(out var first) && (_shown ? first.Greeting : Clock.Now > _messageUntil);
         if (ended) { _messages.Dequeue(); _messageUntil = null; }
         // The next line waits until this one has faded out.
         var message = active && !_shown && !ended && _messages.TryPeek(out var next) ? next : null;
         if (message is not null) _messageUntil ??= Clock.Now.AddSeconds(message.Seconds);
         // The game's window was moved or got another size.
-        if (_shown && _current is { } drawn && Native.GameInFront() is { } place && place != _shownFor!.Client) { _shownFor = new(place); Draw(drawn); }
+        if (_shown && _current is { } drawn && Native.GameInFront() is { } place && place != _shownFor!.Client) { _shownFor = new(place, _place); Draw(drawn); }
         var line = !active || _shown || ended ? null : message?.Text ?? (_wellOpen ? _notice.Line(Clock.Now) : null);
         if (line is not null && line != _noticeLine && Native.GameInFront() is { } client)
             if (message is not null) _window.Message(new(client), line); else _window.Display(new(client), "", [], false, line);
@@ -322,15 +332,31 @@ internal sealed partial class OverlayApp : ApplicationContext
         var visible = active && (_shown || line is not null);
         // Over another program it must be gone at once.
         if (_window.Visible != visible && !(active && _window.EndMessage())) _window.Visible = visible;
-        if (active && !_keys) _ = FollowGameLog();
+        if (active && !_keys)
+        {
+            _ = FollowGameLog();
+            _windowKeys = GameKeys.Find();
+            if (_lookMissed && (_shown || _wellOpen)) _ = LookForWell();
+            _lookMissed = false;
+        }
         HoldKeys(active);
     }
 
     private void OnClick(Point point)
     {
         if (Native.GameInFront() is not { } client || !client.Contains(point)) return;
-        var layout = new Layout(client);
+        // The read of the options has already shown where the Well stands now: what was clicked before comes first.
+        if (_unsure.Any(c => c.Place != _place)) CatchUp(client);
+        var layout = new Layout(client, _place);
         if (_shown || _wellOpen) _busyAt = Clock.Now;
+        // Nothing of the Well here, but something of it at another place: a window at the edge may have moved it without a key. The look tells, and the click counts then.
+        // Right after a key for such a window also what lies on something of the Well at both places: reroll at the left is where Confirm is in the middle.
+        if (layout.ClosesWindow(point)) _mayMove = Clock.Now.AddMilliseconds(WellDelayMs + 100);
+        if ((!layout.Uses(point) || (Clock.Now < _mayMove && (_shown || _wellOpen))) && layout.Others.FirstOrDefault(o => o.Uses(point)) is { } other)
+        {
+            if (_shown || _wellOpen) { _unsure.Add((Clock.Now, _place, new(point.X - client.X, point.Y - client.Y))); _ = LookForWell(); return; }
+            layout = other;
+        }
         if (layout.Button.Contains(point))
         {
             var open = _shown || (Reading && _rereading && (_early < 0 || _session.Pick(_early)));
@@ -354,6 +380,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             }
             Save();
             _request++;
+            _unsure.Clear();
             _confirmedAt = Clock.Now;
             Clear();
             _wellOpen = true;
@@ -376,7 +403,12 @@ internal sealed partial class OverlayApp : ApplicationContext
         }
         if (!_shown)
         {
-            if (_wellOpen) _wellOpen = !layout.Leaves(point);
+            if (_wellOpen)
+            {
+                _wellOpen = !layout.Leaves(point);
+                // It may have been the X of a window at the edge.
+                if (_wellOpen && !layout.Uses(point)) _ = LookForWell();
+            }
             else if (WaitsForWell) _ = LookForWell();
             return;
         }
@@ -404,24 +436,54 @@ internal sealed partial class OverlayApp : ApplicationContext
                 await Clock.Delay(WellDelayMs);
                 // What was read in the meantime may show the Well from before the click.
                 var known = _shown || _wellOpen;
-                if (request != _request || (known ? look > 0 : !WaitsForWell) || Native.GameInFront() is not { } client) return;
-                var layout = new Layout(client);
-                using var title = Native.Photo(layout.Title);
-                var open = await _reader.IsWellAsync(title);
+                if (request != _request || (known || Reading ? look > 0 : !WaitsForWell)) return;
+                if (Native.GameInFront() is not { } client) { _lookMissed = known; return; }
+                var layout = new Layout(client, _place);
+                using var titles = Native.Photo(layout.Titles);
+                var well = await _reader.WellAsync(titles);
                 if (request != _request || (_shown || _wellOpen) != known) return;
-                if (known) { if (!open) Leave(); return; }
-                if (!open) continue;
+                if (known && well is null) { Leave(); return; }
+                if (well is not { } middle) continue;
+                Follow(client, middle);
+                if (known || Reading)
+                {
+                    CatchUp(client);
+                    return;
+                }
                 (_wellOpen, _busyAt) = (true, Clock.Now);
                 Log(new { type = "well-open", look = look + 1 });
-                if (OmenDue) AskOmen(layout);
+                if (OmenDue) AskOmen(new(client, _place));
                 return;
             }
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
     }
+    /// <summary>The place of the Well is known again: the clicks that waited for it count.</summary>
+    private void CatchUp(Rectangle client)
+    {
+        var clicks = _unsure.ToArray();
+        _unsure.Clear();
+        _mayMove = default;
+        foreach (var (_, place, there) in clicks)
+        {
+            Point point = new(there.X + client.X, there.Y + client.Y);
+            if (place != _place || new Layout(client, _place).Uses(point)) OnClick(point);
+            // It stands where it was: the click went beside it.
+            else if (new Layout(client, _place).Leaves(point)) { Leave(); break; }
+        }
+    }
+    /// <summary>The Well was seen: what is shown goes along with it.</summary>
+    private void Follow(Rectangle client, double middle)
+    {
+        var place = Layout.PlaceAt(middle);
+        if (place == _place) return;
+        _place = place;
+        Log(new { type = "well-moved", place });
+        if (_shown && _current is { } drawn) { _shownFor = new(client, place); Draw(drawn); }
+    }
 
     /// <summary>The Well was closed. The Heart is not forgotten: the key for reading shows its options again.</summary>
-    private void Leave() { _request++; _wellOpen = false; _session.Unmark(); Clear(); _pricer.Done(); Log(new { type = "leave", slot = _session.Slot }); }
+    private void Leave() { _request++; _wellOpen = false; _unsure.Clear(); _session.Unmark(); Clear(); _pricer.Done(); Log(new { type = "leave", slot = _session.Slot }); }
 
     private void OnKey(int key)
     {
@@ -429,9 +491,9 @@ internal sealed partial class OverlayApp : ApplicationContext
         if (Native.GameInFront() is not { } client) return;
         if (key == ResetKey) { Reset(); return; }
         // The look for the last click comes within two seconds. One before it could still show the options from before, or none yet.
-        if (Reading && _lookAhead) { Log(new { type = "key-waits" }); return; }
+        if ((Reading && _lookAhead) || _unsure.Any(c => Clock.Now - c.At < TimeSpan.FromMilliseconds(2 * WellDelayMs))) { Log(new { type = "key-waits" }); return; }
         var applied = (int)Math.Clamp((_confirmedAt - Clock.Now).TotalMilliseconds + AppliedMs, 0, AppliedMs);
-        _ = ReadOnce(new(client), applied, "key", Reading && _earlyConfirm ? _early : -1, Reading ? _unproven : 0, Reading ? _early : -1, Reading ? _over : 0);
+        _ = ReadOnce(new(client, _place), applied, "key", Reading && _earlyConfirm ? _early : -1, Reading ? _unproven : 0, Reading ? _early : -1, Reading ? _over : 0);
     }
 
     private void Reset() { _request++; _session.Reset(); Save(); Clear(); _pricer.Done(); Log(new { type = "reset" }); }
@@ -472,6 +534,9 @@ internal sealed partial class OverlayApp : ApplicationContext
         (_readingFor, _early, _earlyConfirm, _unproven, _over, _rereading) = (request, Math.Max(confirmed, early), confirmed >= 0, unproven, over, rereading);
         _lookAhead = trigger != "key";
         _busyAt = Clock.Now;
+        _place = layout.Place;
+        // A click before the key still waits for the place of the Well.
+        if (trigger != "key") _unsure.Clear();
         Clear();
         _pricer.Busy();
         try
@@ -480,21 +545,37 @@ internal sealed partial class OverlayApp : ApplicationContext
             await Clock.Delay(Math.Max(delayMs, 60));
             if (await InFront(request) is not { } now) return;
             layout = now;
-            using var picture = Native.Photo(layout.Options);
+            var (titles, picture) = (Native.Photo(layout.Titles), Native.Photo(layout.Options));
             _lookAhead = false;
             // In the middle of a fight the same clicks mean nothing.
-            using var title = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 || OmenDue ? Native.Photo(layout.Title) : null;
+            var asks = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 || OmenDue;
             var timer = Stopwatch.StartNew();
+            // At the wrong place half of each option could pass for another one.
+            var seenAt = await _reader.WellAsync(titles);
+            for (var again = 0; again < 2 && request == _request && seenAt is { } middle; again++)
+            {
+                Follow(layout.Client, middle);
+                if (_place == layout.Place) break;
+                // A window at the edge has moved the Well: the options from where it stands now.
+                layout = new(layout.Client, _place);
+                titles.Dispose(); picture.Dispose();
+                (titles, picture) = (Native.Photo(layout.Titles), Native.Photo(layout.Options));
+                seenAt = await _reader.WellAsync(titles) ?? seenAt;
+            }
+            using var first = titles;
+            using var second = picture;
+            if (request == _request && _unsure.Any(c => c.Place != _place)) CatchUp(layout.Client);
+            if (request != _request) return;
             var options = await _reader.ReadAsync(picture);
             if (request != _request) return;
+            layout = new(layout.Client, _place);
             var read = options.Count(o => o.Ok);
             // Options, even if none of them could be read for certain.
             var seen = options.Any(o => o.Likely);
             // A click on this spot outside the Well, or the empty Well: nothing to show. After a key press the user expects an answer.
             if (!seen)
             {
-                if (title is not null) open = await _reader.IsWellAsync(title);
-                if (request != _request) return;
+                if (asks) open = seenAt is not null;
                 var (well, waiting) = (open, unproven + (_earlyConfirm ? 1 : 0));
                 if (open && waiting + _over > 0)
                 {
@@ -536,7 +617,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     {
         for (var until = Clock.Now + Forgotten; request == _request && Clock.Now < until; await Clock.Delay(ReturnMs))
         {
-            if (Native.GameInFront() is { } client) return new(client);
+            if (Native.GameInFront() is { } client) return new(client, _place);
             while (request == _request && Clock.Now < until && Native.GameInFront() is null) await Clock.Delay(250);
         }
         return null;

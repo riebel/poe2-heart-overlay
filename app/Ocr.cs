@@ -30,17 +30,22 @@ internal sealed class OptionReader(ModCatalog catalog)
         return options!;
     }
 
-    /// <summary>Whether a picture of the title's place shows the name of the Well.</summary>
-    public async Task<bool> IsWellAsync(Bitmap title)
+    /// <summary>Where the name of the Well stands in a picture of the title's places: its middle as a share of the width. null: nowhere.</summary>
+    public async Task<double?> WellAsync(Bitmap titles)
     {
         // On small screens Windows reads the title only enlarged.
-        foreach (var scale in new[] { 1, 2, 3 })
+        foreach (var scale in titles.Height >= 60 ? (int[])[1, 2] : [1, 2, 3])
         {
-            using var scaled = scale == 1 ? null : new Bitmap(title, title.Width * scale, title.Height * scale);
-            var letters = string.Concat((await RecognizeAsync(scaled ?? title)).Text.Where(char.IsLetter)).ToUpperInvariant();
-            if (letters.Contains("WELL") || letters.Contains("SOULS")) return true;
+            using var scaled = scale == 1 ? null : new Bitmap(titles, titles.Width * scale, titles.Height * scale);
+            foreach (var line in (await RecognizeAsync(scaled ?? titles)).Lines.Where(l => Names(l.Text)))
+            {
+                // Something else may stand in the same line.
+                var words = line.Words.Where(w => Names(w.Text)).DefaultIfEmpty(line.Words[0]).ToArray();
+                return (words.Min(w => w.BoundingRect.Left) + words.Max(w => w.BoundingRect.Right)) / 2 / (scaled ?? titles).Width;
+            }
         }
-        return false;
+        return null;
+        static bool Names(string text) => string.Concat(text.Where(char.IsLetter)).ToUpperInvariant() is var letters && (letters.Contains("WELL") || letters.Contains("SOULS"));
     }
 
     /// <summary>Windows reads one picture at a time and fails on a second one meanwhile: two clicks in a row can ask for both.</summary>

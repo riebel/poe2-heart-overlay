@@ -38,10 +38,15 @@ internal static class Native
     public static bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key) => true;
     public static bool UnregisterHotKey(IntPtr window, int id) => true;
     public static bool EscapePressed() { var pressed = Game.Escape; Game.Escape = false; return pressed; }
-    public static int WalkKeys() => Game.AskWalk();
+    public const int WalkBits = 0xFF;
+    public static int HeldKeys(int[] windows) => Game.AskWalk();
     public static Rectangle? GameInFront() => Game.Away ? null : Game.Client;
-    /// <summary>The picture is what the game shows at this moment.</summary>
-    public static Bitmap Photo(Rectangle area) => new(1, 1) { Tag = Game.Look() };
+    /// <summary>The picture is what the game shows at this moment. At a place where the Well does not stand there are no options.</summary>
+    public static Bitmap Photo(Rectangle area)
+    {
+        var (look, here) = (Game.Look(), new Layout(Game.Client, Game.Place));
+        return new(1, 1) { Tag = area == here.Options || area == here.Titles ? look : look with { Rows = [null, null, null] } };
+    }
 }
 
 internal sealed class OptionReader
@@ -54,7 +59,7 @@ internal sealed class OptionReader
         return [.. seen.Rows.Select((text, i) => text is null ? new ModMatch("", null, "", [], 0) : (Game.Unread >> i & 1) != 0 ? new(text + "?", null, text + "?", [], 0.7) : Certain(text, (Game.Misread >> i & 1) != 0 ? 2 : 52))];
     }
     private static ModMatch Certain(string name, int roll) => new($"{name} {roll}%", name, $"{name} {roll}%", [roll], 1);
-    public async Task<bool> IsWellAsync(Bitmap title) { var seen = (Game.Picture)title.Tag!; await Clock.Delay(30); return seen.Well; }
+    public async Task<double?> WellAsync(Bitmap titles) { var seen = (Game.Picture)titles.Tag!; await Clock.Delay(30); return seen.Well ? Layout.Middle(seen.Place) : null; }
 }
 
 /// <summary>Answers every question for prices a little later and keeps what it was asked.</summary>
@@ -92,13 +97,18 @@ internal sealed class OverlayWindow
     public bool Visible { get; set; }
     /// <summary>Where the last prices were drawn.</summary>
     public static Layout? At;
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false) => (Visible, At) = (true, layout);
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false) => (Visible, At) = (true, layout);
     public void Message(Layout layout, string text) => Visible = true;
     public bool EndMessage() => false;
     public void Hide() => Visible = false;
 }
 
 internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null);
+
+internal static class GameKeys
+{
+    public static int[] Find() => [];
+}
 
 internal static class GameLog
 {

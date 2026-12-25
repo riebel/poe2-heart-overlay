@@ -56,8 +56,8 @@ internal sealed partial class OverlayWindow : Form
 
     /// <summary>frame: false when the tags are no options of the game, as for the omen. pause: a line above the header. An empty header shows that line alone, in the same place.
     /// spin: step of the animation while prices are still being searched, or -1. The frame is dashed until then: it may still move.
-    /// reroll: frames the omen's button.</summary>
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false) => Present(Render(layout, header, tags, frame, pause, spin, reroll));
+    /// reroll: frames the omen's button. likely: dashed, as live prices may still say otherwise.</summary>
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false) => Present(Render(layout, header, tags, frame, pause, spin, reroll, likely));
 
     /// <summary>One line at the bottom of the game, not beside the Well. Its box is as wide as the text, and the icon tells which program it comes from.</summary>
     public void Message(Layout layout, string text)
@@ -134,14 +134,18 @@ internal sealed partial class OverlayWindow : Form
         }
     }
 
-    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false)
+    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false)
     {
         var s = (float)layout.Scale;
         var options = layout.Options;
         var line = (int)(56 * s);
         var headerHeight = pause is null ? line : 2 * line;
-        var position = new Point(options.X, options.Y - headerHeight);
-        var picture = new Bitmap(options.Width + (int)((TagGap + TagWidth + 8) * s), (reroll ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
+        // Left of the options where the right side has no room: far right in a narrow picture.
+        var beside = (int)((TagGap + TagWidth + 8) * s);
+        var mirrored = options.Right + beside > layout.Client.Right;
+        var position = new Point(options.X - (mirrored ? beside : 0), options.Y - headerHeight);
+        var right = mirrored ? Math.Max(options.Right, layout.Reroll.Right) + (int)(8 * s) : options.Right + beside;
+        var picture = new Bitmap(right - position.X, (reroll ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -150,7 +154,7 @@ internal sealed partial class OverlayWindow : Form
         using var clip = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter };
         clip.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
         Color green = Color.FromArgb(92, 224, 120), grey = Color.FromArgb(170, 175, 170), white = Color.FromArgb(235, 235, 235), orange = Color.FromArgb(240, 170, 90), blue = Color.FromArgb(110, 190, 255);
-        var left = options.Width + TagGap * s;
+        var left = mirrored ? 8 * s : options.Width + TagGap * s;
         if (pause is not null)
         {
             Box(new(left, 0, TagWidth * s, 46 * s), Color.FromArgb(225, 44, 32, 16), orange, 2);
@@ -167,7 +171,7 @@ internal sealed partial class OverlayWindow : Form
         {
             var button = layout.Reroll;
             button.Offset(-position.X, -position.Y);
-            Box(button, Color.Transparent, green, 6);
+            Box(button, Color.Transparent, green, 6, likely);
         }
         for (var i = 0; i < tags.Count; i++)
         {

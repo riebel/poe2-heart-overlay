@@ -2,7 +2,7 @@ namespace HeartOverlay;
 
 /// <summary>LockedUntil: no live searches until then (Unix milliseconds), because GGG refuses them or, with Rest, to avoid that. Resumes: this answer is completed by itself afterwards.
 /// Reroll: the omen's button gets the frame, no option does.</summary>
-internal sealed record PriceAnswer(int Id, string Header, Tag[] Tags, bool Final, bool Omen = false, double? LockedUntil = null, bool Resumes = false, bool Reroll = false, bool Rest = false)
+internal sealed record PriceAnswer(int Id, string Header, Tag[] Tags, bool Final, bool Omen = false, double? LockedUntil = null, bool Resumes = false, bool Reroll = false, bool Rest = false, bool Likely = false)
 {
     /// <summary>The line above the header, or null without a pause.</summary>
     public string? Pause(DateTimeOffset now) => Countdown(LockedUntil, now, Rest)

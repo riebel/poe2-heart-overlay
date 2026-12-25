@@ -18,7 +18,7 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 
 ## Reading the screen
 
-One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes or press of `F7`. If another program is in front by then, the read waits until the game is back. While it has to warn that searches are used up, or the word on the omen is still to come after the third choice, it also looks after a click whether the Well is open: up to six times within four seconds, until it is, because the character walks there first. One look when a click means nothing at the Well or a key to walk with (WASD, arrows) is pressed or let go while it counts as open, because walking away closes it. The overlay sends no input to the game.
+One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes or press of `F7`. If another program is in front by then, the read waits until the game is back. One look at the title for each key or click that may open or close a window at the edge, as those move the Well to one of three places (`Layout`); the keys come from the game's `poe2_production_Config.ini` (`GameKeys`). While it has to warn that searches are used up, or the word on the omen is still to come after the third choice, it also looks after a click whether the Well is open: up to six times within four seconds, until it is, because the character walks there first. One look when a click means nothing at the Well or a key to walk with (WASD, arrows) is pressed or let go while it counts as open, because walking away closes it. The overlay sends no input to the game.
 
 ## Connections
 
@@ -70,7 +70,7 @@ Every push to `main` and every pull request runs `.github/workflows/check.yml`: 
 
 `HeartOverlay.exe --places <empty folder>` checks finding the log, changing the files and counting the reveals, `--settings <picture.png>` draws the settings window, `--check <pictures> <result.json>` reads pictures of the options.
 
-The click test plays random sequences of Reveal, choices, Confirm, `F7`, rerolls, Alt+Tab and closing the Well against a made-up game and compares what the overlay believes with what that game did:
+The click test plays random sequences of Reveal, choices, Confirm, `F7`, rerolls, Alt+Tab, closing the Well and windows that move it against a made-up game and compares what the overlay believes with what that game did:
 
 ```powershell
 dotnet run --project tests/clicks -c Release -- 1000 1

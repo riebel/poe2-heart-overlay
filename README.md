@@ -84,7 +84,10 @@ Check the three game settings above. Then press `F7` while the three options are
 Prices come from what other players are asking, not from finished sales. Treat them as a good guide, not a promise.
 
 **Does it play for me?**
-No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. It also reads in the game's log file which area you enter. Your chat is not saved or sent anywhere, and it never asks for your account.
+No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it, open or close a window such as your inventory, or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. It also reads in the game's log file which area you enter, and in its settings file which keys open those windows. Your chat is not saved or sent anywhere, and it never asks for your account.
+
+**Can I close my inventory while revealing?**
+Yes. The Well moves when you open or close your inventory or character window, and the prices move along with it.
 
 **Is it allowed?**
 It is not an official tool, and Grinding Gear Games has not approved it. Use it at your own risk.

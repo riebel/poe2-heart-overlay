@@ -6,7 +6,7 @@ namespace HeartOverlay;
 /// </summary>
 internal static class Game
 {
-    public sealed record Picture(bool Well, string?[] Rows);
+    public sealed record Picture(bool Well, string?[] Rows, int Place);
     /// <summary>The player may move the window.</summary>
     public static Rectangle Client { get; private set; }
     public static void Move(int by) => Client = new(by, by / 2, 3840, 2160);
@@ -16,7 +16,11 @@ internal static class Game
     public static bool Away;
     /// <summary>Escape was pressed since the overlay last asked.</summary>
     public static bool Escape;
-    /// <summary>The keys to walk with that are held down, one bit each.</summary>
+    /// <summary>Where the windows at the edges leave the Well, see Layout.</summary>
+    public static int Place;
+    /// <summary>The key of the inventory, after those to walk with.</summary>
+    public const int WindowKey = 1 << 8;
+    /// <summary>The keys that are held down, one bit each.</summary>
     public static int Walk { get => _walk; set { _walk = value; _pressed |= value; } }
     private static int _walk, _pressed;
     /// <summary>As Windows answers: also keys pressed and let go since the last question.</summary>
@@ -35,7 +39,7 @@ internal static class Game
     private static bool _omen;
     private static int _names;
 
-    public static void Start() { Move(0); (Away, Escape, _walk, _pressed, OcrMs, Unread, Well, Rows, Selected, _applied, _omen, _names) = (false, false, 0, 0, 100, 0, true, null, -1, 0, false, 0); Taken.Clear(); }
+    public static void Start() { Move(0); Place = 0; (Away, Escape, _walk, _pressed, OcrMs, Unread, Well, Rows, Selected, _applied, _omen, _names) = (false, false, 0, 0, 100, 0, true, null, -1, 0, false, 0); Taken.Clear(); }
 
     /// <summary>Confirmed, but the options are still there for a moment.</summary>
     public static bool Applying { get { Settle(); return _applied > 0; } }
@@ -43,7 +47,7 @@ internal static class Game
     private static void Settle() { if (_applied > 0 && Clock.Ms >= _applied) (Rows, Selected, _applied) = (null, -1, 0); }
     private static bool Visible(int row) => Rows is not null && Clock.Ms >= _revealed + FirstRowMs + row * NextRowMs;
     public static bool AllVisible { get { Settle(); return Visible(2); } }
-    public static Picture Look() { Settle(); return new(Well, [.. Enumerable.Range(0, 3).Select(i => Well && Visible(i) ? Rows![i] : null)]); }
+    public static Picture Look() { Settle(); return new(Well, [.. Enumerable.Range(0, 3).Select(i => Well && Visible(i) ? Rows![i] : null)], Place); }
 
     private static void Roll() { Rows = [.. Enumerable.Range(0, 3).Select(_ => $"mod{++_names}")]; (Selected, _revealed) = (-1, Clock.Ms); }
 

@@ -1075,3 +1075,75 @@ test('a valuable Heart: an option is searched with the two modifiers the table p
   assert.deepEqual([last(sent).tags[0]!.title, last(sent).tags[0]!.best, searches.length], ['20 div', true, 3]);
   await done();
 });
+test('one search is enough for a Heart that is reforging material by every price', async () => {
+  // divines: what the live search brings. table: what the table knows of all pairs with the taken modifiers.
+  const run = async ({ divines = 0.6, table: known = 0.6, missing = false, days = 0, limit = 25, unread = false, three = divines, offers = 84 } = {}) => {
+    const { service, table, sent, searches, clock, done } = await setup(shorts => shorts.length === 3 ? { total: offers, divine: three } : { total: 84, divine: divines }, 20, 0, { reforgeUpTo: () => limit });
+    const taken = [by('Exposure'), by('Stun Threshold'), by('Rage on Hit')], options = [by('Extra Chaos'), by('Mana Cost'), by('Minion Revive')];
+    const pairs = taken.flatMap((a, i) => [...taken.slice(i + 1), ...options].map(b => [a, b] as const)).filter(([a, b]) => table.isWanted(a, b));
+    assert.ok(pairs.length >= 3);
+    for (const [i, [a, b]] of pairs.entries()) if (!missing || i) await table.set(a, b, { at: clock.now - days * 24 * HOUR, offers: 100, chaos: known * 25 });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: heart17, options: unread ? [fourth[0]!, fourth[1]!, '???'] : fourth });
+    const { header, tags } = last(sent);
+    await done();
+    return { searches: searches.length, first: searches[0]!.length, header, note: tags.find(t => t.best)?.note };
+  };
+  const cheap = await run();
+  assert.deepEqual([cheap.searches, cheap.first, cheap.header], [1, 3, 'Reveal 4/4 · final price 15c']);
+  assert.match(cheap.note!, /^Reforge/);
+  // The market pays more for these rolls, the table lacks a price or has an old one, or the player lists everything.
+  assert.ok((await run({ divines: 3 })).searches > 1);
+  assert.ok((await run({ missing: true })).searches > 1);
+  assert.ok((await run({ days: 5 })).searches > 1);
+  assert.ok((await run({ limit: 5 })).searches > 1);
+  assert.ok((await run({ unread: true })).searches > 1);
+  // Another limit counts in both directions.
+  assert.equal((await run({ table: 2, divines: 2, limit: 70 })).searches, 1);
+  // Close to the limit a third modifier decides: Lightning + Armour was 1 divine, with Movement Speed 3.
+  const close = await run({ divines: 1, table: 1, three: 3 });
+  assert.ok(close.searches > 1);
+  assert.match(close.header, /final price 3 div/);
+  // The three bring more than the table lets hope.
+  assert.match((await run({ three: 3 })).header, /final price 3 div/);
+  // Hardly anybody sells the three: then two of them are asked for.
+  assert.equal((await run({ offers: 4 })).searches, 2);
+  // Nobody sells rolls like these: the table's price is little too.
+  const alone = await run({ table: 0.6, divines: 0.2 });
+  assert.deepEqual([alone.searches, /^Reforge/.test(alone.note!)], [1, true]);
+});
+test('the reroll is advised from the table while the search still runs', async () => {
+  const run = async ({ live = 0.4, gap = false, omen = true } = {}) => {
+    let locked = false;
+    const { service, table, sent, searches, fill, clock, done } = await setup(() => locked ? new TradeError('RATE_LIMIT_WAIT', 'wait', 60) : { total: 100, divine: live }, 20, 0, { omen: async () => 25, reforgeUpTo: () => 5 });
+    const poor = ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'];
+    const all = [by('Exposure'), by('Stun Threshold'), by('Rage on Hit')], options = [by('Minion Revive'), by('Mana Cost'), by('Culling')];
+    // gap: the first price for one of the options is missing.
+    let skip = gap;
+    for (const [i, a] of all.entries()) for (const b of [...all.slice(i + 1), ...options]) if (table.isWanted(a, b) && !(skip && options.includes(b) && !(skip = false))) await table.set(a, b, { at: clock.now, offers: 100, chaos: 15 });
+    for (const option of ['Extra Chaos', 'Extra Lightning', 'Extra Fire']) await fill(option, 'Rage on Hit', 60);
+    if (omen) { await service.handle({ type: 'omen', id: 1, taken: heart17 }); assert.equal(last(sent).tags[0]!.title, 'Worth it'); }
+    const read = async () => { const before = sent.length; await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: poor }); return sent.slice(before) as Extract<OverlayMessage, { type: 'prices' }>[]; };
+    const paid = searches.length, answers = await read(), cost = searches.length - paid;
+    // The same again with every search refused.
+    locked = true; clock.now += HOUR;
+    const refused = (await read()).at(-1)!;
+    await done();
+    return { answers, first: answers[0]!, end: answers.at(-1)!, refused, cost };
+  };
+  const poor = await run();
+  assert.match(poor.first.header, /^Reroll likely · /);
+  assert.ok(poor.answers.slice(0, -1).every(a => !a.final && a.reroll && a.likely && a.tags.every(t => !t.best)), 'no option is framed on the way');
+  assert.deepEqual([poor.end.header, poor.end.reroll, poor.end.likely], ['Final price 15c · reroll now', true, undefined]);
+  // One search that agrees is enough. Without the omen the same options need more, as they are worth more than the limit for reforging here.
+  assert.equal(poor.cost, 1);
+  // Refused: still only likely.
+  assert.deepEqual([poor.refused.header, poor.refused.reroll, poor.refused.likely, poor.refused.resumes], ['Reroll likely · not all checked live', true, true, true]);
+  // A live price above what the omen brings on average takes it back.
+  const rich = await run({ live: 80 });
+  assert.deepEqual([rich.first.likely, rich.end.reroll, rich.end.tags.filter(t => t.best).length], [true, undefined, 1]);
+  // Without the omen, or with a price missing, nothing is said before the search is through.
+  const without = await run({ omen: false });
+  assert.ok(without.answers.every(a => !a.reroll) && without.cost > 1);
+  const gap = await run({ gap: true });
+  assert.equal(gap.first.reroll, undefined);
+});

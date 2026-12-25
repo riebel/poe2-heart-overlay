@@ -35,6 +35,14 @@ internal static class Checks
         }
         Expect(new Layout(new(0, 0, 5184, 2160)).Leaves(new(300, 1000)) && new Layout(new(0, 0, 7680, 2160)).Leaves(new(1400, 1000)) && !new Layout(new(0, 0, 7680, 2160)).Leaves(new(600, 1000)), "the world beside the Well, but not a black bar");
 
+        // Measured on 25 Dec 2026: without a window at the edge, or with one at each side, the Well stands in the middle; with the character's window alone at the right.
+        Layout middlePlace = new(new(0, 0, 3840, 2160), 1), rightPlace = new(new(0, 0, 3840, 2160), 2);
+        Expect(middlePlace.Button.Contains(1920, 1520) && middlePlace.Title.Contains(1920, 444) && rightPlace.Button.Contains(2583, 1520) && rightPlace.RowAt(new(2583, 1070)) == 0, "the Well at the other places");
+        Expect(new[] { layout, middlePlace, rightPlace }.All(l => l.Titles == layout.Titles && Layout.PlaceAt(Layout.Middle(l.Place)) == l.Place && l.Uses(new(l.Title.X + 178, 1520)) && !l.Others.Any(o => o.Uses(new(l.Title.X + 178, 1520)))), "one strip for all titles, and which place one belongs to");
+        Expect(rightPlace.Leaves(new(3500, 1000)) && !rightPlace.Leaves(new(700, 1000)) && !middlePlace.Leaves(new(700, 1000)) && middlePlace.Leaves(new(2158, 444)), "closing the Well at the other places");
+        Expect(!layout.Leaves(new(1256, 132)) && !layout.Leaves(new(3767, 132)) && !rightPlace.Leaves(new(3767, 132)), "the X of a window at the edge does not close the Well");
+        Expect(GameKeys.Read(["[ACTION_KEYS]", "open_inventory_panel=66", "open_character_panel=67 2", "chat=13", "close_panels=32", "open_social_panel=0", "open_skill_panel=2", "name=open_inventory_panel=1"]).SequenceEqual([66, 67, 32]) && GameKeys.Read([]).SequenceEqual([0x49, 0x43]), "the player's keys from the game's settings");
+
         Expect(layout.Leaves(new(1495, 444)) && layout.Leaves(new(300, 1000)) && layout.Leaves(new(2100, 1000)), "closing the Well");
         Expect(!layout.Leaves(new(1255, 1520)) && !layout.Leaves(new(1260, 1070)) && !layout.Leaves(new(3000, 1500)) && !layout.Leaves(new(-500, 1000)), "clicks that do not close the Well");
 
@@ -65,12 +73,14 @@ internal static class Checks
         using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => !o.Likely), "nothing to read");
         foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
             Expect(!catalog.Match(text).Likely, "text of the empty Well");
-        // Optional pictures of the title's place, named open-… or closed-….
+        // Optional pictures of the title's place, named open-… or closed-…. Of the whole strip: open-p1-… for the middle.
         var titles = Path.Combine(folder, "well");
         foreach (var file in Directory.Exists(titles) ? Directory.GetFiles(titles, "*.png") : [])
         {
             using var title = new Bitmap(file);
-            Expect(Task.Run(() => reader.IsWellAsync(title)).Result == Path.GetFileName(file).StartsWith("open"), $"title of the Well: {Path.GetFileName(file)}");
+            var (name, well) = (Path.GetFileName(file), Task.Run(() => reader.WellAsync(title)).Result);
+            Expect(well is not null == name.StartsWith("open"), $"title of the Well: {name}");
+            if (name.StartsWith("open-p") && well is { } middle) Expect(Layout.PlaceAt(middle) == name[6] - '0', $"place of the Well: {name}, at {middle:0.00}");
         }
         var files = Directory.GetFiles(folder, "*.png").Order().Select(file =>
         {
@@ -179,6 +189,11 @@ internal static class Checks
         using (overlay) g.DrawImage(overlay, position);
         using var reroll = screen.Clone(new(597, 376, 1794, 1371), screen.PixelFormat);
         reroll.Save(Path.ChangeExtension(target, ".reroll.png"));
+        g.Clear(Color.Black);
+        (overlay, position) = OverlayWindow.Render(layout, "Reroll likely · searching live 1/3", [new("20c", "even without this mod", false), new("20c", "even without this mod", false), new("1 div", "with Extra Lightning · 2 h old", false)], spin: 3, reroll: true, likely: true);
+        using (overlay) g.DrawImage(overlay, position);
+        using var likely = screen.Clone(new(597, 376, 1794, 1371), screen.PixelFormat);
+        likely.Save(Path.ChangeExtension(target, ".likely.png"));
         return 0;
     }
 
