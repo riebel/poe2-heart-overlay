@@ -14,7 +14,9 @@ import { buildPool } from './heart-pool.js';
 import { PairTable } from './heart-table.js';
 import { NinjaRates } from './rates.js';
 import { paceFor, TableFiller } from './table-filler.js';
+import { HelperDesk, isHelper, MAX_HELPER_BYTES } from './table-helper.js';
 import { MAX_REPORT_BYTES, reportSchema, TableRequests } from './table-requests.js';
+import { TableWork } from './table-work.js';
 
 const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-table'));
 const port = Number(process.env.HEART_TABLE_PORT ?? 8377);
@@ -42,10 +44,10 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** null: too long. */
-async function bodyOf(request: IncomingMessage): Promise<string | null> {
+async function bodyOf(request: IncomingMessage, most: number): Promise<string | null> {
   const parts: Buffer[] = [];
   let size = 0;
-  for await (const part of request) { if ((size += part.length) > MAX_REPORT_BYTES) return null; parts.push(part); }
+  for await (const part of request) { if ((size += part.length) > most) return null; parts.push(part); }
   return Buffer.concat(parts).toString('utf8');
 }
 
@@ -53,7 +55,9 @@ try {
   const { league, entries } = await patiently(async () => ({ league: await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) }));
   const table = new PairTable(join(stateDir, 'poe2-heart-prices.json'), league, buildPool(entries).pool);
   await table.load();
-  const ninja = new NinjaRates(), requests = new TableRequests(table), filler = new TableFiller(trade, () => ninja.get(league), table, league, undefined, requests);
+  const ninja = new NinjaRates(), rates = () => ninja.get(league), requests = new TableRequests(table), work = new TableWork(table, requests), filler = new TableFiller(trade, rates, work, league);
+  // Without this file nobody but the server fills the table.
+  const helperKey = (await readFile(join(stateDir, 'helper-key'), 'utf8').catch(() => '')).trim(), desk = new HelperDesk(work, table, requests, league, rates);
   // Combinations to check once, put there by hand: a list of three keys each.
   const sample = await readFile(join(stateDir, 'sample.json'), 'utf8').then(text => JSON.parse(text) as string[][], () => []);
   const isNew = (set: string[]) => !table.getTriple(set.flatMap(key => table.pool.find(m => m.key === key) ?? []));
@@ -61,7 +65,7 @@ try {
 
   /** What players miss. Answers the same whether anything was taken: nobody learns the queue from it. */
   const take = async (request: IncomingMessage): Promise<number> => {
-    const body = await bodyOf(request);
+    const body = await bodyOf(request, MAX_REPORT_BYTES);
     if (body === null) return 413;
     let report;
     try { report = reportSchema.parse(JSON.parse(body)); } catch { return 400; }
@@ -70,10 +74,16 @@ try {
     return 202;
   };
 
+  const help = async (request: IncomingMessage): Promise<{ status: number; body: unknown }> => {
+    const body = await bodyOf(request, MAX_HELPER_BYTES);
+    return body === null ? { status: 413, body: {} } : desk.answer(body);
+  };
+
   const server = createServer((request, response) => {
     const reply = (status: number, body: unknown) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
     const url = new URL(request.url ?? '/', 'http://localhost'), since = Number(url.searchParams.get('since') ?? 0);
     if (request.method === 'POST' && url.pathname === '/wanted') { take(request).then(status => reply(status, {}), () => reply(400, {})); return; }
+    if (request.method === 'POST' && url.pathname === '/helper' && isHelper(request.headers.authorization, helperKey)) { help(request).then(({ status, body }) => reply(status, body), () => reply(400, {})); return; }
     request.resume();
     if (request.method !== 'GET' || url.pathname !== '/table') return reply(404, { error: 'not found' });
     reply(200, { league, entries: table.since(Number.isFinite(since) ? since : 0) });
@@ -85,7 +95,7 @@ try {
   while (!stop.signal.aborted) {
     const wait = await filler.step(stop.signal);
     if (stop.signal.aborted) break;
-    const progress = await filler.progress();
+    const progress = work.progress((await rates())?.chaosPerDivine) + (desk.taken ? ` · ${desk.taken} from the helper` : '');
     if (progress !== shown) console.log(shown = progress);
     await delay(Math.max(1000, wait), undefined, { signal: stop.signal }).catch(() => {});
     if (Date.now() - checked < LEAGUE_CHECK_MS || stop.signal.aborted) continue;

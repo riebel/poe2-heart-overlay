@@ -39,6 +39,8 @@ export class PairTable {
   private pairs = new Map<string, Entry>();
   /** Lookups that could not tell the price, and until when they rest. */
   private readonly unclear = new Map<string, number>();
+  /** Being searched right now by this program or the helper, and until when nobody else takes them. */
+  private readonly reserved = new Map<string, number>();
   private saving: Promise<void> = Promise.resolve();
   /** Pairs worth a search: a tier 3 modifier with anything, tier 2 with tier 2. */
   private readonly wanted: [PoolMod, PoolMod][] = [];
@@ -62,10 +64,14 @@ export class PairTable {
   /** chaos undefined: the lookup could not tell. What was known stays, and the next try waits for an hour. */
   async store(mods: PoolMod[], { chaos, ...entry }: Omit<Entry, 'chaos'> & { chaos: number | null | undefined }): Promise<void> {
     const key = keyOf(mods);
+    this.reserved.delete(key);
     if (chaos === undefined) { this.unclear.set(key, this.now() + HOUR); return; }
     this.pairs.set(key, { ...entry, chaos });
     await this.save();
   }
+  reserve(mods: PoolMod[], ms: number): void { this.reserved.set(keyOf(mods), this.now() + ms); }
+  free(mods: PoolMod[]): void { this.reserved.delete(keyOf(mods)); }
+  isReserved(mods: PoolMod[]): boolean { return (this.reserved.get(keyOf(mods)) ?? 0) > this.now(); }
   private save(): Promise<void> {
     const task = this.saving.then(async () => {
       await writeFile(`${this.path}.tmp`, JSON.stringify({ version: 1, league: this.league, pairs: Object.fromEntries(this.pairs) }));
@@ -181,7 +187,7 @@ export class PairTable {
     const carried = new Set(this.carried(chaosPerDivine).map(keyOf)), triples = this.triples(chaosPerDivine), first = new Set(triples.map(keyOf));
     for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.valuableTriples(chaosPerDivine)]) {
       const key = keyOf(mods), entry = this.pairs.get(key);
-      if ((this.unclear.get(key) ?? 0) > this.now()) continue;
+      if ((this.unclear.get(key) ?? 0) > this.now() || (this.reserved.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.
       const urgency = entry ? (this.now() - entry.at) / maxAge(entry, chaosPerDivine, mods.length)
         : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : first.has(key) ? this.rankSuffix(mods, chaosPerDivine) : MISSING_AROUND : 1 + (mods[0]!.tier + mods[1]!.tier) / 10;

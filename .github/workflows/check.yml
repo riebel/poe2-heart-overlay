@@ -26,6 +26,8 @@ jobs:
           npm run build
       - name: Overlay compiles
         run: dotnet build app/HeartOverlay.csproj -c Release -p:EnableWindowsTargeting=true --nologo
+      - name: Helper compiles
+        run: dotnet build helper/HeartHelper.csproj -c Release -p:EnableWindowsTargeting=true --nologo
   clicks:
     runs-on: windows-2025
     timeout-minutes: 10

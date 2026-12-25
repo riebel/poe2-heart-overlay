@@ -23,7 +23,7 @@ export class TableRequests {
   constructor(private readonly table: PairTable, private readonly now = Date.now) {}
   get size(): number { return this.waiting.size; }
 
-  /** Returns how many were taken. Whatever cannot be a Heart, has a recent price or too few offers already is left out. */
+  /** sender: a player's address. Without one it comes from the operator's own lists: no limits, but players go first. Returns how many were taken. Whatever cannot be a Heart, has a recent price or too few offers already is left out. */
   add(sets: string[][], chaosPerDivine: number, sender?: string): number {
     if (this.now() - this.day >= DAY_MS) { this.day = this.now(); this.senders.clear(); }
     let taken = 0;
@@ -33,8 +33,8 @@ export class TableRequests {
       const mods = [...new Set(set)].flatMap(key => this.table.pool.find(m => m.key === key) ?? []);
       if (!isPartOfHeart(mods) || !this.table.needs(mods, chaosPerDivine) || this.rare(mods)) continue;
       const key = mods.map(m => m.key).sort().join('+'), known = this.waiting.get(key);
-      if (known) known.asked++;
-      else if (this.waiting.size < MOST_WAITING || sender === undefined) this.waiting.set(key, { mods, asked: 1 });
+      if (known) known.asked += sender === undefined ? 0 : 1;
+      else if (this.waiting.size < MOST_WAITING || sender === undefined) this.waiting.set(key, { mods, asked: sender === undefined ? 0 : 1 });
       else continue;
       if (sender !== undefined) this.senders.set(sender, sent + 1);
       taken++;
@@ -48,7 +48,7 @@ export class TableRequests {
   /** The one asked for most often, the oldest first. */
   next(chaosPerDivine: number): PoolMod[] | null {
     for (const [key, { mods }] of this.waiting) if (!this.table.needs(mods, chaosPerDivine)) this.waiting.delete(key);
-    return [...this.waiting.values()].reduce<{ mods: PoolMod[]; asked: number } | null>((top, one) => one.asked > (top?.asked ?? 0) ? one : top, null)?.mods ?? null;
+    return [...this.waiting.values()].filter(one => !this.table.isReserved(one.mods)).reduce<{ mods: PoolMod[]; asked: number } | null>((top, one) => one.asked > (top?.asked ?? -1) ? one : top, null)?.mods ?? null;
   }
   done(mods: PoolMod[]): void { this.waiting.delete(mods.map(m => m.key).sort().join('+')); }
 }

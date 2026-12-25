@@ -1,16 +1,15 @@
-/** Searches the prices of the table one after the other, around the clock. Only the server does this (table-server.ts), the overlay never. */
+/** Searches the prices of the table one after the other. Only the server (table-server.ts) and its helper (helper.ts) do this, the overlay never. */
 import { TradeError } from './errors.js';
 import { marketPrice } from './heart.js';
-import type { PairTable } from './heart-table.js';
-import type { RateSource } from './rates.js';
-import { REQUEST_SHARE, type TableRequests } from './table-requests.js';
+import type { Rates, RateSource } from './rates.js';
+import type { Job, Work } from './table-work.js';
 import type { SearchResult, TradeService } from './trade.js';
 
 /** From one search to the next: 540 of the 600 the trade site allows in six hours, and 15 in ten minutes (CLOUDFLARE_SERVER in rate-limit.ts). */
 export const PACE_MS = 40000;
 /** For good after the first refusal: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE). */
 export const CAREFUL_PACE_MS = 47000;
-export const paceFor = (refused: boolean) => refused ? CAREFUL_PACE_MS : PACE_MS;
+export const paceFor = (refused: boolean): number => refused ? CAREFUL_PACE_MS : PACE_MS;
 /** A lock doubles the pause between two searches, up to this. */
 const MAX_PACE_MS = 5 * 60000;
 /** After a server or network error. */
@@ -20,12 +19,10 @@ const LONG_WINDOW_SHARE = 0.95, LONG_WINDOW_MS = 3600000;
 const PROBE_MS = 20 * 60000;
 
 export class TableFiller {
-  private pace = PACE_MS;
+  private pace: number;
   private lastSearch = 0;
-  /** Searches since the last one a player asked for. */
-  private own = 0;
-  constructor(private readonly trade: Pick<TradeService, 'search' | 'status'>, private readonly rates: RateSource, private readonly table: PairTable, private readonly league: string,
-    private readonly now = Date.now, private readonly requests?: TableRequests) {}
+  constructor(private readonly trade: Pick<TradeService, 'search' | 'status'>, private readonly rates: RateSource, private readonly work: Work, private readonly league: string,
+    private readonly now = Date.now, private readonly least = paceFor) { this.pace = least(false); }
 
   /** One search. Returns how long to wait before the next one. */
   async step(signal?: AbortSignal): Promise<number> {
@@ -51,24 +48,22 @@ export class TableFiller {
     if (crowded && this.now() - this.lastSearch < PROBE_MS) return 60000;
     const rates = await this.rates();
     if (!rates) return 60000;
-    // What players miss goes in between, and first while nothing of the table is due.
-    const due = this.table.next(rates.chaosPerDivine), asked = !due || this.own >= REQUEST_SHARE - 1 ? this.requests?.next(rates.chaosPerDivine) : null;
-    const mods = asked ?? due ?? this.table.next(rates.chaosPerDivine, true);
-    if (!mods) return 60000;
-    const start = this.lastSearch = this.now();
-    // Before the search: one that fails every time must not come back at once and hold up the table.
-    this.own = asked ? 0 : this.own + 1;
-    this.requests?.done(mods);
-    // One seller may have all of the cheapest offers: then the next ones too, until there is a price.
-    const price = (result: SearchResult) => marketPrice(result, rates.chaosPer), result = await this.trade.search(this.league, mods.map(m => m.filter), signal, r => price(r) !== undefined);
-    await this.table.store(mods, { at: this.now(), offers: result.totalMatches, chaos: price(result) });
-    this.pace = Math.max(paceFor(refused), this.pace * 0.98);
-    return Math.max(1000, start + this.pace - this.now());
+    const job = await this.work.next(rates.chaosPerDivine);
+    if (!job) return 60000;
+    try { return await this.search(job, rates, refused, signal); }
+    catch (error) {
+      // Stopped, or no room for a search: not the fault of this combination.
+      await this.work.failed(job, !!signal?.aborted || (error instanceof TradeError && error.code === 'RATE_LIMIT_WAIT'));
+      throw error;
+    }
   }
 
-  /** For the server's log. */
-  async progress(): Promise<string> {
-    const { known, wanted } = this.table.progress(), rates = await this.rates(), three = rates && this.table.tripleProgress(rates.chaosPerDivine);
-    return `Price table ${known}/${wanted}${three?.wanted ? ` · three mods ${three.known}/${three.wanted}` : ''}${this.requests?.size ? ` · asked for ${this.requests.size}` : ''}`;
+  private async search(job: Job, rates: Rates, refused: boolean, signal?: AbortSignal): Promise<number> {
+    const start = this.lastSearch = this.now();
+    // One seller may have all of the cheapest offers: then the next ones too, until there is a price.
+    const price = (result: SearchResult) => marketPrice(result, rates.chaosPer), result = await this.trade.search(this.league, job.filters, signal, r => price(r) !== undefined);
+    await this.work.done(job, { at: this.now(), offers: result.totalMatches, chaos: price(result) });
+    this.pace = Math.max(this.least(refused), this.pace * 0.98);
+    return Math.max(1000, start + this.pace - this.now());
   }
 }

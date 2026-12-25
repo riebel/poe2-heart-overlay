@@ -12,6 +12,7 @@ import { money, OverlayService, type Market, type OverlayMessage, type Tag } fro
 import { parseRates } from '../src/rates.js';
 import { CAREFUL_PACE_MS, PACE_MS, TableFiller } from '../src/table-filler.js';
 import { reportSchema, TableRequests } from '../src/table-requests.js';
+import { TableWork } from '../src/table-work.js';
 import { CLOUDFLARE, CLOUDFLARE_SERVER } from '../src/rate-limit.js';
 
 const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
@@ -551,16 +552,16 @@ test('an older answer never overwrites a newer reveal', async () => {
   await done();
 });
 /** Filling the table, which only the server does. */
-const onServer = ({ service, table, clock }: Awaited<ReturnType<typeof setup>>) => new TableFiller((service as any).service, async () => rates, table, 'Season', () => clock.now);
+const onServer = ({ service, table, clock }: Awaited<ReturnType<typeof setup>>) => new TableFiller((service as any).service, async () => rates, new TableWork(table), 'Season', () => clock.now);
 test('the server fills the most promising pairs first', async () => {
   const all = await setup(() => ({ total: 100, divine: 3 })), { table, searches, clock, path, done } = all, server = onServer(all);
-  assert.match(await server.progress(), /^Price table 0\/\d+$/);
+  assert.match(new TableWork(table).progress(25), /^Price table 0\/\d+$/);
   assert.equal(await server.step(), PACE_MS);
   const known = JSON.parse(await readFile(path, 'utf8'));
   assert.deepEqual(Object.values(known.pairs), [{ at: clock.now, offers: 100, chaos: 75 }]);
   await server.step();
   assert.equal(searches.length, 2);
-  assert.match(await server.progress(), /^Price table 2\/\d+/);
+  assert.match(new TableWork(table).progress(25), /^Price table 2\/\d+/);
   // Another process sees the same file; a new league starts empty.
   const same = new PairTable(path, 'Season', pool, () => clock.now), next = new PairTable(path, 'Next', pool, () => clock.now);
   await same.load(); await next.load();
@@ -959,7 +960,7 @@ test('with one search left in the six hours the server still probes', async () =
   const { table, clock, searches, done } = await setup(() => ({ total: 100, divine: 1 }));
   const crowded = { requestsLeft: { search: 1, fetch: 40 }, groups: { search: 'p' }, policies: { p: [{ limit: 600, count: 596, periodMs: 6 * HOUR, resetAt: clock.now + HOUR }] } };
   let status: any = crowded;
-  const filler = new TableFiller({ status: async () => status, search: async () => { searches.push([]); return { totalMatches: 0, listings: [] }; } } as any, async () => rates, table, 'Season', () => clock.now);
+  const filler = new TableFiller({ status: async () => status, search: async () => { searches.push([]); return { totalMatches: 0, listings: [] }; } } as any, async () => rates, new TableWork(table), 'Season', () => clock.now);
   await filler.step(); await filler.step();
   assert.equal(searches.length, 1);
   clock.now += 21 * 60000;
@@ -1385,7 +1386,7 @@ test('what players miss: only three modifiers of a Heart without a recent price,
 });
 test('the server searches what players miss in between, and more of it only when nothing is due', async () => {
   const all = await setup(() => ({ total: 100, divine: 0.4 })), { table, clock, searches, done } = all;
-  const requests = new TableRequests(table, () => clock.now), filler = new TableFiller((all.service as any).service, async () => rates, table, 'Season', () => clock.now, requests);
+  const requests = new TableRequests(table, () => clock.now), filler = new TableFiller((all.service as any).service, async () => rates, new TableWork(table, requests), 'Season', () => clock.now);
   const sets = ['Extra Fire', 'Extra Cold', 'Extra Chaos'].flatMap(a => ['Life Recoup', 'Stun Threshold'].map(b => [by('Exposure').key, by(a).key, by(b).key]));
   requests.add(sets, 25);
   for (let i = 0; i < 15; i++) { await filler.step(); clock.now += PACE_MS; }
@@ -1462,7 +1463,7 @@ test('a refusal costs no share of the searches, and one inconclusive answer is n
 test('a request that fails every time neither comes back at once nor holds up the table', async () => {
   let fail = false;
   const all = await setup(shorts => fail && shorts.length === 3 ? new TradeError('BAD_REQUEST', 'no') : { total: 100, divine: 0.4 }), { table, clock, searches, done } = all;
-  const requests = new TableRequests(table, () => clock.now), filler = new TableFiller((all.service as any).service, async () => rates, table, 'Season', () => clock.now, requests), quiet = console.error;
+  const requests = new TableRequests(table, () => clock.now), filler = new TableFiller((all.service as any).service, async () => rates, new TableWork(table, requests), 'Season', () => clock.now), quiet = console.error;
   requests.add([[by('Exposure').key, by('Extra Fire').key, by('Life Recoup').key]], 25);
   fail = true; console.error = () => {};
   try { for (let i = 0; i < 12; i++) { await filler.step(); clock.now += PACE_MS; } } finally { console.error = quiet; }

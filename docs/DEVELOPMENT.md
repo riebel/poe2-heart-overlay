@@ -12,6 +12,7 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 
 - `app/`: the overlay (C#, Windows Forms)
 - `prices/`: prices and advice (TypeScript), started by the overlay. Tests: `npm test`
+- `helper/`: the helper of the price table server (C#), only for its operator, see below
 - `server/`: service and web server configuration for the price table (`prices/src/table-server.ts`)
 - `prices/sim/`: the measuring stand for the price logic, see below
 - `tests/clicks/`: the click test, see below
@@ -38,9 +39,26 @@ One search every 40 seconds, after a first refusal by the trade site every 47 se
 
 It looks up pairs, every third modifier around a pair worth 2 divine or more, and again whatever is valuable or old. When one seller has all of the cheapest offers it loads up to fifty; without a price even then the one before stays.
 
-What players miss (`prices/src/table-requests.ts`) is searched in between, at most every fifth search while prices of the table are due. Nobody can send a price: the server searches each combination itself. It takes 40 combinations per address and day, keeps at most 200 waiting, and forgets addresses after a day. An optional `sample.json` in its data folder, a list of three modifier keys each, is searched once in the same way.
+What players miss (`prices/src/table-requests.ts`) is searched in between, at most every fifth search while prices of the table are due. No player can send a price: the server searches each combination itself. It takes 40 combinations per address and day, keeps at most 200 waiting, and forgets addresses after a day. An optional `sample.json` in its data folder, a list of three modifier keys each, is searched once in the same way.
 
 Changes to the modifiers, the table or the search limits have to be brought there too.
+
+### Helper
+
+A second computer of the operator can search part of the table with its own quota while no Path of Exile runs on it. `./build-helper.ps1` builds `release/HeartHelper`; it is not part of the releases. `HeartHelper.exe` is an icon next to the clock (double-click: pause) that starts `prices/src/helper.ts` ten minutes after the game has ended and stops it within a second or two when the game starts.
+
+- The server hands out every combination, to itself too, and reserves it for five minutes (`prices/src/table-work.ts`), so nothing is searched twice. A stopped helper gives its combination back.
+- One search every 75 seconds: five of the thirteen searches in ten minutes stay free for a game started all of a sudden. The overlay knows nothing about the helper and does not count its searches.
+- It waits until ten minutes after the last search of the overlay and of the programs named in `others`.
+- It names every three modifiers of the finished Hearts in the overlay's log; the server queues those without a price, behind what players ask for.
+
+`POST /v1/helper` works only with the key in `helper-key` in the server's data folder; without that file it does not exist. The same key goes into `data/helper.json` next to `HeartHelper.exe`:
+
+```json
+{ "key": "…", "overlay": "C:\\…\\HeartOverlay\\userdata", "others": ["C:\\…\\rate-state.json"] }
+```
+
+To try it out without the game: `HeartHelper.exe --try <name of a program> <seconds to wait after it has ended>`.
 
 ## Settings and data
 
