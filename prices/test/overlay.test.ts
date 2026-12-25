@@ -70,7 +70,7 @@ test('the value before the last reveal counts what the taken modifiers can still
 });
 test('the chances of a Heart are those of the options that are taken', async () => {
   const { table, fill, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
-  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) await table.set(a, b, { at: clock.now, offers: 100, chaos: 5 + (a.tier * 7 + b.tier * 11 + a.short.length * b.short.length) % 60 });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 5 + (a.tier * 7 + b.tier * 11 + a.short.length * b.short.length) % 60 });
   await fill('Extra Chaos', 'Rage on Hit', 10); await fill('Rage on Hit', 'Extra Lightning', 12);
   // Two reveals to come, played many times by the same rule.
   const start = [by('Extra Chaos'), by('Max Cold Res')], goals = [30, 60, 250], worth = (mods: PoolMod[]) => expectedValue(table, mods, mods.length + 1);
@@ -96,7 +96,7 @@ test('the chances of a Heart are those of the options that are taken', async () 
 test('all three options show their chance for the same amount, high enough to tell good ones apart', async () => {
   const goal = async (own: number, best: number) => {
     const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }));
-    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) await table.set(a, b, { at: clock.now, offers: 100, chaos: own * 25 });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: own * 25 });
     await fill('Rage on Hit', 'Extra Lightning', best);
     await service.handle({ type: 'options', id: 1, slot: 2, taken: heart17.slice(0, 1), options: ['Minions have 3% to all Elemental Resistances', 'Gain 1 Rage on Melee Hit', '10% reduced Slowing Potency of Debuffs on You'] });
     await done();
@@ -704,6 +704,29 @@ test('Heart 28: both suffixes of a valuable Heart are checked, the better one se
   // A cheap Heart, or no search left: one look is enough.
   assert.deepEqual((await run(3)).three, ['Max Lightning Res']);
   assert.deepEqual([(await run(13, 0)).three, (await run(13, 0)).header], [['Max Lightning Res'], 'Reveal 4/4 · final price 13 div']);
+});
+test('a Heart that is worth most as it is gets advice from offers like it', async () => {
+  const run = async (own: number | null, base = 1, left = 20) => {
+    const all = await setup((shorts, stats) => shorts.includes('Extra Chaos') && shorts.includes('Crit Damage') && stats.length === 2 ? { total: own === null ? 3 : 300, divine: own ?? 0 } : { total: 200, divine: 0.7 }, left);
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (all.table as any).pairs.set([a.key, b.key].sort().join('+'), { at: all.clock.now, offers: 100, chaos: 10 });
+    await all.fill('Extra Chaos', 'Crit Damage', base); await all.fill('Extra Chaos', 'Spell Crit', 0.98);
+    for (const option of ['Phys Recoup', 'Minion Revive', 'Mana Regen (Moving)']) await all.fill('Extra Chaos', option, 0.98);
+    // 25 Dec 2026, 04:23: this Heart got neither "List at" nor "Reforge".
+    await all.service.handle({ type: 'options', id: 1, slot: 4, taken: [{ slot: 1, text: 'Gain 7% of Damage as Extra Chaos Damage' }, { slot: 2, text: '10% increased Critical Damage Bonus' }, { slot: 3, text: '5% increased Critical Hit Chance for Spells' }],
+      options: ['9% of Physical Damage prevented Recouped as Life', 'Minions Revive 10% faster', '27% increased Mana Regeneration Rate while moving'] });
+    await all.done();
+    const { tags, final } = last(all.sent), framed = tags.find(t => t.best)!;
+    assert.equal(final, true);
+    return { note: framed.note, title: framed.title, detail: framed.detail, searches: all.searches };
+  };
+  const cheap = await run(1);
+  assert.deepEqual([cheap.note, cheap.title, cheap.detail], ['Reforge, hardly worth listing', '1 div', 'even without this mod · 300 offers']);
+  // The search for its own two modifiers replaces a second look at an option that stays behind.
+  assert.deepEqual([cheap.searches.length, cheap.searches.at(-1)], [4, ['Extra Chaos', 'Crit Damage']]);
+  assert.match((await run(2, 1.6)).note!, /^List at: 50 c|^List at: 2 div/);
+  // Too few offers like it: the price table has to do.
+  assert.match((await run(null, 1.6)).note!, /^List at: 40 c/);
+  assert.equal((await run(null)).note, 'Reforge, hardly worth listing');
 });
 test('Heart 29: the Cooldown suffix gives up the Cooldown prefix', async () => {
   const { service, table, fill, sent, clock, done } = await setup(() => ({ total: 100, divine: 1 }));

@@ -401,11 +401,23 @@ export class OverlayService {
         if (!current()) return;
       }
       // Live prices below the table can leave one in front that was not looked up.
-      let rechecks = 0;
-      while (!settled && rechecks < MAX_RECHECKS && !enough()) {
+      let rechecks = 0, ownAsked = false;
+      while (!settled && !enough()) {
         const first = Math.max(base?.chaos ?? 0, ...[...live.values()].map(l => l.chaos));
         const top = found.flatMap(o => { const set = o && this.tableBest(o.mod, mods, priced.get(o.mod), asked.filter(a => a.option === o.mod).map(a => a.set)); return set && set.chaos > first ? [{ option: o.mod, ...set }] : []; }).sort((a, b) => b.chaos - a.chaos)[0];
-        if (!top) break;
+        if (!top || rechecks >= MAX_RECHECKS) {
+          // The Heart as it is stays in front: what to ask for it needs offers with its own rolls.
+          if (ownAsked || !base || base.live || base.chaos < first || base.chaos <= MATERIAL_CHAOS) break;
+          const pair = own.filter(o => base!.mods.includes(o.mod));
+          ownAsked = true;
+          if (!this.known(pair.map(o => o.filter)) && !(await this.service.status()).requestsLeft.search) break;
+          if (!current()) return;
+          searching('checking your mods');
+          const { chaos, offers, ...rest } = await this.together(pair, rates);
+          if (!current()) return;
+          if (chaos != null) base = { mods: base.mods, chaos, detail: without(offers), live: { ...rest, chaos } };
+          continue;
+        }
         if (!this.known([top.option, ...top.set].map(m => shown(m).filter)) && !(await this.service.status()).requestsLeft.search) break;
         if (!current()) return;
         rechecks++;
@@ -415,7 +427,7 @@ export class OverlayService {
       }
       // Buyers sometimes pay for a third modifier: always one more look at the winner, and at both others when it is valuable.
       const [winner, offer] = [...live].sort((a, b) => b[1].chaos - a[1].chaos)[0] ?? [];
-      const others = settled || !winner || enough() ? [] : this.thirds(winner, offer!.partner, mods).filter(m => !asked.some(a => a.option === winner && a.set.includes(m) && a.set.includes(offer!.partner)));
+      const others = settled || !winner || enough() || (base?.chaos ?? 0) > offer!.chaos ? [] : this.thirds(winner, offer!.partner, mods).filter(m => !asked.some(a => a.option === winner && a.set.includes(m) && a.set.includes(offer!.partner)));
       for (const [i, third] of others.slice(0, 2).entries()) {
         if (i && live.get(winner!)!.chaos < STRONG_DIVINES * divine) break;
         // What is known already costs nothing.
@@ -431,15 +443,15 @@ export class OverlayService {
     }
     const result = values(), best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4, divine)?.index ?? -1]?.chaos ?? best;
     const again = rerolls(result), hint = problem !== '' && likely(result);
-    reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine, material()), problem !== '', hint ? 'likely' : again && !problem);
+    reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine, material() || problem === ''), problem !== '', hint ? 'likely' : again && !problem);
   }
 
-  /** What to do with the Heart once the framed option is taken. Only from live offers, as the table does not know the own rolls, or for material. */
-  private ask(values: Value[], taken: PoolMod[], divine: number, material: boolean): string | undefined {
+  /** What to do with the Heart once the framed option is taken. The table does not know the own rolls, so its prices count only for material or when no search is left open. */
+  private ask(values: Value[], taken: PoolMod[], divine: number, settled: boolean): string | undefined {
     const choice = this.pick(values, taken, 4, divine), value = choice && values[choice.index]!;
-    if (!value?.reliable || (!value.live && value.chaos > MATERIAL_CHAOS && !material)) return undefined;
+    if (!value?.reliable || (!value.live && value.chaos > MATERIAL_CHAOS && !settled)) return undefined;
     const listing = listingPrice(value.chaos, divine, value.live?.own ?? [], value.live?.rivals ?? [], this.market.reforgeUpTo?.());
-    return value.live || listing.reforge ? advice(listing, divine) : undefined;
+    return advice(listing, divine);
   }
   /** Taken modifiers to search together with an option and its partner, the most promising first. */
   private thirds(option: PoolMod, partner: PoolMod, taken: PoolMod[]): PoolMod[] {
