@@ -36,10 +36,10 @@ The green frame is the option to take. Next to every option:
 
 - **avg** is what such a Heart ends up at on average. The highest one gets the frame.
 - **now** is what your Heart is worth right now with this option.
-- **9% chance for 5+ div** is how often such a Heart brings at least that much. All three options show the same amount, so you can compare them.
-- **max** is the best you can still hit, how likely that is, and which modifiers you need for it.
+- **11% chance for 5+ div** is how often such a Heart brings at least that much. All three options show the same amount, so you can compare them.
+- **9 div (9%) with Extra Fire** is the best match for this option: what the Heart would be worth with it, and how likely you get it.
 
-A high **max** alone is no reason to take an option: it is usually a rare hit, and **avg** already includes it.
+A high price there alone is no reason to take an option: it is usually a rare hit, and **avg** already includes it.
 
 These are estimates from asking prices. They treat every modifier as equally likely, and how high yours rolled only counts once the overlay searches live.
 

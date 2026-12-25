@@ -167,8 +167,8 @@ internal static class Checks
         }
         g.Clear(Color.FromArgb(24, 40, 20));
         g.DrawImage(panel, layout.Options);
-        (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4 · Prefix · rolls not counted yet", [new("avg 4.9 div", "max 40 div (1%): Extra Lightning + Rage on Hit", true, Side: "now 1.1 div", Chance: "31% chance for 5+ div · tied, more in demand"),
-            new("avg 4.4 div", "max 20 div (<1%): Extra Fire + Attack Speed", false, Side: "now 10c", Chance: "27% chance for 5+ div"), new("avg 10.4+ div", "max 6.1 div (9%): Extra Lightning", false, null, true, "now 1.1+ div", "88%+ chance for 10+ div · does not fit Extra Chaos")]);
+        (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4 · Prefix · rolls not counted yet", [new("avg 4.9 div", "40 div (<1%) with Extra Lightning + Rage on Hit", true, Side: "now 1.1 div", Chance: "31% chance for 5+ div · tied, more in demand"),
+            new("avg 4.4 div", "20 div (<1%) with Extra Fire + Attack Speed", false, Side: "now 10c", Chance: "27% chance for 5+ div"), new("avg 10.4+ div", "6.1 div (9%) with Extra Lightning", false, null, true, "now 1.1+ div", "88%+ chance for 10+ div · does not fit Extra Chaos")]);
         using (overlay) g.DrawImage(overlay, position);
         using var average = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         average.Save(Path.ChangeExtension(target, ".average.png"));
@@ -179,7 +179,7 @@ internal static class Checks
             using var small = Graphics.FromImage(hd);
             small.Clear(Color.FromArgb(24, 40, 20));
             small.DrawImage(panel, half.Options);
-            (overlay, position) = OverlayWindow.Render(half, "Reveal 4/4 · final price 15 div", [new("40c", "max 1 div: Extra Fire", false, Side: "avg 21c"), new("15 div", "with Extra Fire + Rage on Hit · 29 offers", true, "List at: 14 div · 3 equal from 15 div"), new("10c+", "max 43 div: Extra Lightning + Rage on Hit", false, "does not fit Extra Chaos", true, "avg 2.3+ div")]);
+            (overlay, position) = OverlayWindow.Render(half, "Reveal 4/4 · final price 15 div", [new("40c", "with Extra Fire · 2 h old", false), new("15 div", "with Extra Fire + Rage on Hit · 29 offers", true, "List at: 14 div · 3 equal from 15 div"), new("10c+", "max 43 div: Extra Lightning + Rage on Hit", false, "does not fit Extra Chaos", true, "avg 2.3+ div")]);
             using (overlay) small.DrawImage(overlay, position);
             using var corner = hd.Clone(new(350, 410, 800, 390), hd.PixelFormat);
             corner.Save(Path.ChangeExtension(target, ".fullhd.png"));
