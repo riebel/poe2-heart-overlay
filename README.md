@@ -24,9 +24,9 @@
 
 - **English**
 - **Windowed** or **Windowed Fullscreen**
-- a **16:9** resolution, such as 1920x1080, 2560x1440 or 3840x2160
+- any common screen format: 16:9, 16:10, 4:3 and ultrawide (21:9, 32:9), at least 1080 pixels high
 
-Ultrawide and other game languages are planned. You need Windows 10 or 11. The standalone version and the Steam version of the game both work.
+Other game languages are planned. You need Windows 10 or 11. The standalone version and the Steam version of the game both work.
 
 ## What you see
 

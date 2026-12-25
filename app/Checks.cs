@@ -24,6 +24,17 @@ internal static class Checks
         for (var i = 0; i < 3; i++) Expect(layout.RowAt(new(1260, 978 + 12 + 80 + i * 160)) == i, $"row {i}");
         Expect(new Layout(new(1920, 0, 1920, 1080)).Button.Contains(1920 + 627, 760), "scaled Reveal button");
 
+        // Other formats: the same distance from the middle, the inventory at the right edge.
+        // At 32:9 black bars fill both sides from 2.4 on, 1248 each here.
+        foreach (var (width, height, bar) in new[] { (5184, 2160, 0), (7680, 2160, 1248), (3456, 2160, 0), (2880, 2160, 0) })
+        {
+            var other = new Layout(new(100, 50, width, height));
+            var shift = 100 + (width - 3840) / 2;
+            Expect(other.Button.Contains(1255 + shift, 1570) && other.RowAt(new(1260 + shift, 1120)) == 0 && other.Title.X == 1080 + shift, $"places at {width}x{height}");
+            Expect(other.Leaves(new(1495 + shift, 494)) && !other.Leaves(new(1255 + shift, 1570)) && !other.Leaves(new(100 + width - bar - 1320, 1000)) && !other.Leaves(new(100 + width - bar - 100, 1000)), $"closing the Well at {width}x{height}");
+        }
+        Expect(new Layout(new(0, 0, 5184, 2160)).Leaves(new(300, 1000)) && new Layout(new(0, 0, 7680, 2160)).Leaves(new(1400, 1000)) && !new Layout(new(0, 0, 7680, 2160)).Leaves(new(600, 1000)), "the world beside the Well, but not a black bar");
+
         Expect(layout.Leaves(new(1495, 444)) && layout.Leaves(new(300, 1000)) && layout.Leaves(new(2100, 1000)), "closing the Well");
         Expect(!layout.Leaves(new(1255, 1520)) && !layout.Leaves(new(1260, 1070)) && !layout.Leaves(new(3000, 1500)) && !layout.Leaves(new(-500, 1000)), "clicks that do not close the Well");
 

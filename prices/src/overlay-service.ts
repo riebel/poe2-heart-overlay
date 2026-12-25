@@ -51,8 +51,8 @@ const ANSWER_MS = 10 * 60000;
 /** Below this share of known pairs an option's value says more about the table than about the option. */
 const ENOUGH_COVERAGE = 0.5;
 
-/** Facts from poe.ninja, both optional: the price of an Omen of Abyssal Echoes in chaos and what is played. reforgeUpTo: the user's own limit in chaos. */
-export type Market = { omen?: () => Promise<number | null>; meta?: Meta | null; reforgeUpTo?: () => number | undefined };
+/** Facts from poe.ninja, both optional: the price of an Omen of Abyssal Echoes in chaos and what is played. reforgeUpTo: the user's own limit in chaos. tableMissing: why there is no price table yet. */
+export type Market = { tableMissing?: () => string | null; omen?: () => Promise<number | null>; meta?: Meta | null; reforgeUpTo?: () => number | undefined };
 /** Three modifiers looked up before the advice on the omen: a missing one hides what the best fourth modifier brings. */
 const MAX_OMEN_SEARCHES = 3;
 /** Above this share of missing prices the advice on the omen says so, unless the result is clear. Above the second one no result is. */
@@ -78,6 +78,8 @@ export class OverlayService {
   /** Live answers of the last minutes: searching again after a pause starts where it stopped. */
   private readonly answers = new Map<string, { at: number; found: { offers: number; chaos: number | null | undefined; rivals: { chaos: number; rolls: Map<string, number | null> }[] } }>();
   private resumes = 0;
+  /** The reveal, or the omen, answered without the price table. */
+  private untold: { message: Extract<OverlayRequest, { type: 'options' | 'omen' }>; request: number } | null = null;
   private noticed = '';
   private atWell = false;
   /** Leaving was told, coming back not yet. */
@@ -102,6 +104,13 @@ export class OverlayService {
     if (pending.request !== this.request) return;
     this.resumes++;
     if (pending.message.type === 'omen') await this.adviseOmen(pending.message); else await this.advise(pending.message);
+  }
+  /** The price table has arrived, or cannot be reached: whatever is still on the screen without it is answered anew. */
+  async tableChanged(): Promise<void> {
+    const { untold } = this;
+    this.untold = null;
+    if (untold?.request !== this.request) return;
+    if (untold.message.type === 'omen') await this.adviseOmen(untold.message); else await this.advise(untold.message);
   }
   /** Warns before the first reveal, called every few seconds. Knows the area from the game's log, not from the screen. */
   async notice(atWell: boolean): Promise<void> {
@@ -147,6 +156,12 @@ export class OverlayService {
     const { id, taken } = message;
     const request = ++this.request;
     this.omen = null;
+    const missingTable = this.market.tableMissing?.() ?? null;
+    if (missingTable) {
+      this.untold = { message, request };
+      this.send({ type: 'prices', id, final: true, omen: true, header: OMEN, tags: [{ best: false, title: 'Worth it?', detail: missingTable }] });
+      return;
+    }
     const [rates, price] = await Promise.all([this.rates(), this.market.omen?.() ?? null, this.checkLock()]);
     if (request !== this.request) return;
     const mods = taken.flatMap(t => this.find(t.text, t.slot)?.mod ?? []), unread = mods.length < taken.length;
@@ -209,6 +224,13 @@ export class OverlayService {
     if (slot === 1) this.triples.clear();
     // At once: the player may reroll before the answer is complete, and the omen works only once.
     if (slot === 4 && this.omen) this.omen.first ??= options;
+    // Neither a guess nor searches for single prices: the last reveals need them. Reveal 4 is searched live.
+    const missingTable = slot < 4 ? this.market.tableMissing?.() : null;
+    if (missingTable) {
+      this.untold = { message, request };
+      this.send({ type: 'prices', id, final: false, header: `Reveal ${slot}/4`, tags: options.map(() => ({ title: '–', detail: missingTable, best: false })) });
+      return;
+    }
     const [rates] = await Promise.all([this.rates(), this.checkLock()]);
     if (!current()) return;
     if (!rates) { this.send({ type: 'prices', id, final: true, header: `Reveal ${slot}/4 · no exchange rate`, tags: options.map(() => ({ title: '–', detail: 'poe.ninja unreachable', best: false })) }); return; }

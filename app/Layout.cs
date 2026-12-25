@@ -1,17 +1,23 @@
 namespace HeartOverlay;
 
-/// <summary>Places of the Well of Souls window inside the game, measured at 3840x2160 with the inventory open.</summary>
+/// <summary>Places of the Well of Souls window inside the game, measured at 3840x2160 with the inventory open.
+/// The Well stands in the middle of what the inventory leaves free, so its distance from the middle of the picture is the same in every format.</summary>
 internal sealed class Layout(Rectangle client)
 {
     private readonly double _scale = client.Height / 2160.0;
+    /// <summary>Left edge of a 16:9 picture in the middle of the game.</summary>
+    private readonly double _left = client.X + (client.Width - client.Height * 16 / 9.0) / 2;
     private static readonly Rectangle OptionsRef = new(730, 971, 1051, 510);
     private static readonly Rectangle ButtonRef = new(1075, 1470, 366, 106);
     private static readonly Rectangle RerollRef = new(1692, 1478, 94, 94);
     private static readonly Rectangle TitleRef = new(1080, 410, 355, 68);
     private static readonly Rectangle CloseRef = new(1465, 414, 60, 60);
-    /// <summary>The whole window with its frame, and where the game world is visible beside it (the inventory starts further right).</summary>
+    /// <summary>The whole window with its frame, and how far from the right edge the game world is surely visible (the inventory starts further right).</summary>
     private static readonly Rectangle WellRef = new(600, 320, 1270, 1300);
-    private const int WorldRight = 2350;
+    private const int WorldRight = 3840 - 2350;
+    /// <summary>The game draws nothing wider than this and leaves black bars at both sides (seen at 32:9).</summary>
+    private const double Widest = 2.4;
+    private readonly Rectangle _picture = Rectangle.Inflate(client, -Math.Max(0, (int)Math.Round((client.Width - Widest * client.Height) / 2)), 0);
     private const int Border = 12;
 
     public double Scale => _scale;
@@ -41,9 +47,9 @@ internal sealed class Layout(Rectangle client)
     }
     /// <summary>The X of the Well, or the game world beside it: walking away closes the Well.</summary>
     public bool Leaves(Point point) => ToScreen(CloseRef).Contains(point)
-        || (client.Contains(point) && point.X < client.X + WorldRight * _scale && !ToScreen(WellRef).Contains(point));
+        || (_picture.Contains(point) && point.X < _picture.Right - WorldRight * _scale && !ToScreen(WellRef).Contains(point));
     /// <summary>On the omen's reroll button or right beside it, but on no option.</summary>
     public bool MayReroll(Point point) => ToScreen(Rectangle.Inflate(RerollRef, 30, 30)).Contains(point) && !Options.Contains(point);
-    private Rectangle ToScreen(Rectangle r) => new(client.X + (int)Math.Round(r.X * _scale), client.Y + (int)Math.Round(r.Y * _scale),
+    private Rectangle ToScreen(Rectangle r) => new((int)Math.Round(_left + r.X * _scale), client.Y + (int)Math.Round(r.Y * _scale),
         (int)Math.Round(r.Width * _scale), (int)Math.Round(r.Height * _scale));
 }

@@ -77,6 +77,8 @@ const startSchema = z.object({ at: z.number(), league: z.string(), entries: z.ar
 const LEAGUE_CHECK_MS = 3600000, LEAGUE_RETRY_MS = 5 * 60000;
 /** No change of the league while a Heart is being revealed. */
 const QUIET_MS = 2 * 60000;
+/** With fewer prices than this the table was never downloaded: single searches alone. The server has more than 700. */
+const FEW_PRICES = 100;
 /** league: the one just begun, so that a failed request cannot bring the old one back. sure: it comes from the trade site, not from the last start. */
 async function startData(trade: TradeService, league?: string) {
   const live = async () => ({ league: league ??= await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) });
@@ -114,8 +116,12 @@ async function serve(begun?: string): Promise<string | undefined> {
     catch (error) { if (`${error}` !== unreadable) console.error(`Game log: ${unreadable = `${error}`}`); }
   };
   await lookAround();
+  // HEART_TABLE_URL: another server, or empty for none.
+  const tableUrl = process.env.HEART_TABLE_URL ?? TABLE_URL;
+  const server = background && tableUrl ? new TableDownload(webCall(tableUrl), league, table) : null;
+  let failed = '', loading: Promise<void> = Promise.resolve();
   const service = new OverlayService(trade, rates, table, league, entries, send, undefined,
-    { reforgeUpTo: () => reforgeUpTo, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
+    { reforgeUpTo: () => reforgeUpTo, tableMissing: () => server && !server.loaded && table.size < FEW_PRICES ? failed ? 'price table unreachable' : 'loading the price table' : null, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
   receive = line => {
     heard = Date.now();
     const request = parse(line);
@@ -125,23 +131,23 @@ async function serve(begun?: string): Promise<string | undefined> {
   if (held) receive(held);
   held = undefined;
   const resume = () => Promise.all([service.resume(), service.notice(areas?.area === WELL_AREA)]).catch(error => console.error(error));
-  // HEART_TABLE_URL: another server, or empty for none.
-  const tableUrl = process.env.HEART_TABLE_URL ?? TABLE_URL;
-  const server = background && tableUrl ? new TableDownload(webCall(tableUrl), league, table) : null;
-  let failed = '', loading: Promise<void> = Promise.resolve();
-  /** Whoever does something else in the game needs neither prices nor the league. Without a readable log of the game the place is unknown. */
-  const elsewhere = () => !unreadable && areas?.area && areas.area !== WELL_AREA;
+  /** Whoever does something else in the game needs neither prices nor the league. Without a readable log of the game the place is unknown, and whoever reveals is at the Well. */
+  const elsewhere = () => !unreadable && areas?.area && areas.area !== WELL_AREA && Date.now() - heard >= QUIET_MS;
   /** Not awaited: a slow connection must not hold up a reveal. */
   const download = async () => {
-    if (!server?.due || elsewhere()) return;
+    // Once at the start wherever the player is: the first reveal needs it.
+    if (!server?.due || (server.loaded && elsewhere())) return;
     try {
       const taken = await server.load();
       if (failed) console.error('Table server is back');
       failed = '';
       if (taken) console.error(`Table server: ${taken} prices`);
+      await service.tableChanged().catch(error => console.error(error));
     } catch (error) {
       const text = `Table server: ${error instanceof Error ? error.message : error}`;
-      if (text !== failed) console.error(failed = text);
+      if (text === failed) return;
+      console.error(failed = text);
+      await service.tableChanged().catch(error => console.error(error));
     }
   };
   let next = Date.now() + (sure ? LEAGUE_CHECK_MS : LEAGUE_RETRY_MS), newer: string | undefined;

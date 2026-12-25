@@ -14,7 +14,7 @@ internal sealed class OptionReader(ModCatalog catalog)
     public string Language => _engine.RecognizerLanguage.LanguageTag;
 
     /// <summary>Sizes to try on the same picture: at some sizes Windows drops a word, for example a leading "52%".</summary>
-    private static readonly double[] Scales = [1, 1.5, 0.75, 2];
+    private static readonly double[] Scales = [1, 1.5, 0.75, 2, 3];
 
     public async Task<ModMatch[]> ReadAsync(Bitmap picture)
     {
@@ -33,11 +33,25 @@ internal sealed class OptionReader(ModCatalog catalog)
     /// <summary>Whether a picture of the title's place shows the name of the Well.</summary>
     public async Task<bool> IsWellAsync(Bitmap title)
     {
-        var letters = string.Concat((await RecognizeAsync(title)).Text.Where(char.IsLetter)).ToUpperInvariant();
-        return letters.Contains("WELL") || letters.Contains("SOULS");
+        // On small screens Windows reads the title only enlarged.
+        foreach (var scale in new[] { 1, 2, 3 })
+        {
+            using var scaled = scale == 1 ? null : new Bitmap(title, title.Width * scale, title.Height * scale);
+            var letters = string.Concat((await RecognizeAsync(scaled ?? title)).Text.Where(char.IsLetter)).ToUpperInvariant();
+            if (letters.Contains("WELL") || letters.Contains("SOULS")) return true;
+        }
+        return false;
     }
 
+    /// <summary>Windows reads one picture at a time and fails on a second one meanwhile: two clicks in a row can ask for both.</summary>
+    private readonly SemaphoreSlim _one = new(1);
     private async Task<OcrResult> RecognizeAsync(Bitmap picture)
+    {
+        await _one.WaitAsync();
+        try { return await RecognizeAloneAsync(picture); }
+        finally { _one.Release(); }
+    }
+    private async Task<OcrResult> RecognizeAloneAsync(Bitmap picture)
     {
         using var stream = new InMemoryRandomAccessStream();
         picture.Save(stream.AsStream(), ImageFormat.Bmp);

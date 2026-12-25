@@ -20,7 +20,7 @@ test('the overlay downloads the newer prices only and notices a missing server',
   const download = new TableDownload(async since => {
     asked.push(since);
     if (!up) throw new Error('offline');
-    return JSON.stringify({ league, entries: server.since(since) });
+    return { text: JSON.stringify({ league, entries: server.since(since) }) };
   }, 'Season', pc, () => clock.now);
   const [chaos, rage, fire, cold] = ['Extra Chaos', 'Rage on Hit', 'Extra Fire', 'Extra Cold'].map(by) as any[];
   await pc.set(chaos, rage, entry(clock.now - 5000, 100)); await server.set(chaos, rage, entry(clock.now - 9000, 50));
@@ -46,7 +46,7 @@ test('a wrong clock on this computer does not cut it off from new prices', async
   const directory = await mkdtemp(join(tmpdir(), 'sync-')), clock = { now: 1_000_000_000 }, [chaos, rage, fire] = ['Extra Chaos', 'Rage on Hit', 'Extra Fire'].map(by) as any[];
   for (const wrong of [2, -2]) {
     const server = new PairTable(join(directory, `server${wrong}`), 'Season', pool, () => clock.now), own = () => clock.now + wrong * 3600000, pc = new PairTable(join(directory, `pc${wrong}`), 'Season', pool, own);
-    const download = new TableDownload(async since => JSON.stringify({ league: 'Season', entries: server.since(since) }), 'Season', pc, own);
+    const download = new TableDownload(async since => ({ text: JSON.stringify({ league: 'Season', entries: server.since(since) }) }), 'Season', pc, own);
     await server.set(chaos, rage, entry(clock.now - 3 * 3600000, 100));
     await download.load();
     await server.set(chaos, fire, entry(clock.now, 200));
@@ -56,10 +56,31 @@ test('a wrong clock on this computer does not cut it off from new prices', async
   }
   await rm(directory, { recursive: true });
 });
+test('with a wrong clock the server\'s clock counts, and a failed download is tried again soon', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sync-')), clock = { now: 1_000_000_000 }, [chaos, rage, fire] = ['Extra Chaos', 'Rage on Hit', 'Extra Fire'].map(by) as any[];
+  for (const wrong of [6, -6]) {
+    const server = new PairTable(join(directory, `server${wrong}`), 'Season', pool, () => clock.now), own = () => clock.now + wrong * 3600000, pc = new PairTable(join(directory, `pc${wrong}`), 'Season', pool, own);
+    const download = new TableDownload(async since => ({ text: JSON.stringify({ league: 'Season', entries: server.since(since) }), now: clock.now }), 'Season', pc, own);
+    await server.set(chaos, rage, entry(clock.now - 5000, 100)); await server.set(chaos, fire, entry(clock.now - 8 * 3600000, 200));
+    assert.deepEqual([await download.load(), pc.get(chaos, rage)!.at - own(), await download.load()], [2, -5000, 0]);
+  }
+  let up = false;
+  const pc = new PairTable(join(directory, 'retry'), 'Season', pool, () => clock.now), waits: number[] = [];
+  const download = new TableDownload(async () => { if (!up) throw new Error('offline'); return { text: '{"league":"Season","entries":{}}' }; }, 'Season', pc, () => clock.now);
+  for (const down of [true, true, true, true, true, true, false, true]) {
+    up = !down;
+    await download.load().catch(() => {});
+    const from = clock.now;
+    while (!download.due) clock.now += 5000;
+    waits.push((clock.now - from) / 1000);
+  }
+  assert.deepEqual([waits, download.loaded], [[15, 30, 60, 120, 240, 300, 300, 15], true]);
+  await rm(directory, { recursive: true });
+});
 test('the web API is asked for what is new, an error answer is no table', async () => {
   const asked: string[] = [];
   const web = (status: number) => webCall('https://example.test/v1/table', (async (url: string) => { asked.push(url); return new Response('{"league":"Season","entries":{}}', { status }); }) as any);
-  assert.equal(await web(200)(42), '{"league":"Season","entries":{}}');
+  assert.equal((await web(200)(42)).text, '{"league":"Season","entries":{}}');
   await assert.rejects(web(502)(0), /HTTP 502/);
   assert.deepEqual(asked, ['https://example.test/v1/table?since=42', 'https://example.test/v1/table?since=0']);
 });

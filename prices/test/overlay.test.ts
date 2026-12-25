@@ -79,6 +79,34 @@ test('reveals 1 to 3 answer from the table without a single search', async () =>
   assert.equal(answer.tags[1]!.detail, 'nothing better known');
   await done();
 });
+test('without the price table there is neither a guess nor a search, and the answer follows once it is there', async () => {
+  let missing: string | null = 'loading the price table';
+  const { service, sent, searches, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 30, 0, { tableMissing: () => missing });
+  const options = ['9% increased Mana Cost Efficiency', '11% increased Skill Effect Duration', '25% increased Exposure Effect'];
+  await service.handle({ type: 'options', id: 1, slot: 1, taken: [], options });
+  assert.deepEqual([last(sent).final, last(sent).tags.map(t => `${t.title} ${t.detail} ${t.best}`), searches.length], [false, Array(3).fill('– loading the price table false'), 0]);
+  missing = 'price table unreachable';
+  await service.tableChanged();
+  assert.equal(last(sent).tags[0]!.detail, missing);
+  await fill('Extra Fire', 'Exposure', 2);
+  missing = null;
+  await service.tableChanged();
+  assert.deepEqual([last(sent).id, last(sent).final, last(sent).tags[2]!.best], [1, true, true]);
+  // Answered or closed: nothing appears again.
+  const before = sent.length;
+  await service.tableChanged();
+  missing = 'loading the price table';
+  await service.handle({ type: 'options', id: 2, slot: 1, taken: [], options });
+  await service.handle({ type: 'done' });
+  missing = null;
+  await service.tableChanged();
+  assert.equal(sent.length, before + 1);
+  // The omen waits as well.
+  missing = 'loading the price table';
+  await service.handle({ type: 'omen', id: 3, taken: heart17 });
+  assert.deepEqual([last(sent).omen, last(sent).tags[0]!.detail], [true, missing]);
+  await done();
+});
 test('an incomplete table gives minimum prices and only a tendency', async () => {
   const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 7);
   await fill('Extra Fire', 'Exposure', 2);

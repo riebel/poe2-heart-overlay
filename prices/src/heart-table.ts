@@ -67,6 +67,8 @@ export class PairTable {
     this.saving = task.catch(() => {});
     return task;
   }
+  /** How many prices are known. */
+  get size(): number { return this.pairs.size; }
   /** Prices looked up after a time. */
   since(at: number): Record<string, Entry> { return Object.fromEntries([...this.pairs].filter(([, entry]) => entry.at > at)); }
   /** The newer price wins. Returns how many were taken over. */
