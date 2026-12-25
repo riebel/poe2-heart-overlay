@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 namespace HeartOverlay;
 
 /// <summary>What to show next to one option. Warn: the option works against a modifier already taken.
-/// Side: small, to the right of the title.</summary>
-internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null);
+/// Side: small, to the right of the title. Chance: a line of its own before the detail, instead of the note.</summary>
+internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null, string? Chance = null);
 
 /// <summary>Click-through window above the game: a frame around the best option and one tag beside each.</summary>
 internal sealed partial class OverlayWindow : Form
@@ -189,8 +189,9 @@ internal sealed partial class OverlayWindow : Form
                 Write(side, small, grey, box.Right - width - 12 * s, box.Y + 17 * s);
             }
             Write(tag.Title, big, tag.Best ? green : white, box.X + 16 * s, box.Y + 6 * s, reserved);
-            Write(tag.Detail, small, grey, box.X + 16 * s, box.Y + 58 * s);
-            if (tag.Note is { Length: > 0 } note) Write(note, small, tag.Warn ? orange : tag.Best ? green : grey, box.X + 16 * s, box.Y + 91 * s);
+            if (tag.Chance is { Length: > 0 } chance) Write(chance, small, tag.Warn ? orange : white, box.X + 16 * s, box.Y + 58 * s);
+            Write(tag.Detail, small, grey, box.X + 16 * s, box.Y + (tag.Chance is null ? 58 : 91) * s);
+            if (tag.Chance is null && tag.Note is { Length: > 0 } note) Write(note, small, tag.Warn ? orange : tag.Best ? green : grey, box.X + 16 * s, box.Y + 91 * s);
         }
         return (picture, position);
 

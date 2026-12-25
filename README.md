@@ -34,11 +34,16 @@ Other game languages are planned. You need Windows 10 or 11. The standalone vers
 
 The green frame is the option to take. Next to every option:
 
-- **The big number** is what your Heart is worth right now with this option.
-- **max** is the best you can still hit, and which modifier you need for it.
-- **avg** is what such a Heart ends up at on average.
+- **avg** is what such a Heart ends up at on average. The highest one gets the frame.
+- **now** is what your Heart is worth right now with this option.
+- **9% chance for 5+ div** is how often such a Heart brings at least that much. All three options show the same amount, so you can compare them.
+- **max** is the best you can still hit, how likely that is, and which modifiers you need for it.
 
-A **+** means it may be worth even more, because some prices are still missing. A **dashed frame** means the overlay is still checking prices, so wait a moment.
+A high **max** alone is no reason to take an option: it is usually a rare hit, and **avg** already includes it.
+
+These are estimates from asking prices. They treat every modifier as equally likely, and how high yours rolled only counts once the overlay searches live.
+
+A **+** after a number means it may be even more, because some prices are still missing. A **dashed frame** means the overlay is still checking prices, so wait a moment.
 
 ### Before the last reveal
 

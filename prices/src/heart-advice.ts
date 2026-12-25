@@ -7,11 +7,14 @@ export const MATERIAL_CHAOS = 10;
 const OFFERED = 3;
 
 /** Expected best of three different modifiers drawn at random, when the best one is always taken. */
-export function expectedBest(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b), n = sorted.length;
-  if (n <= OFFERED) return sorted.at(-1) ?? 0;
-  const draws = n * (n - 1) * (n - 2) / 6;
-  return sorted.reduce((sum, value, i) => sum + value * (i * (i - 1) / 2) / draws, 0);
+export function expectedBest(values: number[]): number { return bestOf(values.map(v => [v]))[0] ?? 0; }
+/** The same for several numbers of each modifier: the first one decides which is taken. */
+function bestOf(rows: number[][]): number[] {
+  const sorted = [...rows].sort((a, b) => a[0]! - b[0]!), n = sorted.length;
+  if (n <= OFFERED) return sorted.at(-1) ?? [];
+  const draws = n * (n - 1) * (n - 2) / 6, sum = sorted[0]!.map(() => 0);
+  for (const [i, row] of sorted.entries()) for (const [k, value] of row.entries()) sum[k]! += value * (i * (i - 1) / 2) / draws;
+  return sum;
 }
 
 type Pairs = Pick<PairTable, 'get' | 'pool'>;
@@ -23,6 +26,10 @@ const pairValue = (table: Pairs, a: PoolMod, b: PoolMod) => table.get(a, b)?.cha
  * worth: live price of exactly these modifiers, if known. It counts instead of the table's prices for some of them.
  */
 export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0): number {
+  return prospects(table, taken, nextSlot, triples, worth).chaos;
+}
+/** The expected value, and how likely the Heart ends up at each of these prices or above when the option with the highest one is always taken. */
+export function prospects(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0, goals: number[] = []): { chaos: number; chances: number[] } {
   const withMod = new Map<PoolMod, { others: PoolMod[]; chaos: number }[]>();
   for (const { mods, chaos } of triples) for (const mod of mods) withMod.set(mod, [...withMod.get(mod) ?? [], { others: mods.filter(m => m !== mod), chaos }]);
   const together = (mod: PoolMod, mods: PoolMod[]) => {
@@ -30,9 +37,9 @@ export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, 
     if (mods.length > 1) for (const { others, chaos } of withMod.get(mod) ?? []) if (chaos > top && mods.includes(others[0]!) && mods.includes(others[1]!)) top = chaos;
     return top;
   };
-  const known = new Map<string, number>();
-  const visit = (mods: PoolMod[], best: number, slot: number): number => {
-    if (slot > 4) return best;
+  const known = new Map<string, number[]>();
+  const visit = (mods: PoolMod[], best: number, slot: number): number[] => {
+    if (slot > 4) return [best, ...goals.map(goal => best >= goal ? 1 : 0)];
     const key = `${slot}|${mods.map(m => m.key).sort().join('|')}`, cached = known.get(key);
     if (cached !== undefined) return cached;
     const values = [];
@@ -42,13 +49,14 @@ export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, 
       for (const other of mods) value = Math.max(value, pairValue(table, mod, other));
       values.push(visit([...mods, mod], value, slot + 1));
     }
-    const result = expectedBest(values);
+    const result = values.length ? bestOf(values) : [0, ...goals.map(() => 0)];
     known.set(key, result);
     return result;
   };
   let best = Math.max(MATERIAL_CHAOS, worth);
   if (!worth) for (const [i, a] of taken.entries()) for (const b of taken.slice(i + 1)) best = Math.max(best, pairValue(table, a, b), together(a, taken));
-  return visit(taken, best, nextSlot);
+  const [chaos, ...chances] = visit(taken, best, nextSlot);
+  return { chaos: chaos!, chances };
 }
 
 /**
