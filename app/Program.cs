@@ -14,6 +14,7 @@ internal static class Program
         var catalog = new ModCatalog(DataPath);
         if (args is ["--check", var folder, var output]) return Checks.Run(catalog, folder, output);
         if (args is ["--preview", var image, var target]) return Checks.Preview(catalog, image, target);
+        if (args is ["--draw", var answers, var well, var drawn]) return Checks.Draw(answers, well, drawn);
         if (args is ["--settings", var window]) return Checks.SettingsWindow(window);
         if (args is ["--places", var empty]) return Checks.Places(empty);
         if (args is ["--show", var panel, var shot]) return Checks.Show(catalog, panel, shot);

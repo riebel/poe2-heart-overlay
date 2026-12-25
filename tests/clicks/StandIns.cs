@@ -103,7 +103,7 @@ internal sealed class OverlayWindow
     public void Hide() => Visible = false;
 }
 
-internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null);
+internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Chip = null);
 
 internal static class GameKeys
 {

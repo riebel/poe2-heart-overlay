@@ -11,7 +11,6 @@ internal sealed class Session(int slot = 1, IEnumerable<(int Slot, string Text)>
     public int Picked { get; private set; } = -1;
     public List<(int Slot, string Text)> Taken { get; } = [.. taken ?? []];
     private bool _mayBeNew;
-    public string Side => Slot is 1 or 4 ? "Prefix" : "Suffix";
 
     /// <summary>The omen's reroll was clicked. New options have none marked, so until the next read the choice counts only if it finds the same ones.</summary>
     public void MayBeNew() => _mayBeNew = true;

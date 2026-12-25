@@ -1,13 +1,23 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace HeartOverlay;
 
-/// <summary>What to show next to one option. Warn: the option works against a modifier already taken.
-/// Side: small, to the right of the title. Chance: a line of its own before the detail, instead of the note.</summary>
-internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Side = null, string? Chance = null);
+/// <summary>What to show next to one option. Chip: on the frame. Warn: the option works against a modifier already taken. Source: not drawn, for the log only.
+/// Before the last reveal: Most: what the Heart can still become. Bar: how likely it ends up in each zone. Needs: what is missing for that.
+/// At the last one: Rivals: offers that lower the price to ask. Note: what to do with the Heart. Reforge: it is not worth listing.</summary>
+internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Chip = null, string? Source = null,
+    Most? Most = null, Share[]? Bar = null, Need[]? Needs = null, string? Rivals = null, bool Reforge = false);
+/// <summary>Zone: 0 poor, 1 good, 2 best. The same colours in the bar and beside it.</summary>
+internal sealed record Most(string Text, int Zone);
+/// <param name="Part">Of 1.</param>
+internal sealed record Share(int Zone, [property: JsonPropertyName("share")] double Part, string Text);
+/// <summary>One of these modifiers is missing, or with All every one of them. More: others would do as well.</summary>
+internal sealed record Need(int Zone, string Amount, string[] Mods, bool All = false, bool More = false);
 
 /// <summary>Click-through window above the game: a frame around the best option and one tag beside each.</summary>
 internal sealed partial class OverlayWindow : Form
@@ -21,6 +31,9 @@ internal sealed partial class OverlayWindow : Form
     [GeneratedRegex(@"(?<=\d)(\+?) ?(c|div)(\+?)(?!\w)|(?=Omen of Abyssal Echoes)")]
     private static partial Regex IconPlaces();
     private static readonly Bitmap Chaos = Picture("chaos.png"), Divine = Picture("divine.png"), Omen = Picture("omen.png"), Heart = Picture("heart.png");
+    /// <summary>Poor, good, best: the colour of the bar, of a number on it and of a number beside it.</summary>
+    private static readonly (Color Fill, Color Ink, Color Text)[] Zones = [(Color.FromArgb(138, 125, 110), Color.White, Color.FromArgb(201, 187, 169)),
+        (Color.FromArgb(195, 206, 211), Color.FromArgb(20, 32, 26), Color.FromArgb(219, 229, 233)), (Color.FromArgb(242, 197, 75), Color.FromArgb(42, 30, 0), Color.FromArgb(247, 210, 105))];
     private static Bitmap Picture(string name)
     {
         using var stream = typeof(OverlayWindow).Assembly.GetManifestResourceStream(name)!;
@@ -103,21 +116,33 @@ internal sealed partial class OverlayWindow : Form
     public static (Bitmap Picture, Point Position) RenderMessage(Layout layout, string text)
     {
         var s = (float)layout.Scale;
-        using var font = new Font("Segoe UI", 24 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var font = new Font("Segoe UI Semibold", 19 * s, FontStyle.Regular, GraphicsUnit.Pixel);
         using var format = new StringFormat(StringFormat.GenericTypographic);
         format.FormatFlags |= StringFormatFlags.NoWrap;
-        float length;
-        using (var none = new Bitmap(1, 1))
-        using (var ruler = Graphics.FromImage(none)) length = ruler.MeasureString(text, font, PointF.Empty, format).Width;
-        int height = (int)MathF.Round(46 * s), side = (int)MathF.Round(14 * s), gap = (int)MathF.Round(10 * s), iconHeight = (int)MathF.Round(30 * s), iconWidth = iconHeight * Heart.Width / Heart.Height;
+        var length = Drawn(text, font);
+        // As many rows above the capitals as below them.
+        var capital = Capital(font);
+        int height = (int)MathF.Round(36 * s), side = (int)MathF.Round(16 * s), gap = (int)MathF.Round(8 * s), iconHeight = (int)MathF.Round(25 * s), iconWidth = iconHeight * Heart.Width / Heart.Height;
+        height += (height - capital.Rows) % 2;
         var picture = new Bitmap(side + iconWidth + gap + (int)MathF.Ceiling(length) + side, height, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        Box(g, s, new(0, 0, picture.Width, height), Color.FromArgb(225, 20, 24, 20), Color.FromArgb(70, 76, 70), 2);
+        // Round at both ends, like the chips on the boxes.
+        using (var path = new GraphicsPath())
+        using (var fill = new SolidBrush(Color.FromArgb(230, 32, 38, 31)))
+        using (var edge = new Pen(Color.FromArgb(76, 84, 75), 2 * s))
+        {
+            var d = height - 2 * s;
+            path.AddArc(s, s, d, d, 90, 180);
+            path.AddArc(picture.Width - s - d, s, d, d, 270, 180);
+            path.CloseFigure();
+            g.FillPath(fill, path);
+            g.DrawPath(edge, path);
+        }
         DrawIcon(g, Heart, new(side, (height - iconHeight) / 2, iconWidth, iconHeight));
         using var brush = new SolidBrush(Color.FromArgb(235, 235, 235));
-        g.DrawString(text, font, brush, side + iconWidth + gap, height / 2f - font.Size * DigitMiddle, format);
+        g.DrawString(text, font, brush, side + iconWidth + gap, (height - capital.Rows) / 2 - capital.Top, format);
         return (picture, new(layout.Message.X - picture.Width / 2, layout.Message.Y - height / 2));
     }
 
@@ -149,8 +174,13 @@ internal sealed partial class OverlayWindow : Form
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var big = new Font("Segoe UI", 38 * s, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var big = new Font("Segoe UI", 32 * s, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var middle = new Font("Segoe UI", 27 * s, FontStyle.Bold, GraphicsUnit.Pixel);
         using var small = new Font("Segoe UI", 24 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var told = new Font("Segoe UI", 22 * s, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var text = new Font("Segoe UI", 20 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var strong = new Font("Segoe UI Semibold", 20 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var tiny = new Font("Segoe UI Semibold", 19 * s, FontStyle.Regular, GraphicsUnit.Pixel);
         using var clip = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter };
         clip.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
         Color green = Color.FromArgb(92, 224, 120), grey = Color.FromArgb(170, 175, 170), white = Color.FromArgb(235, 235, 235), orange = Color.FromArgb(240, 170, 90), blue = Color.FromArgb(110, 190, 255);
@@ -180,18 +210,35 @@ internal sealed partial class OverlayWindow : Form
             var tag = tags[i];
             if (tag.Best && frame) Box(row, Color.Transparent, green, 6, spin >= 0);
             var box = new RectangleF(left, row.Y + 14 * s, TagWidth * s, row.Height - 28 * s);
-            Box(box, tag.Best ? Color.FromArgb(235, 24, 62, 34) : Color.FromArgb(225, 24, 28, 24), tag.Best ? green : Color.FromArgb(80, 86, 80), tag.Best ? 4 : 2);
-            var reserved = 0;
-            if (tag.Side is { Length: > 0 } side)
+            var reforge = tag.Best && tag.Reforge;
+            Box(box, reforge ? Color.FromArgb(235, 43, 38, 32) : tag.Best ? Color.FromArgb(235, 24, 62, 34) : Color.FromArgb(225, 24, 28, 24), tag.Best ? green : Color.FromArgb(80, 86, 80), tag.Best ? 4 : 2);
+            // The first line is centred in this height.
+            float x = box.X + 16 * s, end = box.Right - 16 * s, first = box.Y + 33 * s;
+            if (tag.Bar is { Length: > 0 } bar)
             {
-                var width = Width(Parts(side), small);
-                reserved = (int)(width / s) + 4;
-                Write(side, small, grey, box.Right - width - 12 * s, box.Y + 17 * s);
+                var at = Line(tag.Title, middle, white, x, first, end);
+                if (tag.Most is { } most) at = Line(most.Text, middle, Zones[most.Zone].Text, Arrow(at + 7 * s, first), first, end);
+                // The bars of all three options stand below each other, unless a long price needs the room.
+                Bar(bar, new(Math.Max(box.X + 196 * s, at + 10 * s), first - 13 * s, 0, 26 * s), end);
             }
-            Write(tag.Title, big, tag.Best ? green : white, box.X + 16 * s, box.Y + 6 * s, reserved);
-            if (tag.Chance is { Length: > 0 } chance) Write(chance, small, tag.Warn ? orange : white, box.X + 16 * s, box.Y + 58 * s);
-            Write(tag.Detail, small, grey, box.X + 16 * s, box.Y + (tag.Chance is null ? 58 : 91) * s);
-            if (tag.Chance is null && tag.Note is { Length: > 0 } note) Write(note, small, tag.Warn ? orange : tag.Best ? green : grey, box.X + 16 * s, box.Y + 91 * s);
+            else Line(tag.Title, big, tag.Best && !frame ? green : white, x, first, end);
+            float y = box.Y + 77 * s, next = 30 * s;
+            foreach (var need in tag.Needs ?? []) { Missing(need, y); y += next; }
+            if (tag.Detail.Length > 0)
+            {
+                var at = Line(tag.Detail, text, grey, x, y, end);
+                if (tag.Rivals is { } rivals) Line(rivals, strong, white, Line(" · ", text, grey, at, y, end), y, end);
+            }
+            if (tag.Note is { Length: > 0 } note) Line(note, told, reforge ? Color.FromArgb(211, 189, 164) : tag.Best ? green : grey, x, box.Y + 107 * s, end);
+            if (tag.Chip is { Length: > 0 } chip) Chip(chip, tag, box);
+
+            void Missing(Need need, float y)
+            {
+                var side = 16 * s;
+                Fill(new(x, y - side / 2, side, side), 4 * s, Zones[need.Zone].Fill);
+                var at = Line(need.Amount, strong, Zones[need.Zone].Text, x + 24 * s, y, end) + 8 * s;
+                Line(Names(need, end - at), text, Color.FromArgb(228, 233, 225), at, y, end);
+            }
         }
         return (picture, position);
 
@@ -206,6 +253,91 @@ internal sealed partial class OverlayWindow : Form
                 double angle = i * Math.PI / 4, size = (age == 0 ? 7 : 5.5) * s;
                 g.FillEllipse(brush, (float)(x + Math.Sin(angle) * 12 * s - size / 2), (float)(y - Math.Cos(angle) * 12 * s - size / 2), (float)size, (float)size);
             }
+        }
+        // Every one of them, or as many as there is room for. Those with "Extra" share the word.
+        string Names(Need need, float room)
+        {
+            if (need.All) return string.Join(" + ", need.Mods) + (need.More ? " …" : "");
+            for (var count = need.Mods.Length; ; count--)
+            {
+                var named = need.Mods[..count];
+                string[] extra = [.. named.Where(m => m.StartsWith("Extra ")).Select(m => m[6..])], others = [.. named.Where(m => !m.StartsWith("Extra "))];
+                var line = string.Join(", ", extra.Length > 0 ? ["Extra " + string.Join("/", extra), .. others] : others) + (need.More || count < need.Mods.Length ? " …" : "");
+                if (count <= 1 || Length(line, text) <= room) return line;
+            }
+        }
+        // Unlike a header, what stands in the boxes keeps its size, so that all three look alike. Centred at y; returns where it ends.
+        float Line(string line, Font font, Color color, float x, float y, float end)
+        {
+            using var brush = new SolidBrush(color);
+            var capital = Capital(font);
+            var top = MathF.Round(y - capital.Rows / 2f) - capital.Top;
+            foreach (var (part, icon) in Parts(line))
+            {
+                if (x >= end) break;
+                if (part.Length > 0) g.DrawString(part, font, brush, new RectangleF(x, top, end - x, font.Height * 1.2f), clip);
+                x += Length(part, font);
+                if (icon is null) continue;
+                var size = IconSize(icon, font);
+                x += Gap(part, font);
+                DrawIcon(g, icon, new((int)MathF.Round(x), (int)MathF.Round(y - size.Height / 2f), size.Width, size.Height));
+                x += size.Width;
+            }
+            return x;
+        }
+        float Wide(string line, Font font) => Parts(line).Sum(p => Length(p.Text, font) + (p.Icon is null ? 0 : Gap(p.Text, font) + IconSize(p.Icon, font).Width));
+        // From now to what is possible. Returns where the text after it begins.
+        float Arrow(float x, float y)
+        {
+            using var brush = new SolidBrush(Color.FromArgb(154, 163, 154));
+            float length = 18 * s, head = 8 * s, half = 5.5f * s, line = Math.Max(1, MathF.Round(3 * s));
+            g.FillRectangle(brush, x, y - line / 2, length - head + 1, line);
+            g.FillPolygon(brush, [new PointF(x + length - head, y - half), new(x + length, y), new(x + length - head, y + half)]);
+            return x + length + 7 * s;
+        }
+        void Bar(Share[] parts, RectangleF place, float end)
+        {
+            float gap = Math.Max(1, MathF.Round(2 * s)), room = end - place.X - gap * (parts.Length - 1);
+            var narrow = new HashSet<Share>();
+            // A rare chance keeps just enough room for its number.
+            float Least(Share part) => Length(part.Text, tiny) + 12 * s;
+            float Width(Share part) => narrow.Contains(part) ? Least(part) : (room - narrow.Sum(Least)) * (float)(part.Part / parts.Where(p => !narrow.Contains(p)).Sum(p => p.Part));
+            while (narrow.Count < parts.Length - 1 && parts.FirstOrDefault(p => !narrow.Contains(p) && Width(p) < Least(p)) is { } small) narrow.Add(small);
+            var x = place.X;
+            foreach (var (part, index) in parts.Select((p, i) => (p, i)))
+            {
+                var width = Width(part);
+                Fill(new(x, place.Y, width, place.Height), 7 * s, Zones[part.Zone].Fill, index == 0, index == parts.Length - 1);
+                Line(part.Text, tiny, Zones[part.Zone].Ink, x + (width - Length(part.Text, tiny)) / 2, place.Y + place.Height / 2, x + width + 4 * s);
+                x += width + gap;
+            }
+        }
+        void Chip(string line, Tag tag, RectangleF box)
+        {
+            float height = 28 * s, width = Wide(line, tiny) + 22 * s, middle = box.Y + 1 * s;
+            // Whole pixels, so that the edge is as wide on every side.
+            var place = new RectangleF(MathF.Round(box.Right - 18 * s - width), MathF.Round(middle - height / 2), MathF.Round(width), MathF.Round(height));
+            var edge = Math.Max(1, MathF.Round(2 * s));
+            var (fill, border, ink) = tag.Warn ? (Color.FromArgb(42, 36, 26), orange, orange) : tag.Best ? (green, green, Color.FromArgb(12, 36, 18)) : (Color.FromArgb(32, 38, 31), Color.FromArgb(76, 84, 75), Color.FromArgb(196, 204, 194));
+            Fill(place, height / 2, border);
+            place.Inflate(-edge, -edge);
+            Fill(place, place.Height / 2, fill);
+            Line(line, tiny, ink, place.X + 9 * s, place.Y + place.Height / 2, place.Right);
+        }
+        // Without a line around it. Corners may stay square on one side.
+        void Fill(RectangleF r, float radius, Color color, bool roundLeft = true, bool roundRight = true)
+        {
+            r = RectangleF.FromLTRB(MathF.Round(r.Left), MathF.Round(r.Top), MathF.Round(r.Right), MathF.Round(r.Bottom));
+            var before = g.PixelOffsetMode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            var d = Math.Min(2 * radius, r.Height);
+            using var path = new GraphicsPath();
+            if (roundLeft) { path.AddArc(r.X, r.Bottom - d, d, d, 90, 90); path.AddArc(r.X, r.Y, d, d, 180, 90); } else path.AddLine(r.X, r.Bottom, r.X, r.Y);
+            if (roundRight) { path.AddArc(r.Right - d, r.Y, d, d, 270, 90); path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); } else path.AddLine(r.Right, r.Y, r.Right, r.Bottom);
+            path.CloseFigure();
+            using var brush = new SolidBrush(color);
+            g.FillPath(brush, path);
+            g.PixelOffsetMode = before;
         }
         void Write(string text, Font font, Color color, float x, float y, int reserved = 0)
         {
@@ -254,8 +386,9 @@ internal sealed partial class OverlayWindow : Form
             var height = MathF.Round(font.Size * (font.Size < 30 * s ? 1.25f : 1.1f));
             return new((int)MathF.Round(height * icon.Width / icon.Height), (int)height);
         }
-        static float Gap(string before, Font font) => before.Length == 0 ? 0 : font.Size * IconGap;
-        float Length(string text, Font font) => text.Length == 0 ? 0 : g.MeasureString(text, font, PointF.Empty, clip).Width;
+        // Small digits need relatively more of it.
+        float Gap(string before, Font font) => before.Length == 0 ? 0 : font.Size * (font.Size < 25 * s ? 1.5f : 1) * IconGap;
+        float Length(string text, Font font) => Drawn(text, font);
         // With a sixth of the font size free on both sides.
         float Width(List<(string Text, Bitmap? Icon)> parts, Font font) => font.Size / 3 + parts.Sum(p => Length(p.Text, font) + (p.Icon is null ? 0 : Gap(p.Text, font) + IconSize(p.Icon, font).Width));
         void Box(RectangleF r, Color fill, Color line, float width, bool dashed = false) => OverlayWindow.Box(g, s, r, fill, line, width, dashed);
@@ -263,6 +396,55 @@ internal sealed partial class OverlayWindow : Form
 
     /// <summary>The middle of the digits below the top of a line, as a share of the font size.</summary>
     private const float DigitMiddle = 0.73f;
+    private static readonly Dictionary<(string Text, string Name, float Size, FontStyle Style), float> Lengths = [];
+    /// <summary>How long a text gets. Small letters fitted to whole pixels end up shorter than Windows measures them, by 9 pixels in 100 at Full HD, so it is drawn and looked at.</summary>
+    private static float Drawn(string text, Font font)
+    {
+        if (text.Length == 0) return 0;
+        var key = (text, font.Name, font.Size, font.Style);
+        if (Lengths.TryGetValue(key, out var known)) return known;
+        // A countdown brings a new text every second.
+        if (Lengths.Count > 1000) Lengths.Clear();
+        // The mark at the end makes spaces count.
+        return Lengths[key] = Ink(text + "|") - Ink("|");
+
+        int Ink(string line)
+        {
+            using var format = new StringFormat(StringFormat.GenericTypographic);
+            format.FormatFlags |= StringFormatFlags.NoWrap;
+            using var picture = new Bitmap((int)(font.Size * (line.Length + 2) * 1.2f) + 4, font.Height + 2, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(picture))
+            {
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.DrawString(line, font, Brushes.White, 2, 0, format);
+            }
+            var data = picture.LockBits(new(Point.Empty, picture.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                for (var x = picture.Width - 1; x >= 0; x--)
+                    for (var y = 0; y < picture.Height; y++)
+                        if (Marshal.ReadByte(data.Scan0, y * data.Stride + x * 4 + 3) > 100) return x + 1;
+                return 0;
+            }
+            finally { picture.UnlockBits(data); }
+        }
+    }
+    private static readonly Dictionary<(string Name, float Size, FontStyle Style), (int Top, int Rows)> Capitals = [];
+    /// <summary>Where a capital really is when text is drawn at 0: small letters are fitted to whole pixels, so no share of the size tells it. Digits are as high.</summary>
+    private static (int Top, int Rows) Capital(Font font)
+    {
+        var key = (font.Name, font.Size, font.Style);
+        if (Capitals.TryGetValue(key, out var known)) return known;
+        using var letter = new Bitmap(font.Height * 2, font.Height * 2, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(letter))
+        {
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using var format = new StringFormat(StringFormat.GenericTypographic);
+            g.DrawString("H", font, Brushes.White, 2, 0, format);
+        }
+        int[] rows = [.. Enumerable.Range(0, letter.Height).Where(y => Enumerable.Range(0, letter.Width).Any(x => letter.GetPixel(x, y).A > 127))];
+        return Capitals[key] = rows.Length == 0 ? (0, font.Height) : (rows[0], rows[^1] - rows[0] + 1);
+    }
     private static void DrawIcon(Graphics g, Bitmap icon, Rectangle place)
     {
         using var smooth = new ImageAttributes();

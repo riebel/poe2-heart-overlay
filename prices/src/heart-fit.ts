@@ -94,20 +94,20 @@ function ownPrice(table: Pick<PairTable, 'get' | 'pool'>, mod: PoolMod): number 
 const NEAR = 0.9;
 /** Almost every pair costs about a divine, so small differences are noise: only below this share does the price beat how widely a modifier is used. */
 const CLEARLY_CHEAPER = 0.6;
-export type Choice = { index: number; reason: '' | 'fit' | 'hope' | 'price' | 'tier' | 'meta' | 'none'; hope?: PoolMod };
-/** shown: the value as the player reads it. */
-export type Candidate = { mod: PoolMod; chaos: number; shown: string };
+export type Choice = { index: number; reason: '' | 'fit' | 'chance' | 'hope' | 'price' | 'tier' | 'meta' | 'none'; hope?: PoolMod };
+/** shown: the value as the player reads it. chance: the percentage beside it, before reveal 4. */
+export type Candidate = { mod: PoolMod; chaos: number; shown: string; chance?: number };
 /** How far one prefix must lift the Heart above its average value to be what the Heart hopes for at reveal 4. */
 const HOPE = 2;
 /** The option to take: value first. Before reveal 4 only the same number on the screen counts as equal, or the frame would contradict it;
- * final prices are equal when they are near each other. Then what fits the taken modifiers, then a clearly higher price of the modifier itself, then how widely it is used,
+ * final prices are equal when they are near each other. Then what fits the taken modifiers, then the higher chance on the screen, then a clearly higher price of the modifier itself, then how widely it is used,
  * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. */
 export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidate[], taken: PoolMod[], slot: number, meta: Meta | null): Choice {
   const rows = options.map((o, index) => ({ ...o, index, fit: fit(o.mod, taken).score })), top = rows.reduce((a, b) => b.chaos > a.chaos ? b : a);
   let left = rows.filter(r => slot < 4 ? r.shown === top.shown : r.chaos >= top.chaos * NEAR);
   if (left.length === 1) return { index: left[0]!.index, reason: '' };
   const hope = slot < 4 ? hopedFor(table, taken, top.chaos * HOPE) : null;
-  const stages: [Choice['reason'], (r: typeof rows[number]) => number, number][] = [['fit', r => r.fit, 1], ['price', r => ownPrice(table, r.mod), CLEARLY_CHEAPER],
+  const stages: [Choice['reason'], (r: typeof rows[number]) => number, number][] = [['fit', r => r.fit, 1], ['chance', r => r.chance ?? 0, 1], ['price', r => ownPrice(table, r.mod), CLEARLY_CHEAPER],
     ['tier', r => r.mod.tier, 1], ['hope', r => hope ? fit(r.mod, [hope]).score : 0, 1], ['price', r => ownPrice(table, r.mod), NEAR]];
   if (meta) stages.push(['meta', r => played(r.mod, meta), NEAR]);
   for (const [reason, score, near] of stages) {

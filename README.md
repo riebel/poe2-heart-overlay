@@ -32,14 +32,14 @@ Other game languages are planned. You need Windows 10 or 11. The standalone vers
 
 ### After each reveal
 
-The green frame is the option to take. Next to every option:
+The green frame is the option to take. Next to every option, from top to bottom:
 
-- **avg** is what such a Heart ends up at on average. The highest one gets the frame.
-- **now** is what your Heart is worth right now with this option.
-- **11% chance for 5+ div** is how often such a Heart brings at least that much. All three options show the same amount, so you can compare them.
-- **9 div (9%) with Extra Fire** is the best match for this option: what the Heart would be worth with it, and how likely you get it.
+- **Ø** on the frame is what such a Heart ends up at on average. The highest one gets the green frame. If two show the same, the reason for the choice stands next to it, for example **best fit** (goes well with your other modifiers) or **best chance**.
+- **10 chaos → 43 divine** is what your Heart is worth right now with this option, and the most it can still become.
+- **The bar** shows how likely each outcome is: brown is little value, white is good, gold is great. All three options use the same limits, usually 1 and 5 divine, so you can compare them.
+- **The small squares** tell you what is still missing for white and gold, and what the Heart would be worth then. With **/** or a comma, one of the modifiers is enough. With **+** you need all of them. **…** means there are more.
 
-A high price there alone is no reason to take an option: it is usually a rare hit, and **avg** already includes it.
+A high price behind the arrow alone is no reason to take an option: it is usually a rare hit, and **Ø** already includes it. **bad fit** warns you that an option works against a modifier you already have.
 
 These are estimates from asking prices. They treat every modifier as equally likely, and how high yours rolled only counts once the overlay searches live.
 
@@ -57,7 +57,7 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 
 ![The final price of the Heart](docs/images/final-price.png)
 
-**List at** is the price to ask. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 25 chaos. You can choose another limit in the settings.
+**List for** is the price to ask. It is a little lower when others already sell a Heart with rolls as good as yours: **3 equal from 15** tells you how many and from which price. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 25 chaos. You can choose another limit in the settings.
 
 ## Keys
 

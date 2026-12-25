@@ -138,12 +138,12 @@ internal sealed partial class OverlayApp : ApplicationContext
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _icon = new() { Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, SystemInformation.SmallIconSize.Width) ?? SystemIcons.Application, Text = "Heart Overlay", ContextMenuStrip = menu, Visible = true };
         if (_session.Slot > 1) _busyAt = Clock.Now;
-        _messages.Enqueue(updated ? new($"Updated to v{Updates.Current}", 6) : new($"Heart Overlay v{Updates.Current} is running", 5, true));
+        _messages.Enqueue(updated ? new($"Heart Overlay updated to v{Updates.Current}", 6) : new($"Heart Overlay v{Updates.Current} is running", 5, true));
         Updates.CleanUp();
         _icon.DoubleClick += (_, _) => OpenSettings();
         _pricer.Answered += ShowPrices;
         _pricer.Noticed += notice => { _notice = notice; if (notice.Away) { if (_shown || Reading) Leave(); _wellOpen = false; } Log(new { type = "notice", line = notice.Line(Clock.Now) }); };
-        _pricer.Stopped += () => { _stopped = true; if (_shown && _current is { Final: false } open) Draw(open with { Header = "No prices · please restart the overlay", Tags = [.. open.Tags.Select(t => t.Title == "…" ? new("…", "prices unavailable", false) : t with { Best = false })], Final = true }); };
+        _pricer.Stopped += () => { _stopped = true; if (_shown && _current is { Final: false } open) Draw(open with { Header = "No prices · please restart the overlay", Tags = [.. open.Tags.Select(t => t.Title == "…" ? new("…", "prices unavailable", false) : t with { Best = false, Chip = t.Best ? null : t.Chip })], Final = true }); };
         // Starting or ready again: another league has begun, with other prices.
         _pricer.StatusChanged += _ => _answered = null;
         _pricer.StatusChanged += text => _icon.Text = $"Heart Overlay · {text}"[..Math.Min(127, text.Length + 16)];
@@ -191,7 +191,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             }
             if (release.Version == _newVersion) return;
             _newVersion = release.Version;
-            if (!asked) _messages.Enqueue(new($"v{release.Version} is out · right-click the tray icon", 8));
+            if (!asked) _messages.Enqueue(new($"Heart Overlay v{release.Version} is out · right-click the tray icon", 8));
             Log(new { type = "update", version = release.Version.ToString() });
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -231,7 +231,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             await Rest();
             _messages.Clear();
             _messageUntil = null;
-            _messages.Enqueue(new($"Updating to v{release.Version} · back in a moment", 3));
+            _messages.Enqueue(new($"Heart Overlay updating to v{release.Version}", 3));
             // The three seconds, two looks at the game and the fading.
             try { await Clock.Delay(4000, off); }
             // With the game in the background the announcement still waits to be shown.
@@ -599,7 +599,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             if (seen || open) { _session.Read(options); _wellOpen = true; } else _session.Drop();
             if (_early >= 0 && _session.Pick(_early)) Log(new { type = "pick", slot = _session.Slot, row = _early + 1, mod = options[_early].Text, early = true });
             (_shown, _shownFor) = (true, layout);
-            Draw(new(request, read == 3 ? $"Reveal {_session.Slot}/4 · {_session.Side}" : $"Not all read: press {Settings.Name(_settings.ReadAgain)}",
+            Draw(new(request, read == 3 ? $"Reveal {_session.Slot}/4" : $"Not all read: press {Settings.Name(_settings.ReadAgain)}",
                 options.Select(o => !o.Ok ? new Tag("?", "not recognized", false) : new Tag("…", _pricer.Running ? "loading price" : "prices unavailable", false)).ToArray(), read == 0 || !_pricer.Running));
             var asked = string.Join('|', [$"{_session.Slot}", .. _session.Taken.Select(t => t.Text), .. options.Select(o => o.Text)]);
             // The same options again: no second live search.

@@ -93,7 +93,9 @@ internal static class Checks
     }
 
     /// <summary>Stand-in prices for the drawing checks.</summary>
-    private static Tag[] Sample(IReadOnlyList<ModMatch> options) => options.Select((o, i) => new Tag(i == 2 ? "10 div" : "20c", o.Ok ? o.Text : "not recognized", i == 2, i == 0 ? "does not fit Spell Crit Damage" : i == 2 ? "List at: 9 div · 10 equal from 10 div" : "tied · mod itself worth more", i == 0)).ToArray();
+    private static Tag[] Sample(IReadOnlyList<ModMatch> options) => options.Select((o, i) => !o.Ok ? new Tag("?", "not recognized", false) : i == 2 ? new Tag("10 div", "84 offers", true, "List for 9 div", Rivals: "10 equal from 10 div") : i == 0 ? new Tag("20c", "price 2 h old", false, Warn: true, Chip: "bad fit") : new Tag("10c+", "not checked yet", false)).ToArray();
+    private static Need[] Needs(Need good, Need best) => [good, best];
+    private static Share[] Bar(double poor, double good, double best, string rare = "<1%") => [.. new[] { poor, good, best }.Select((p, i) => new Share(i, p, p < 0.01 ? rare : $"{p:0%}".Replace(" ", ""))).Where(p => p.Part > 0)];
 
     /// <summary>The whole way without the game: image, text recognition, price side, drawn overlay. taken: "1=text;2=text".</summary>
     public static int Price(ModCatalog catalog, int slot, string image, string target, string taken)
@@ -127,6 +129,26 @@ internal static class Checks
         return last.Final ? 0 : 1;
     }
 
+    /// <summary>Draws answers of the price side, one per line in a file, over a picture of the game or of the options alone. Each goes to a picture of its own, numbered from 1.</summary>
+    public static int Draw(string answers, string image, string target)
+    {
+        using var picture = new Bitmap(image);
+        var whole = picture.Width >= 1600;
+        var layout = new Layout(whole ? new(Point.Empty, picture.Size) : new(0, 0, 3840, 2160));
+        foreach (var (line, i) in File.ReadLines(answers).Select((l, i) => (l, i + 1)))
+        {
+            var answer = JsonSerializer.Deserialize<PriceAnswer>(line, JsonSerializerOptions.Web)!;
+            using var screen = new Bitmap(layout.Client.Width, layout.Client.Height);
+            using var g = Graphics.FromImage(screen);
+            g.Clear(Color.FromArgb(24, 40, 20));
+            g.DrawImage(picture, whole ? layout.Client : layout.Options);
+            var (overlay, position) = OverlayWindow.Render(layout, answer.Header, answer.Tags, !answer.Omen, spin: answer.Final ? -1 : 3, reroll: answer.Reroll, likely: answer.Likely);
+            using (overlay) g.DrawImage(overlay, position);
+            screen.Save(Path.ChangeExtension(target, $".{i}.png"));
+        }
+        return 0;
+    }
+
     public static int Preview(ModCatalog catalog, string image, string target)
     {
         var layout = new Layout(new(0, 0, 3840, 2160));
@@ -137,7 +159,7 @@ internal static class Checks
         g.DrawImage(panel, layout.Options);
         using var region = screen.Clone(layout.Options, screen.PixelFormat);
         var options = Task.Run(() => new OptionReader(catalog).ReadAsync(region)).Result;
-        var (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4 · Prefix", Sample(options), pause: new PriceAnswer(0, "", [], true, LockedUntil: DateTimeOffset.Now.AddSeconds(372).ToUnixTimeMilliseconds()).Pause(DateTimeOffset.Now));
+        var (overlay, position) = OverlayWindow.Render(layout, "Reveal 4/4 · not all checked live", Sample(options), pause: new PriceAnswer(0, "", [], true, LockedUntil: DateTimeOffset.Now.AddSeconds(372).ToUnixTimeMilliseconds()).Pause(DateTimeOffset.Now));
         using (overlay) g.DrawImage(overlay, position);
         using var part = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         part.Save(target);
@@ -157,7 +179,7 @@ internal static class Checks
         }
         using var alone = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         alone.Save(Path.ChangeExtension(target, ".notice.png"));
-        foreach (var (name, text) in new[] { ("running", "Heart Overlay v0.20.10 is running"), ("update", "Updating to v0.20.10 · back in a moment"), ("updated", "Updated to v0.20.10"), ("version", "v0.20.10 is out · right-click the tray icon") })
+        foreach (var (name, text) in new[] { ("running", "Heart Overlay v0.20.10 is running"), ("update", "Heart Overlay updating to v0.20.10"), ("updated", "Heart Overlay updated to v0.20.10"), ("version", "Heart Overlay v0.20.10 is out · right-click the tray icon") })
         {
             g.Clear(Color.FromArgb(24, 40, 20));
             (overlay, position) = OverlayWindow.RenderMessage(layout, text);
@@ -167,8 +189,10 @@ internal static class Checks
         }
         g.Clear(Color.FromArgb(24, 40, 20));
         g.DrawImage(panel, layout.Options);
-        (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4 · Prefix · rolls not counted yet", [new("avg 4.9 div", "40 div (<1%) with Extra Lightning + Rage on Hit", true, Side: "now 1.1 div", Chance: "31% chance for 5+ div · tied, more in demand"),
-            new("avg 4.4 div", "20 div (<1%) with Extra Fire + Attack Speed", false, Side: "now 10c", Chance: "27% chance for 5+ div"), new("avg 10.4+ div", "6.1 div (9%) with Extra Lightning", false, null, true, "now 1.1+ div", "88%+ chance for 10+ div · does not fit Extra Chaos")]);
+        var both = new Need(2, "6–25 div", ["Extra Chaos", "Rage on Hit"], true);
+        (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4", [new("10c", "", true, Chip: "Ø 22c · best chance", Most: new("25 div", 2), Bar: Bar(0.63, 0.35, 0.02), Needs: Needs(new(1, "1 div", ["Extra Fire", "Extra Cold", "Extra Chaos", "Skill Speed"]), both)),
+            new("10c", "", false, Chip: "Ø 21c", Most: new("25 div", 2), Bar: Bar(0.77, 0.21, 0.02), Needs: Needs(new(1, "1.6 div", ["Extra Fire", "Life on Kill"], true, true), both)),
+            new("1.1+ div", "", false, Warn: true, Chip: "Ø 10.4+ div · bad fit", Most: new("38 div", 2), Bar: Bar(0, 0.97, 0.03), Needs: Needs(new(1, "1–1.9 div", ["Extra Chaos", "Ice Crystal", "Minion Phys Reduction", "Life on Poison Kill"]), new(2, "8.5–38 div", ["Extra Fire", "Extra Lightning", "Extra Cold", "Cooldown"])))]);
         using (overlay) g.DrawImage(overlay, position);
         using var average = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         average.Save(Path.ChangeExtension(target, ".average.png"));
@@ -179,18 +203,18 @@ internal static class Checks
             using var small = Graphics.FromImage(hd);
             small.Clear(Color.FromArgb(24, 40, 20));
             small.DrawImage(panel, half.Options);
-            (overlay, position) = OverlayWindow.Render(half, "Reveal 4/4 · final price 15 div", [new("40c", "with Extra Fire · 2 h old", false), new("15 div", "with Extra Fire + Rage on Hit · 29 offers", true, "List at: 14 div · 3 equal from 15 div"), new("10c+", "max 43 div: Extra Lightning + Rage on Hit", false, "does not fit Extra Chaos", true, "avg 2.3+ div")]);
+            (overlay, position) = OverlayWindow.Render(half, "Reveal 4/4 · final price 15 div", [new("40c", "price 2 h old", false), new("1.1 div", "72 offers", true, "Reforge", Chip: "best demand", Rivals: "2 equal from 1.1 div", Reforge: true), new("20c", "", false, Chip: "Ø 6.2 div", Most: new("20 div", 2), Bar: Bar(0.33, 0.34, 0.33), Needs: Needs(new(1, "1 div", ["Ice Crystal", "Minion Revive", "Thorns Crit", "Evasion"]), new(2, "10–20 div", ["Extra Chaos", "Extra Lightning", "Extra Fire", "Cooldown"])))]);
             using (overlay) small.DrawImage(overlay, position);
             using var corner = hd.Clone(new(350, 410, 800, 390), hd.PixelFormat);
             corner.Save(Path.ChangeExtension(target, ".fullhd.png"));
         }
         g.Clear(Color.Black);
-        (overlay, position) = OverlayWindow.Render(layout, "Final price 1.1 div · reroll now", [new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false), new("1.1 div", "even without this mod", false)], reroll: true);
+        (overlay, position) = OverlayWindow.Render(layout, "Final price 1.1 div · reroll now", [new("1.1 div", "72 offers", false), new("1.1 div", "72 offers", false), new("1.1 div", "72 offers", false)], reroll: true);
         using (overlay) g.DrawImage(overlay, position);
         using var reroll = screen.Clone(new(597, 376, 1794, 1371), screen.PixelFormat);
         reroll.Save(Path.ChangeExtension(target, ".reroll.png"));
         g.Clear(Color.Black);
-        (overlay, position) = OverlayWindow.Render(layout, "Reroll likely · searching live 1/3", [new("20c", "even without this mod", false), new("20c", "even without this mod", false), new("1 div", "with Extra Lightning · 2 h old", false)], spin: 3, reroll: true, likely: true);
+        (overlay, position) = OverlayWindow.Render(layout, "Reroll likely · searching live 1/3", [new("20c", "price 2 h old", false), new("20c", "price 2 h old", false), new("1 div", "price 2 h old", false)], spin: 3, reroll: true, likely: true);
         using (overlay) g.DrawImage(overlay, position);
         using var likely = screen.Clone(new(597, 376, 1794, 1371), screen.PixelFormat);
         likely.Save(Path.ChangeExtension(target, ".likely.png"));
@@ -335,7 +359,7 @@ internal static class Checks
         Wait(400);
         using var picture = Native.Photo(layout.Options);
         var options = Task.Run(() => new OptionReader(catalog).ReadAsync(picture)).Result;
-        overlay.Display(layout, "Reveal 1/4 · Prefix", Sample(options));
+        overlay.Display(layout, "Reveal 4/4 · not all checked live", Sample(options));
         Wait(300);
         // Losing and regaining the focus must not lose the picture.
         overlay.Visible = false;
