@@ -13,6 +13,7 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 - `app/`: the overlay (C#, Windows Forms)
 - `prices/`: prices and advice (TypeScript), started by the overlay. Tests: `npm test`
 - `server/`: service and web server configuration for the price table (`prices/src/table-server.ts`)
+- `prices/sim/`: the measuring stand for the price logic, see below
 - `tests/clicks/`: the click test, see below
 - `app/data/desecrated-mods.json`: the modifiers from the trade site, to be renewed when a league adds new ones
 
@@ -79,3 +80,12 @@ dotnet run --project tests/clicks -c Release -- 1000 1
 ```
 
 The numbers are how many sequences and the first seed; the same seed always plays the same sequence. A sequence that ends in a difference is cut down to the steps it needs. `tests/clicks/Game.cs` holds what is known about the game's behaviour, `StandIns.cs` replaces the clock, the screen, the text recognition and the prices. So it says nothing about reading the screen or about the prices themselves.
+
+The measuring stand plays made-up Hearts through the real price logic against a made-up market and counts searches, breaks and lost value. The prices start from the table of the server; what that table does not know is made up in proportion, so the numbers compare two versions and say little about the real market:
+
+```
+cd prices
+npm run play -- --hearts 300 --base main --server-hours 10
+```
+
+`--base` plays the same Hearts with the code of that commit, `--server-hours` lets each version fill the table by its own rules first, `--log` plays the reveals of an `overlay-log.jsonl`.

@@ -5,8 +5,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit --noUnusedLocals -p .",
+    "check": "tsc --noEmit --noUnusedLocals -p . && tsc --noEmit --noUnusedLocals -p sim",
     "test": "tsx --test test/*.test.ts",
+    "play": "tsx sim/play.ts",
     "build": "node build.mjs"
   },
   "dependencies": {
