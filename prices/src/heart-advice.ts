@@ -63,7 +63,7 @@ export function prospects(table: Pairs, taken: PoolMod[], nextSlot: number, trip
  * The most a Heart with these modifiers can still become, by known prices, and what it needs for that (empty: it is there already).
  * now: what the modifiers fetch as they are, null while no price says so. worth: as for the expected value.
  */
-export function bestCase(table: Pairs & Pick<PairTable, 'getTriple' | 'triples'>, known: PoolMod[], nextSlot: number, chaosPerDivine: number, worth = 0): { chaos: number; missing: PoolMod[]; now: number | null } | null {
+export function bestCase(table: Pairs & Pick<PairTable, 'getTriple' | 'allTriples'>, known: PoolMod[], nextSlot: number, chaosPerDivine: number, worth = 0): { chaos: number; missing: PoolMod[]; now: number | null } | null {
   const suffixes = Math.max(0, 4 - nextSlot);
   let best: { chaos: number; missing: PoolMod[] } | null = worth ? { chaos: worth, missing: [] } : null, now: number | null = worth || null;
   const look = (mods: PoolMod[], chaos: number | null | undefined) => {
@@ -73,7 +73,7 @@ export function bestCase(table: Pairs & Pick<PairTable, 'getTriple' | 'triples'>
     if (!best || chaos > best.chaos || (chaos === best.chaos && missing.length < best.missing.length)) best = { chaos, missing };
   };
   for (const mod of known) for (const other of table.pool) if (other !== mod) look([mod, other], table.get(mod, other)?.chaos);
-  for (const mods of table.triples(chaosPerDivine)) look(mods, table.getTriple(mods)?.chaos);
+  for (const mods of table.allTriples(chaosPerDivine)) look(mods, table.getTriple(mods)?.chaos);
   return best && { ...(best as { chaos: number; missing: PoolMod[] }), now };
 }
 
@@ -83,13 +83,13 @@ export function bestCase(table: Pairs & Pick<PairTable, 'getTriple' | 'triples'>
  * missing: share of the pairs that matter for reveal 4 and have no price yet.
  * missingTriples: the same for three modifiers together, 0 if none of them is worth a search.
  */
-export function omenValue(table: Pairs & Pick<PairTable, 'isWanted' | 'getTriple' | 'triples'>, taken: PoolMod[], chaosPerDivine: number, worth = 0): { plain: number; withOmen: number; missing: number; missingTriples: number } {
-  const triples = table.triples(chaosPerDivine).flatMap(mods => {
+export function omenValue(table: Pairs & Pick<PairTable, 'isWanted' | 'getTriple' | 'allTriples'>, taken: PoolMod[], chaosPerDivine: number, worth = 0): { plain: number; withOmen: number; missing: number; missingTriples: number } {
+  const triples = table.allTriples(chaosPerDivine).flatMap(mods => {
     const open = mods.filter(m => !taken.includes(m));
     return open.length === 1 && open[0]!.side === 'prefix' && !excluded(open[0]!, taken) ? [{ mod: open[0]!, entry: table.getTriple(mods) }] : [];
   });
   let floor = Math.max(MATERIAL_CHAOS, worth), wanted = 0, unknown = 0;
-  if (!worth) for (const [i, a] of taken.entries()) for (const b of taken.slice(i + 1)) floor = Math.max(floor, pairValue(table, a, b));
+  if (!worth) for (const [i, a] of taken.entries()) for (const b of taken.slice(i + 1)) floor = Math.max(floor, pairValue(table, a, b), table.getTriple(taken)?.chaos ?? 0);
   const values = table.pool.filter(m => m.side === 'prefix' && !excluded(m, taken)).map(mod => {
     for (const other of taken) if (table.isWanted(mod, other)) { wanted++; if (!table.get(mod, other)) unknown++; }
     return Math.max(floor, ...taken.map(other => pairValue(table, mod, other)), ...triples.map(t => t.mod === mod ? t.entry?.chaos ?? 0 : 0));

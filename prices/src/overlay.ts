@@ -17,7 +17,7 @@ import { buildPool } from './heart-pool.js';
 import { PairTable } from './heart-table.js';
 import { OverlayService, requestSchema, type OverlayMessage } from './overlay-service.js';
 import { NinjaRates } from './rates.js';
-import { TABLE_URL, TableDownload, webCall } from './table-sync.js';
+import { TABLE_URL, TableDownload, webCall, webTell } from './table-sync.js';
 
 const stateDir = resolve(process.env.HEART_DATA_DIR ?? join(homedir(), '.heart-overlay'));
 /** Answers only, for tests: no table download. */
@@ -32,14 +32,16 @@ const lines = createInterface({ input: process.stdin });
 const gameLogSchema = z.object({ type: z.literal('gamelog'), path: z.string().min(1) });
 let areas: AreaLog | null = null;
 /** Sent at the start and whenever the user saves the settings. */
-const settingsSchema = z.object({ type: z.literal('settings'), reforgeUpTo: z.number().nonnegative() });
+const settingsSchema = z.object({ type: z.literal('settings'), reforgeUpTo: z.number().nonnegative(), tellMissing: z.boolean().optional() });
 let reforgeUpTo: number | undefined;
+/** Off until the settings say otherwise. */
+let tellMissing = false;
 const parse = (line: string) => {
   try {
     const message: unknown = JSON.parse(line), log = gameLogSchema.safeParse(message);
     if (log.success) { areas = new AreaLog(log.data.path); return undefined; }
     const settings = settingsSchema.safeParse(message);
-    if (settings.success) { ({ reforgeUpTo } = settings.data); return undefined; }
+    if (settings.success) { ({ reforgeUpTo, tellMissing = false } = settings.data); return undefined; }
     return requestSchema.parse(message);
   }
   catch { console.error('Unreadable request:', line.slice(0, 200)); return undefined; }
@@ -118,10 +120,12 @@ async function serve(begun?: string): Promise<string | undefined> {
   await lookAround();
   // HEART_TABLE_URL: another server, or empty for none.
   const tableUrl = process.env.HEART_TABLE_URL ?? TABLE_URL;
-  const server = background && tableUrl ? new TableDownload(webCall(tableUrl), league, table) : null;
+  const tell = tableUrl ? webTell(tableUrl) : undefined;
+  // Asked again at the last moment: the setting may have changed while the prices were downloaded.
+  const server = background && tableUrl ? new TableDownload(webCall(tableUrl), league, table, undefined, tell && (async (season, sets) => { if (tellMissing) await tell(season, sets); })) : null;
   let failed = '', loading: Promise<void> = Promise.resolve();
   const service = new OverlayService(trade, rates, table, league, entries, send, undefined,
-    { reforgeUpTo: () => reforgeUpTo, tableMissing: () => server && !server.loaded && table.size < FEW_PRICES ? failed ? 'price table unreachable' : 'loading the price table' : null, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
+    { reforgeUpTo: () => reforgeUpTo, missed: mods => { if (tellMissing) server?.miss(mods); }, tableMissing: () => server && !server.loaded && table.size < FEW_PRICES ? failed ? 'price table unreachable' : 'loading the price table' : null, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
   receive = line => {
     heard = Date.now();
     const request = parse(line);
@@ -136,6 +140,7 @@ async function serve(begun?: string): Promise<string | undefined> {
   /** Not awaited: a slow connection must not hold up a reveal. */
   const download = async () => {
     // Once at the start wherever the player is: the first reveal needs it.
+    if (!tellMissing) server?.forget();
     if (!server?.due || (server.loaded && elsewhere())) return;
     try {
       const taken = await server.load();

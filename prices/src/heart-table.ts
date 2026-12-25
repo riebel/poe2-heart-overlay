@@ -25,6 +25,7 @@ const MISSING_TRIPLE = 1.8;
 const MISSING_SUFFIX = 1.7;
 /** After those and every missing pair, but before prices that are only a little overdue. */
 const MISSING_AROUND = 1.3;
+const FORGOTTEN_MS = 7 * 24 * HOUR;
 /** Valuable pairs move the advice most and are looked up again first. */
 function maxAge(entry: Entry, chaosPerDivine: number, mods: number): number {
   const divines = (entry.chaos ?? 0) / chaosPerDivine;
@@ -89,8 +90,16 @@ export class PairTable {
     return parts.length >= 2 && parts.length <= 3 && parts.every(part => this.pool.some(m => m.key === part));
   }
   get(a: PoolMod, b: PoolMod): Entry | undefined { return this.pairs.get(keyOf([a, b])); }
-  /** Takes two modifiers as well. */
-  getTriple(mods: PoolMod[]): Entry | undefined { return this.pairs.get(keyOf(mods)); }
+  /** Takes two modifiers as well. Three that nobody asks for any more are not looked up again, so an old price of them counts as none. */
+  getTriple(mods: PoolMod[]): Entry | undefined {
+    const entry = this.pairs.get(keyOf(mods));
+    return entry && mods.length === 3 && this.now() - entry.at > FORGOTTEN_MS ? undefined : entry;
+  }
+  /** Whether the price is missing or older than it should be. */
+  needs(mods: PoolMod[], chaosPerDivine: number): boolean {
+    const entry = this.getTriple(mods);
+    return (!entry || this.now() - entry.at > maxAge(entry, chaosPerDivine, mods.length)) && (this.unclear.get(keyOf(mods)) ?? 0) <= this.now();
+  }
   /**
    * The partner whose missing price says most about a modifier: a prefix already taken, then the prefixes that carry the
    * most valuable known pairs. null: all of those are known.
@@ -113,14 +122,22 @@ export class PairTable {
     return [...carried, ...pairs.flatMap(([a, b]) => strong.filter(m => m.side === 'suffix' && m.statId !== a.statId && m.statId !== b.statId)
       .map(suffix => [a, b, suffix])).filter(mods => !known.has(keyOf(mods)))];
   }
+  /** Every three worth a price: those and any third modifier around a valuable pair. */
+  allTriples(chaosPerDivine: number): PoolMod[][] {
+    return [...new Map([...this.triples(chaosPerDivine), ...this.around(chaosPerDivine).map(t => t.mods)].map(mods => [keyOf(mods), mods])).values()];
+  }
   /**
-   * Prices of three modifiers together, only for prefixes whose wanted suffixes have all been looked up:
-   * otherwise a suffix would win just because its price is the one already known.
+   * Prices of three modifiers together, only for pairs whose third modifiers have all been looked up:
+   * otherwise one would win just because its price is the one already known.
    */
   settledTriples(chaosPerDivine: number): { mods: PoolMod[]; chaos: number }[] {
-    const all = this.triples(chaosPerDivine).map(mods => ({ mods, entry: this.getTriple(mods), pair: keyOf(mods.slice(0, 2)) }));
-    const open = new Set(all.filter(t => !t.entry).map(t => t.pair));
-    return all.flatMap(({ mods, entry, pair }) => entry?.chaos != null && !open.has(pair) ? [{ mods, chaos: entry.chaos }] : []);
+    const settled = new Map<string, { mods: PoolMod[]; chaos: number }>();
+    // Each kind by itself: while the many around a valuable pair are being filled, the prefixes with all wanted suffixes count already.
+    for (const kind of [this.triples(chaosPerDivine).map(mods => ({ mods, pair: keyOf(mods.slice(0, 2)) })), this.around(chaosPerDivine)]) {
+      const all = kind.map(t => ({ ...t, entry: this.getTriple(t.mods) })), open = new Set(all.filter(t => !t.entry).map(t => t.pair));
+      for (const { mods, pair, entry } of all) if (entry?.chaos != null && !open.has(pair)) settled.set(keyOf(mods), { mods, chaos: entry.chaos });
+    }
+    return [...settled.values()];
   }
   /** Those whose suffix carries value itself. */
   carried(chaosPerDivine: number): PoolMod[][] {
@@ -135,20 +152,20 @@ export class PairTable {
   }
 
   /**
-   * Every third modifier on top of every valuable pair, for the server: the best option of reveal 4 often depends on one that triples() leaves out.
-   * Not where two of the three have too few offers already: then the three have no market either.
+   * Every third modifier on top of every valuable pair: the best option of reveal 4 often depends on one that triples() leaves out.
+   * Not where two of the three have too few offers already: then the three have no market either. The same three come once for each valuable pair in them.
    */
-  private around(chaosPerDivine: number): PoolMod[][] {
-    const found = new Map<string, PoolMod[]>();
+  private around(chaosPerDivine: number): { mods: PoolMod[]; pair: string }[] {
+    const found: { mods: PoolMod[]; pair: string }[] = [];
     for (const [i, a] of this.pool.entries()) for (const b of this.pool.slice(i + 1)) {
       if ((this.get(a, b)?.chaos ?? 0) < VALUABLE_DIVINES * chaosPerDivine) continue;
       for (const third of this.pool) {
         const mods = [a, b, third];
         if (excluded(third, [a, b]) || (a.side === b.side && b.side === third.side) || [a, b].some(m => (this.get(m, third)?.offers ?? MIN_OFFERS) < MIN_OFFERS)) continue;
-        found.set(keyOf(mods), mods);
+        found.push({ mods, pair: keyOf([a, b]) });
       }
     }
-    return [...found.values()];
+    return found;
   }
   /** Known prices of three that are valuable themselves. They stay fresh when their pairs lose value and triples() drops them: reveal 4 still reads them. */
   private valuableTriples(chaosPerDivine: number): PoolMod[][] {
@@ -162,7 +179,7 @@ export class PairTable {
   next(chaosPerDivine: number, always = false): PoolMod[] | null {
     let best: PoolMod[] | null = null, top = 0;
     const carried = new Set(this.carried(chaosPerDivine).map(keyOf)), triples = this.triples(chaosPerDivine), first = new Set(triples.map(keyOf));
-    for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)]) {
+    for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.valuableTriples(chaosPerDivine)]) {
       const key = keyOf(mods), entry = this.pairs.get(key);
       if ((this.unclear.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.
@@ -176,7 +193,7 @@ export class PairTable {
   private rankSuffix([a, b]: PoolMod[], chaosPerDivine: number): number {
     return MISSING_SUFFIX + Math.min(0.09, (this.get(a!, b!)?.chaos ?? 0) / chaosPerDivine / 1000);
   }
-  tripleProgress(chaosPerDivine: number) { const all = new Map([...this.triples(chaosPerDivine), ...this.around(chaosPerDivine)].map(mods => [keyOf(mods), mods])); return { known: [...all.values()].filter(mods => this.getTriple(mods)).length, wanted: all.size }; }
+  tripleProgress(chaosPerDivine: number) { const all = this.allTriples(chaosPerDivine); return { known: all.filter(mods => this.getTriple(mods)).length, wanted: all.length }; }
   progress() { return { known: this.wanted.filter(([a, b]) => this.get(a, b)).length, wanted: this.wanted.length }; }
   /** Share of the wanted pairs with this modifier that have been looked up. */
   coverage(mod: PoolMod): number {

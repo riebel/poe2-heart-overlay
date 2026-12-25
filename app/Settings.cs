@@ -4,12 +4,12 @@ namespace HeartOverlay;
 
 /// <summary>What the user can change, kept in settings.json in the data folder. An empty GameFolder means: find it.
 /// ReforgeUpTo: a Heart that sells for no more chaos than this is material.</summary>
-internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F8, string GameFolder = "", bool AutoUpdate = true, int ReforgeUpTo = 25)
+internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F8, string GameFolder = "", bool AutoUpdate = true, int ReforgeUpTo = 25, bool TellMissing = true)
 {
     public const int MostChaos = 1000;
     private static string FilePath => Path.Combine(Folders.Data, "settings.json");
     private static readonly KeysConverter Names = new();
-    private sealed record Stored(string? ReadAgain, string? NewHeart, string? GameFolder, bool? AutoUpdate, int? ReforgeUpTo);
+    private sealed record Stored(string? ReadAgain, string? NewHeart, string? GameFolder, bool? AutoUpdate, int? ReforgeUpTo, bool? TellMissing);
 
     /// <summary>A missing or damaged entry falls back to its default.</summary>
     public static Settings Load(string? path = null)
@@ -20,7 +20,7 @@ internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F
         {
             if (!File.Exists(path) || JsonSerializer.Deserialize<Stored>(File.ReadAllText(path)) is not { } stored) return standard;
             var loaded = new Settings(Parse(stored.ReadAgain) ?? standard.ReadAgain, Parse(stored.NewHeart) ?? standard.NewHeart, stored.GameFolder ?? "", stored.AutoUpdate ?? true,
-                stored.ReforgeUpTo is >= 0 and <= MostChaos and var chaos ? chaos : standard.ReforgeUpTo);
+                stored.ReforgeUpTo is >= 0 and <= MostChaos and var chaos ? chaos : standard.ReforgeUpTo, stored.TellMissing ?? standard.TellMissing);
             return loaded.ReadAgain == loaded.NewHeart ? loaded with { ReadAgain = standard.ReadAgain, NewHeart = standard.NewHeart } : loaded;
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return standard; }
@@ -31,7 +31,7 @@ internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F
         path ??= FilePath;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // On a full disk the settings from before stay whole.
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate, ReforgeUpTo), new JsonSerializerOptions(Program.Json) { WriteIndented = true }));
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate, ReforgeUpTo, TellMissing), new JsonSerializerOptions(Program.Json) { WriteIndented = true }));
         File.Move(path + ".tmp", path, true);
     }
 

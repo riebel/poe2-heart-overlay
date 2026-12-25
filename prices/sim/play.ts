@@ -65,7 +65,7 @@ class Market {
       return base >= 2 * DIVINE && entry.chaos ? [Math.max(1, entry.chaos / base)] : [];
     }).sort((a, b) => a - b);
   }
-  /** For any roll. */
+  /** For any roll. Three modifiers have 2 to 20 % of the offers of the rarest two of them (162 prices of 25 Dec 2026). */
   price(keys: string[]): { chaos: number; offers: number } {
     const key = [...keys].sort().join('+'), entry = this.known[key], roll = chance(key);
     if (keys.length === 2) {
@@ -75,7 +75,7 @@ class Market {
     }
     const pairs = pairsOf(keys).map(p => this.price(p.split('+'))), base = Math.max(...pairs.map(p => p.chaos));
     return { chaos: entry?.chaos ? Math.max(base, entry.chaos) : base * (this.factors[Math.floor(roll * this.factors.length)] ?? 1),
-      offers: entry?.offers ?? Math.round(Math.min(...pairs.map(p => p.offers)) * (0.05 + 0.25 * chance(`${key}#`))) };
+      offers: entry?.offers ?? Math.round(Math.min(...pairs.map(p => p.offers)) * 0.02 * 10 ** chance(`${key}#`)) };
   }
   /** With rolls at least as good as these, from 0 (lowest) to 1. */
   rolled(mods: { key: string; roll: number }[]) {
@@ -90,7 +90,7 @@ class Market {
 }
 const pairsOf = (keys: string[]) => keys.flatMap((a, i) => keys.slice(i + 1).map(b => [a, b].sort().join('+')));
 
-type Played = { searches: number; paused: boolean; kind: string; value: number; shown: number | null; reforge: boolean; list: boolean; mods: string };
+type Played = { searches: number; paused: boolean; kind: string; worth: number; value: number; shown: number | null; reforge: boolean; list: boolean; mods: string };
 
 /** The trade site: real limiter, made-up answers. */
 function tradeSite(code: Code, pool: PoolMod[], market: Market, clock: { now: number }, rollOf: (mod: PoolMod) => number, onHeart: () => PoolMod[]) {
@@ -169,7 +169,7 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
     const top = Math.max(0, ...options.flatMap(o => [...own, o].flatMap((a, i, all) => all.slice(i + 1).flatMap((b, j) => [saved.entries[[a.key, b.key].sort().join('+')], ...all.slice(i + j + 2).map(c => saved.entries[[a.key, b.key, c.key].sort().join('+')])]))).map(e => e?.chaos ?? 0));
     const index = message.tags.findIndex(t => t.best), tag = message.tags[index], amount = tag?.title.match(/([\d.]+)\s*(div|c)/), advice = tag?.note ?? '';
     own.push(options[Math.max(0, index)]!);
-    hearts.push({ searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', value: market.heart(rolled(own)) - cost,
+    hearts.push({ searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
       shown: amount ? Number(amount[1]) * (amount[2] === 'div' ? DIVINE : 1) : null, reforge: /Reforge/.test(advice), list: /List/.test(advice), mods: own.map(m => m.short).join(', ') });
     await service.handle({ type: 'done' });
   }
@@ -192,14 +192,17 @@ function readLog(path: string): string[][][] {
   return hearts;
 }
 
+/** What the player gets: a Heart that is reforged brings only the material. Without advice the price shown decides. */
+const REFORGED = 10;
+const gets = (h: Played) => h.reforge || (!h.list && (h.shown ?? 0) <= LIMIT) ? h.value - Math.max(0, h.worth - REFORGED) : h.value;
 const mean = (numbers: number[]) => numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : 0;
 const quantile = (numbers: number[], q: number) => [...numbers].sort((a, b) => a - b)[Math.floor(q * (numbers.length - 1))] ?? 0;
 function report(name: string, { hearts, peak }: { hearts: Played[]; peak: number }): void {
-  const share = (list: unknown[]) => `${(100 * list.length / hearts.length).toFixed(1)}%`, wrong = hearts.filter(h => h.reforge && h.value > LIMIT);
+  const share = (list: unknown[]) => `${(100 * list.length / hearts.length).toFixed(1)}%`, wrong = hearts.filter(h => h.reforge && h.worth > LIMIT);
   const off = (list: Played[], q: number) => `${(100 * quantile(list.filter(h => h.shown !== null && h.value > LIMIT).map(h => Math.abs(h.shown! - h.value) / h.value), q)).toFixed(0)}%`;
   console.log(`${name}: ${mean(hearts.map(h => h.searches)).toFixed(2)} searches per Heart, most in ten minutes ${peak}, Hearts with a break ${share(hearts.filter(h => h.paused))}`);
   for (const kind of ['dud', 'middle', 'valuable']) { const own = hearts.filter(h => h.kind === kind); console.log(`  ${kind.padEnd(8)} ${share(own).padStart(6)}  ${mean(own.map(h => h.searches)).toFixed(2)} searches, price off by ${off(own, 0.5)} (median), ${off(own, 0.9)} (nine of ten) where worth more than the limit`); }
-  console.log(`  worth ${(mean(hearts.map(h => h.value)) / DIVINE).toFixed(3)} div on average; "Reforge" although worth more than the limit ${share(wrong)}, the dearest ${(Math.max(0, ...wrong.map(h => h.value)) / DIVINE).toFixed(1)} div`);
+  console.log(`  worth ${(mean(hearts.map(h => h.value)) / DIVINE).toFixed(3)} div on average, the player gets ${(mean(hearts.map(gets)) / DIVINE).toFixed(3)}; no advice ${share(hearts.filter(h => !h.reforge && !h.list))}; "Reforge" although worth more than the limit ${share(wrong)}, the dearest ${(Math.max(0, ...wrong.map(h => h.worth)) / DIVINE).toFixed(1)} div`);
 }
 
 type Result = { hearts: Played[]; peak: number };
@@ -230,7 +233,7 @@ try {
     if (base) report(args.base!, base);
     report('working copy', now);
     if (base) {
-      const change = now.hearts.map((h, i) => (h.value - base.hearts[i]!.value) / DIVINE), other = now.hearts.filter((h, i) => h.mods !== base.hearts[i]!.mods).length, spread = Math.sqrt(mean(change.map(c => (c - mean(change)) ** 2)) / change.length);
+      const change = now.hearts.map((h, i) => (gets(h) - gets(base.hearts[i]!)) / DIVINE), other = now.hearts.filter((h, i) => h.mods !== base.hearts[i]!.mods).length, spread = Math.sqrt(mean(change.map(c => (c - mean(change)) ** 2)) / change.length);
       console.log(`difference: ${mean(change) >= 0 ? '+' : ''}${mean(change).toFixed(3)} div per Heart (± ${(2 * spread).toFixed(3)}), another Heart in ${other} of ${change.length}`);
     }
   }

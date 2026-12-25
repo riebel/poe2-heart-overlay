@@ -139,9 +139,11 @@ export class RateLimiter {
       const windows = this.windows(group), long = windows.filter(w => w.periodMs > 60000);
       return Math.min(...(long.length ? long : windows).map(w => Math.max(0, this.usable(group, w.limit) - (w.resetAt > now ? w.count : 0))));
     };
-    const requestsLeft = { search: left('search'), fetch: left('fetch') };
+    const requestsLeft = { search: left('search'), fetch: left('fetch') }, { most, periodMs } = this.state.refusedAt === undefined ? this.burst : CLOUDFLARE;
     return { blockedUntil: this.state.blockedUntil > now ? new Date(this.state.blockedUntil).toISOString() : null,
       retryAfterSeconds: Math.max(0, Math.ceil((this.state.blockedUntil - now) / 1000)), retryAfterSecondsByEndpoint, requestsLeft, policies: structuredClone(this.state.policies),
+      /** How many searches fit in before the break after many of them, 0 during the break. */
+      searchesToBreak: this.rest(now) ? 0 : most - (this.state.searches ?? []).filter(at => at > now - periodMs).length,
       /** Which policy each request group used last (keys of policies); missing before the first response. */
       groups: { ...this.state.groups },
       /** Whether the trade site ever refused a request, also before a restart. */

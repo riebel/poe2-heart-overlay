@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPool } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
-import { TableDownload, webCall } from '../src/table-sync.js';
+import { TableDownload, webCall, webTell } from '../src/table-sync.js';
 
 const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
 const { pool } = buildPool(entries);
@@ -83,4 +83,31 @@ test('the web API is asked for what is new, an error answer is no table', async 
   assert.equal((await web(200)(42)).text, '{"league":"Season","entries":{}}');
   await assert.rejects(web(502)(0), /HTTP 502/);
   assert.deepEqual(asked, ['https://example.test/v1/table?since=42', 'https://example.test/v1/table?since=0']);
+});
+test('missed combinations go out once with the next download, only their keys, and never hold it up', async () => {
+  let up = true;
+  const directory = await mkdtemp(join(tmpdir(), 'sync-')), clock = { now: 1_000_000_000 }, pc = new PairTable(join(directory, 'pc.json'), 'Season', pool, () => clock.now), told: unknown[] = [];
+  const download = new TableDownload(async () => ({ text: '{"league":"Season","entries":{}}' }), 'Season', pc, () => clock.now, async (league, sets) => { told.push({ league, sets }); if (!up) throw new Error('offline'); });
+  const mods = pc.pool.slice(0, 3), keys = mods.map(m => m.key).sort();
+  download.miss(mods); download.miss([...mods].reverse());
+  await download.load();
+  await download.load();
+  assert.deepEqual(told, [{ league: 'Season', sets: [keys] }]);
+  up = false; download.miss(mods);
+  assert.equal(await download.load(), 0);
+  assert.equal(download.loaded, true);
+  // The price came with this very download: nothing is missing any more.
+  const entries = { [keys.join('+')]: entry(clock.now, 40) }, fresh = new TableDownload(async () => ({ text: JSON.stringify({ league: 'Season', entries }) }), 'Season', pc, () => clock.now, async () => { told.push('late'); });
+  fresh.miss(mods);
+  await fresh.load();
+  assert.equal(told.length, 2);
+  // Switched off in between: nothing goes out.
+  download.miss(mods); download.forget();
+  await download.load();
+  assert.equal(told.length, 2);
+  const sent: [string, RequestInit][] = [], tell = webTell('https://example.test/v1/table', async (url: any, init: any) => { sent.push([url, init]); return new Response('{}', { status: 202 }); })!;
+  await tell('Season', [keys]);
+  assert.deepEqual([sent[0]![0], sent[0]![1].method, JSON.parse(sent[0]![1].body as string)], ['https://example.test/v1/wanted', 'POST', { league: 'Season', sets: [keys] }]);
+  assert.equal(webTell('https://example.test/other'), undefined);
+  await rm(directory, { recursive: true });
 });

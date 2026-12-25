@@ -262,7 +262,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             window.Chosen.Save();
             Use(window.Chosen);
             _ = FollowGameLog();
-            Log(new { type = "settings", read = Settings.Name(_settings.ReadAgain), reset = Settings.Name(_settings.NewHeart), reforgeUpTo = _settings.ReforgeUpTo });
+            Log(new { type = "settings", read = Settings.Name(_settings.ReadAgain), reset = Settings.Name(_settings.NewHeart), reforgeUpTo = _settings.ReforgeUpTo, tellMissing = _settings.TellMissing });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { MessageBox.Show($"The settings could not be saved: {error.Message}", "Heart Overlay"); }
         finally { _settingsWindow = null; }

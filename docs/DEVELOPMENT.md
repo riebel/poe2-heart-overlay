@@ -26,17 +26,19 @@ One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes 
 - GitHub: the latest release
 - the official trade site: searches, without a login
 - poe.ninja: currency rates and popular builds
-- `heart.vazzi.de`: price table, download only. The environment variable `HEART_TABLE_URL` names another server, empty turns it off.
+- `heart.vazzi.de`: price table. If the setting allows it, the overlay names combinations of three modifiers that are worth at least 1 divine and have no recent price there: `{ league, sets }`, sets of three modifier keys and nothing else. The environment variable `HEART_TABLE_URL` names another server, empty turns it off.
 
 ## Price table server
 
-One search every 40 seconds, after a first refusal by the trade site every 47 seconds for good (`refusedAt` in `rate-state.json`), around the clock, with a quota of its own. It knows nothing about the users. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
+One search every 40 seconds, after a first refusal by the trade site every 47 seconds for good (`refusedAt` in `rate-state.json`), around the clock, with a quota of its own. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
 
 - `table-server.mjs` to `/opt/heart-table/`
 - `server/heart-table.service` to `/etc/systemd/system/`; it keeps its prices in `/var/lib/heart-table`
-- `server/heart.vazzi.de.conf` to nginx, which hands out `GET /v1/table?since=<Unix milliseconds>` and nothing else
+- `server/heart.vazzi.de.conf` to nginx, which hands out `GET /v1/table?since=<Unix milliseconds>` and takes `POST /v1/wanted`
 
 It looks up pairs, every third modifier around a pair worth 2 divine or more, and again whatever is valuable or old. When one seller has all of the cheapest offers it loads up to fifty; without a price even then the one before stays.
+
+What players miss (`prices/src/table-requests.ts`) is searched in between, at most every fifth search while prices of the table are due. Nobody can send a price: the server searches each combination itself. It takes 40 combinations per address and day, keeps at most 200 waiting, and forgets addresses after a day. An optional `sample.json` in its data folder, a list of three modifier keys each, is searched once in the same way.
 
 Changes to the modifiers, the table or the search limits have to be brought there too.
 

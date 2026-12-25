@@ -69,7 +69,7 @@ internal sealed class Pricer : IDisposable
 
     /// <summary>The game's log tells the area the player is in.</summary>
     public void GameLog(string path) => Send(new { type = "gamelog", path });
-    public void Use(Settings settings) => Send(new { type = "settings", reforgeUpTo = settings.ReforgeUpTo });
+    public void Use(Settings settings) => Send(new { type = "settings", reforgeUpTo = settings.ReforgeUpTo, tellMissing = settings.TellMissing });
     public void Busy() => Send(new { type = "busy" });
     public void Done() => Send(new { type = "done" });
     public void Taken(IEnumerable<(int Slot, string Text)> taken) => Send(new { type = "taken", taken = taken.Select(t => new { slot = t.Slot, text = t.Text }) });
