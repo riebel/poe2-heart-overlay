@@ -82,6 +82,8 @@ internal sealed partial class OverlayApp : ApplicationContext
     private bool _lookAhead;
     /// <summary>The key was pressed over options already read: a choice among them counts at once.</summary>
     private bool _rereading;
+    /// <summary>The key was pressed and its answer is still to come, perhaps from the look for the click before it. A later click on the button takes that back.</summary>
+    private bool _keyAsked;
     /// <summary>Choices confirmed unread before the Well was recognised: they count as soon as it is.</summary>
     private int _unproven;
     /// <summary>Clicks on the button over options that had been read, without a choice known for certain. If the options are gone at the next look, one was taken.</summary>
@@ -352,6 +354,11 @@ internal sealed partial class OverlayApp : ApplicationContext
 
     private void OnClick(Point point)
     {
+        if (_keyAsked && Native.GameInFront() is { } client && new Layout(client, _place) is var layout && layout.Others.Prepend(layout).Any(l => l.Button.Contains(point))) _keyAsked = false;
+        Clicked(point);
+    }
+    private void Clicked(Point point)
+    {
         if (Native.GameInFront() is not { } client || !client.Contains(point)) return;
         _hover.Invalidate();
         // The read of the options has already shown where the Well stands now: what was clicked before comes first.
@@ -483,7 +490,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         foreach (var (_, place, there) in clicks)
         {
             Point point = new(there.X + client.X, there.Y + client.Y);
-            if (place != _place || new Layout(client, _place).Uses(point)) OnClick(point);
+            if (place != _place || new Layout(client, _place).Uses(point)) Clicked(point);
             // It stands where it was: the click went beside it.
             else if (new Layout(client, _place).Leaves(point)) { Leave(); break; }
         }
@@ -499,20 +506,21 @@ internal sealed partial class OverlayApp : ApplicationContext
     }
 
     /// <summary>The Well was closed. The Heart is not forgotten: the key for reading shows its options again.</summary>
-    private void Leave() { _request++; _wellOpen = false; _unsure.Clear(); _session.Unmark(); Clear(); _pricer.Done(); Log(new { type = "leave", slot = _session.Slot }); }
+    private void Leave() { _request++; _wellOpen = _keyAsked = false; _unsure.Clear(); _session.Unmark(); Clear(); _pricer.Done(); Log(new { type = "leave", slot = _session.Slot }); }
 
     private void OnKey(int key)
     {
         // The keys are given back a moment after the game has lost the focus.
         if (Native.GameInFront() is not { } client) return;
         if (key == ResetKey) { Reset(); return; }
+        _keyAsked = true;
         // The look for the last click comes within two seconds. One before it could still show the options from before, or none yet.
         if ((Reading && _lookAhead) || _unsure.Any(c => Clock.Now - c.At < TimeSpan.FromMilliseconds(2 * WellDelayMs))) { Log(new { type = "key-waits" }); return; }
         var applied = (int)Math.Clamp((_confirmedAt - Clock.Now).TotalMilliseconds + AppliedMs, 0, AppliedMs);
         _ = ReadOnce(new(client, _place), applied, "key", Reading && _earlyConfirm ? _early : -1, Reading ? _unproven : 0, Reading ? _early : -1, Reading ? _over : 0);
     }
 
-    private void Reset() { _request++; _session.Reset(); Save(); Clear(); _pricer.Done(); Log(new { type = "reset" }); }
+    private void Reset() { _request++; _keyAsked = false; _session.Reset(); Save(); Clear(); _pricer.Done(); Log(new { type = "reset" }); }
 
     private void ConfirmUnread()
     {
@@ -535,9 +543,10 @@ internal sealed partial class OverlayApp : ApplicationContext
 
     /// <summary>After the second choice it is hardly ever worth it: nothing is shown then unless it is, or the player asks with the key.
     /// It stays due as long as nothing is shown, so that coming back to the Well asks again.</summary>
-    private void AskOmen(Layout layout, bool byKey = false)
+    private void AskOmen(Layout layout)
     {
-        var quiet = _session.Slot == 3 && !byKey;
+        var quiet = _session.Slot == 3 && !_keyAsked;
+        _keyAsked = false;
         (_shown, _shownFor, _omenOpen, _wellOpen) = (!quiet, layout, quiet, true);
         if (!quiet) Draw(new(_request, $"Omen of Abyssal Echoes · {_session.Slot}/4 · checking", [], false, true));
         _pricer.AskOmen(_request, _session.Taken);
@@ -614,7 +623,7 @@ internal sealed partial class OverlayApp : ApplicationContext
                     (_early, _earlyConfirm, _over, open) = (-1, false, 0, false);
                 }
                 // As after a Confirm noticed at once.
-                if (OmenDue && well) { AskOmen(layout, trigger == "key"); return; }
+                if (OmenDue && well) { AskOmen(layout); return; }
                 if (trigger != "key") { _pricer.Done(); Log(new { type = "read-nothing" }); return; }
             }
             // Nothing else that may lie over the options, such as the chat, is kept.
@@ -640,7 +649,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             if (read > 0) _pricer.Ask(request, _session.Slot, _session.Taken, options.Select(o => o.Text), reroll);
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
-        finally { if (_readingFor == request) _readingFor = -1; }
+        finally { if (_readingFor == request) (_readingFor, _keyAsked) = (-1, false); }
     }
 
     /// <summary>The game's window. Whoever has gone to another program right after the click gets the look at the options on coming back. null: no longer wanted.</summary>

@@ -11,7 +11,7 @@ internal sealed partial class OverlayApp
     {
         _session.Reset(); Clear(); _messages.Clear(); _unsure.Clear();
         (_place, _mayMove, _lookMissed, _heldKeys) = (0, default, false, 0);
-        (_wellOpen, _answered, _readingFor, _early, _earlyConfirm, _rereading, _unproven, _over, _omenOpen, _confirmedAt, _notice, _asked, _request) = (false, null, -1, -1, false, false, 0, 0, false, default, new(), "", _request + 1);
+        (_wellOpen, _answered, _readingFor, _early, _earlyConfirm, _rereading, _unproven, _over, _omenOpen, _keyAsked, _confirmedAt, _notice, _asked, _request) = (false, null, -1, -1, false, false, 0, 0, false, false, default, new(), "", _request + 1);
     }
     public void Click(Point point) => OnClick(point);
     public void Press(bool reset) => OnKey(reset ? ResetKey : ReadKey);
@@ -190,7 +190,8 @@ internal static class ClickTest
                 var slot = Game.Slot;
                 _expected |= Game.Button(step.ApplyMs, step.Omen);
                 _omenDue = slot is 2 or 3 && Game.Slot == slot + 1 || _omenDue && Game.Applying;
-                if (slot != Game.Slot) (Pricer.Omens, _omenByKey) = (0, false);
+                _omenByKey = false;
+                if (slot != Game.Slot) Pricer.Omens = 0;
                 _lastButton = Clock.Ms;
                 Click(Middle(Places.Button));
                 break;
