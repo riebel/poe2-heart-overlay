@@ -11,98 +11,99 @@ export type Side = 'prefix' | 'suffix';
 export const sideOf = (slot: number): Side => slot === 1 || slot === 4 ? 'prefix' : 'suffix';
 
 /** Name shown in the overlay and modifier text with its lowest roll. */
-type Row = [short: string, text: string];
+// Roll endpoints from https://poe2db.tw/us/Heart_of_the_Well (26 Dec 2026).
+type Row = [short: string, text: string, highest: number];
 /**
  * How early a pair is priced: 3 = damage and speed prefixes that carry most valuable Hearts, 2 = often wanted, 1 = rest.
  * A guess for the order of searches only; prices always come from offers.
  */
 const PREFIXES: Record<1 | 2 | 3, Row[]> = {
   3: [
-    ['Extra Fire', 'Gain 9% of Damage as Extra Fire Damage'],
-    ['Extra Lightning', 'Gain 9% of Damage as Extra Lightning Damage'],
-    ['Extra Cold', 'Gain 9% of Damage as Extra Cold Damage'],
-    ['Extra Chaos', 'Gain 7% of Damage as Extra Chaos Damage'],
-    ['Skill Speed', '4% increased Skill Speed'],
+    ['Extra Fire', 'Gain 9% of Damage as Extra Fire Damage', 15],
+    ['Extra Lightning', 'Gain 9% of Damage as Extra Lightning Damage', 15],
+    ['Extra Cold', 'Gain 9% of Damage as Extra Cold Damage', 15],
+    ['Extra Chaos', 'Gain 7% of Damage as Extra Chaos Damage', 13],
+    ['Skill Speed', '4% increased Skill Speed', 8],
   ],
   2: [
-    ['Energy Shield', '40% increased Energy Shield from Equipped Body Armour'],
-    ['Armour', '40% increased Armour from Equipped Body Armour'],
-    ['Evasion', '40% increased Evasion Rating from Equipped Body Armour'],
-    ['Exposure', '15% increased Exposure Effect'],
-    ['Cooldown (Prefix)', '10% increased Cooldown Recovery Rate'],
-    ['Max Resistances', '+1% to all Maximum Elemental Resistances'],
-    ['Skill Duration (Prefix)', '10% increased Skill Effect Duration'],
-    ['Attack Speed (Rare)', '5% increased Attack Speed while a Rare or Unique Enemy is in your Presence'],
-    ['Mana Cost', '8% increased Mana Cost Efficiency'],
-    ['Lucky Lightning', '15% chance for Lightning Damage with Hits to be Lucky'],
+    ['Energy Shield', '40% increased Energy Shield from Equipped Body Armour', 60],
+    ['Armour', '40% increased Armour from Equipped Body Armour', 60],
+    ['Evasion', '40% increased Evasion Rating from Equipped Body Armour', 60],
+    ['Exposure', '15% increased Exposure Effect', 25],
+    ['Cooldown (Prefix)', '10% increased Cooldown Recovery Rate', 18],
+    ['Max Resistances', '+1% to all Maximum Elemental Resistances', 1],
+    ['Skill Duration (Prefix)', '10% increased Skill Effect Duration', 15],
+    ['Attack Speed (Rare)', '5% increased Attack Speed while a Rare or Unique Enemy is in your Presence', 8],
+    ['Mana Cost', '8% increased Mana Cost Efficiency', 16],
+    ['Lucky Lightning', '15% chance for Lightning Damage with Hits to be Lucky', 25],
   ],
   1: [
-    ['Aggravate Bleeding', '5% chance to Aggravate Bleeding on targets you Hit with Attacks'],
-    ['Pierce', '+30% Surpassing chance to Pierce a target'],
-    ['Free Charm', '10% chance when a Charm is used to use another Charm without consuming Charges'],
-    ['Charm Effect', 'Charms applied to you have 15% increased Effect'],
-    ['Mana on Charm', 'Recover 5% of maximum Mana when a Charm is used'],
-    ['Culling', '15% increased Culling Strike Threshold'],
-    ['Companion', '15% increased Damage while your Companion is in your Presence'],
-    ['Life Flask Regen', "Regenerate 1% of maximum Life per Second if you've used a Life Flask in the past 10 seconds"],
-    ['Ice Crystal', '40% increased Ice Crystal Life'],
-    ['Mana Regen (Moving)', '20% increased Mana Regeneration Rate while moving'],
-    ['Minion ES', 'Minions gain 10% of their maximum Life as Extra maximum Energy Shield'],
-    ['Minion Regen', 'Minions Regenerate 1% of maximum Life per second'],
-    ['Minion Revive', 'Minions Revive 5% faster'],
-    ['Phys Recoup', '5% of Physical Damage prevented Recouped as Life'],
-    ['Recoup Speed', '8% increased speed of Recoup Effects'],
-    ['Life on Poison Kill', 'Recover 2% of maximum Life on Killing a Poisoned Enemy'],
-    ['Thorns Crit', '+2% to Thorns Critical Hit Chance'],
-    ['Thorns Armour', 'Gain Physical Thorns damage equal to 4% of Item Armour on Equipped Body Armour'],
-    ['Trigger Energy', '6% chance for Trigger skills to refund half of Energy Spent'],
+    ['Aggravate Bleeding', '5% chance to Aggravate Bleeding on targets you Hit with Attacks', 10],
+    ['Pierce', '+30% Surpassing chance to Pierce a target', 50],
+    ['Free Charm', '10% chance when a Charm is used to use another Charm without consuming Charges', 15],
+    ['Charm Effect', 'Charms applied to you have 15% increased Effect', 25],
+    ['Mana on Charm', 'Recover 5% of maximum Mana when a Charm is used', 10],
+    ['Culling', '15% increased Culling Strike Threshold', 25],
+    ['Companion', '15% increased Damage while your Companion is in your Presence', 25],
+    ['Life Flask Regen', "Regenerate 1% of maximum Life per Second if you've used a Life Flask in the past 10 seconds", 1.5],
+    ['Ice Crystal', '40% increased Ice Crystal Life', 60],
+    ['Mana Regen (Moving)', '20% increased Mana Regeneration Rate while moving', 30],
+    ['Minion ES', 'Minions gain 10% of their maximum Life as Extra maximum Energy Shield', 15],
+    ['Minion Regen', 'Minions Regenerate 1% of maximum Life per second', 3],
+    ['Minion Revive', 'Minions Revive 5% faster', 10],
+    ['Phys Recoup', '5% of Physical Damage prevented Recouped as Life', 10],
+    ['Recoup Speed', '8% increased speed of Recoup Effects', 14],
+    ['Life on Poison Kill', 'Recover 2% of maximum Life on Killing a Poisoned Enemy', 4],
+    ['Thorns Crit', '+2% to Thorns Critical Hit Chance', 4],
+    ['Thorns Armour', 'Gain Physical Thorns damage equal to 4% of Item Armour on Equipped Body Armour', 6],
+    ['Trigger Energy', '6% chance for Trigger skills to refund half of Energy Spent', 12],
   ],
 };
 const SUFFIXES: Record<1 | 2, Row[]> = {
   2: [
-    ['Rage on Hit', 'Gain 1 Rage on Melee Hit'],
-    ['Crit Damage', '6% increased Critical Damage Bonus'],
-    ['Spell Crit', '4% increased Critical Hit Chance for Spells'],
-    ['Attack Speed', '2% increased Attack Speed'],
-    ['Cast Speed', '2% increased Cast Speed'],
-    ['Movement Speed', '1% increased Movement Speed'],
-    ['Slowing Potency', '5% reduced Slowing Potency of Debuffs on You'],
-    ['Max Fire Res', '+1% to Maximum Fire Resistance'],
-    ['Max Cold Res', '+1% to Maximum Cold Resistance'],
-    ['Max Lightning Res', '+1% to Maximum Lightning Resistance'],
-    ['Cooldown (Suffix)', '2% increased Cooldown Recovery Rate'],
-    ['Damage from Mana', '2% of Damage is taken from Mana before Life'],
-    ['Mana on Kill', 'Recover 1% of maximum Mana on Kill'],
-    ['Life Recoup', '2% of Damage taken Recouped as Life'],
-    ['Stun Threshold', '5% increased Stun Threshold'],
-    ['Minion Speed', 'Minions have 2% increased Attack and Cast Speed'],
+    ['Rage on Hit', 'Gain 1 Rage on Melee Hit', 1],
+    ['Crit Damage', '6% increased Critical Damage Bonus', 12],
+    ['Spell Crit', '4% increased Critical Hit Chance for Spells', 8],
+    ['Attack Speed', '2% increased Attack Speed', 3],
+    ['Cast Speed', '2% increased Cast Speed', 3],
+    ['Movement Speed', '1% increased Movement Speed', 2],
+    ['Slowing Potency', '5% reduced Slowing Potency of Debuffs on You', 10],
+    ['Max Fire Res', '+1% to Maximum Fire Resistance', 1],
+    ['Max Cold Res', '+1% to Maximum Cold Resistance', 1],
+    ['Max Lightning Res', '+1% to Maximum Lightning Resistance', 1],
+    ['Cooldown (Suffix)', '2% increased Cooldown Recovery Rate', 3],
+    ['Damage from Mana', '2% of Damage is taken from Mana before Life', 3],
+    ['Mana on Kill', 'Recover 1% of maximum Mana on Kill', 2],
+    ['Life Recoup', '2% of Damage taken Recouped as Life', 3],
+    ['Stun Threshold', '5% increased Stun Threshold', 10],
+    ['Minion Speed', 'Minions have 2% increased Attack and Cast Speed', 3],
   ],
   1: [
-    ['Ailment Chance', '4% increased chance to inflict Ailments'],
-    ['ES to Ailment', 'Add 4% of maximum Energy Shield to your Ailment Threshold'],
-    ['ES to Stun', 'Add 4% of maximum Energy Shield to your Stun Threshold'],
-    ['Bleed Chance', '5% chance to inflict Bleeding'],
-    ['Poison Chance', '5% chance to Poison on Hit'],
-    ['Debuff Expiry', 'Debuffs on you expire 4% faster'],
-    ['Faster Ailments', 'Damaging Ailments deal damage 2% faster'],
-    ['Flask Duration', '4% increased Flask Effect Duration'],
-    ['Flask Charges', '4% increased Flask Charges gained'],
-    ['Rage when Hit', 'Gain 1 Rage when Hit by an Enemy'],
-    ['Ailment Threshold', '6% increased Elemental Ailment Threshold'],
-    ['Mana to Life Cost', '2% of Skill Mana Costs Converted to Life Costs'],
-    ['Life Regen', '6% increased Life Regeneration rate'],
-    ['Mana Regen', '4% increased Mana Regeneration Rate'],
-    ['Life on Kill', 'Recover 1% of maximum Life on Kill'],
-    ['Minion Crit', 'Minions have 6% increased Critical Hit Chance'],
-    ['Minion Res', 'Minions have +3% to all Elemental Resistances'],
-    ['Minion Phys Reduction', 'Minions have 3% additional Physical Damage Reduction'],
-    ['Skill Duration (Suffix)', '3% increased Skill Effect Duration'],
-    ['Stun Buildup', '6% increased Stun Buildup'],
+    ['Ailment Chance', '4% increased chance to inflict Ailments', 8],
+    ['ES to Ailment', 'Add 4% of maximum Energy Shield to your Ailment Threshold', 10],
+    ['ES to Stun', 'Add 4% of maximum Energy Shield to your Stun Threshold', 10],
+    ['Bleed Chance', '5% chance to inflict Bleeding', 10],
+    ['Poison Chance', '5% chance to Poison on Hit', 10],
+    ['Debuff Expiry', 'Debuffs on you expire 4% faster', 8],
+    ['Faster Ailments', 'Damaging Ailments deal damage 2% faster', 4],
+    ['Flask Duration', '4% increased Flask Effect Duration', 8],
+    ['Flask Charges', '4% increased Flask Charges gained', 8],
+    ['Rage when Hit', 'Gain 1 Rage when Hit by an Enemy', 2],
+    ['Ailment Threshold', '6% increased Elemental Ailment Threshold', 12],
+    ['Mana to Life Cost', '2% of Skill Mana Costs Converted to Life Costs', 3],
+    ['Life Regen', '6% increased Life Regeneration rate', 12],
+    ['Mana Regen', '4% increased Mana Regeneration Rate', 8],
+    ['Life on Kill', 'Recover 1% of maximum Life on Kill', 2],
+    ['Minion Crit', 'Minions have 6% increased Critical Hit Chance', 12],
+    ['Minion Res', 'Minions have +3% to all Elemental Resistances', 4],
+    ['Minion Phys Reduction', 'Minions have 3% additional Physical Damage Reduction', 12],
+    ['Skill Duration (Suffix)', '3% increased Skill Effect Duration', 8],
+    ['Stun Buildup', '6% increased Stun Buildup', 12],
   ],
 };
 
 export type { StatFilter };
-export type PoolMod = { key: string; weight?: number; side: Side; tier: 1 | 2 | 3; short: string; statId: string;
+export type PoolMod = { key: string; weight?: number; range?: readonly [number, number]; side: Side; tier: 1 | 2 | 3; short: string; statId: string;
   /** Any roll. Limited only where a prefix and a suffix share one stat and differ just by the roll. */
   filter: StatFilter };
 
@@ -118,10 +119,10 @@ export const modKey = (side: Side, statId: string) => `${side}:${statId}`;
 export function buildPool(entries: StatEntry[]): { pool: PoolMod[]; missing: string[] } {
   const pool: PoolMod[] = [], missing: string[] = [], lowest = new Map<string, number>();
   for (const [side, tiers] of [['prefix', PREFIXES], ['suffix', SUFFIXES]] as const) {
-    for (const [tier, rows] of Object.entries(tiers)) for (const [short, text] of rows) {
+    for (const [tier, rows] of Object.entries(tiers)) for (const [short, text, highest] of rows) {
       try {
         const mod = resolveMod(text, entries), key = modKey(side, mod.statId);
-        pool.push({ key, side, tier: Number(tier) as 1 | 2 | 3, short, statId: mod.statId, filter: { id: mod.statId } });
+        pool.push({ key, side, ...(mod.value === null ? {} : { range: [Math.abs(mod.value), highest] as const }), tier: Number(tier) as 1 | 2 | 3, short, statId: mod.statId, filter: { id: mod.statId } });
         if (mod.value !== null) lowest.set(key, mod.value);
       } catch { missing.push(text); }
     }

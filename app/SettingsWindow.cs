@@ -6,10 +6,10 @@ internal sealed class SettingsWindow : Form
     private readonly KeyBox _read, _new;
     private readonly Label _message = new() { AutoSize = true, ForeColor = Color.Firebrick, MaximumSize = new(360, 0), Margin = new(3, 6, 3, 6) };
     private readonly Label _place = new() { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new(360, 0), Margin = new(3, 0, 3, 8) };
-    private readonly CheckBox _updates, _tell;
+    private readonly CheckBox _updates, _tell, _hover;
     private readonly NumericUpDown _reforge = new() { Maximum = Settings.MostDivines, DecimalPlaces = 1, Increment = 0.1m, Width = 170, TextAlign = HorizontalAlignment.Center };
     private string _folder;
-    public Settings Chosen => new(_read.Value, _new.Value, _folder, _updates.Checked, Math.Round(_reforge.Value, 1, MidpointRounding.AwayFromZero), _tell.Checked);
+    public Settings Chosen => new(_read.Value, _new.Value, _folder, _updates.Checked, Math.Round(_reforge.Value, 1, MidpointRounding.AwayFromZero), _tell.Checked, _hover.Checked);
 
     public SettingsWindow(Settings settings, Func<Keys, bool> isFree, Func<string, string?> findLog)
     {
@@ -23,6 +23,7 @@ internal sealed class SettingsWindow : Form
         _reforge.Value = settings.ReforgeUpTo;
         _updates = new() { Text = "Install new versions automatically", AutoSize = true, Checked = settings.AutoUpdate, Margin = new(6, 6, 3, 6) };
         _tell = new() { Text = "Tell the price server which mod combinations have no price yet", AutoSize = true, Checked = settings.TellMissing, Margin = new(6, 0, 3, 6) };
+        _hover = new() { Text = "Show saved Heart prices on hover (local screen reading, beta)", AutoSize = true, Checked = settings.HoverPrices, Margin = new(6, 0, 3, 6) };
         var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Location = new(14, 14) };
         void Row(string text, Control field) { grid.Controls.Add(new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new(3, 8, 24, 8) }); grid.Controls.Add(field); }
         void Wide(Control control) { grid.Controls.Add(control); grid.SetColumnSpan(control, 2); }
@@ -35,6 +36,7 @@ internal sealed class SettingsWindow : Form
         Wide(_place);
         Wide(_updates);
         Wide(_tell);
+        Wide(_hover);
         Wide(_message);
         void ShowPlace() => _place.Text = findLog(_folder) is { } log ? $"Found: {Path.GetDirectoryName(Path.GetDirectoryName(log))}" : "Not found. Please choose the folder, so that the overlay knows when you are at the Well.";
         ShowPlace();
@@ -50,7 +52,7 @@ internal sealed class SettingsWindow : Form
         var save = new Button { Text = "Save", AutoSize = true };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var standard = new Button { Text = "Defaults", AutoSize = true };
-        standard.Click += (_, _) => { var values = new Settings(); (_read.Value, _new.Value, _folder, _updates.Checked, _reforge.Value, _tell.Checked) = (values.ReadAgain, values.NewHeart, values.GameFolder, values.AutoUpdate, values.ReforgeUpTo, values.TellMissing); Say(null); ShowPlace(); };
+        standard.Click += (_, _) => { var values = new Settings(); (_read.Value, _new.Value, _folder, _updates.Checked, _reforge.Value, _tell.Checked, _hover.Checked) = (values.ReadAgain, values.NewHeart, values.GameFolder, values.AutoUpdate, values.ReforgeUpTo, values.TellMissing, values.HoverPrices); Say(null); ShowPlace(); };
         save.Click += (_, _) =>
         {
             if (_read.Value == _new.Value) { Say("Both fields have the same key."); return; }

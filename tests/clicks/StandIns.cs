@@ -49,6 +49,16 @@ internal static class Native
     }
 }
 
+// The click simulation has no Windows desktop or game tooltip. HoverChecks exercises those reads separately.
+internal sealed class HoverPrices
+{
+    public HoverPrices(OptionReader reader, string log) { }
+    public Task Tick(bool enabled) => Task.CompletedTask;
+    public void Invalidate() { }
+    public void Changed() { }
+    public void Dispose() { }
+}
+
 internal sealed class OptionReader
 {
     public string Language => "test";

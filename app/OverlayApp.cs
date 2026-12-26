@@ -28,6 +28,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     /// <summary>After the greeting has gone, then every hour.</summary>
     private const int FirstUpdateCheckMs = 15000, UpdateCheckMs = 3600000;
     private readonly OptionReader _reader;
+    private readonly HoverPrices _hover;
     private readonly int _delayMs;
     private readonly Session _session;
     private readonly OverlayWindow _window = new();
@@ -116,6 +117,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     public OverlayApp(OptionReader reader, int delayMs, int slot, bool updated)
     {
         (_reader, _delayMs) = (reader, delayMs);
+        _hover = new(reader, Path.Combine(_folder, "overlay-log.jsonl"));
         Quietly(() => Directory.CreateDirectory(_folder));
         _session = slot == 1 ? Restore() : new(slot);
         _listener = new(OnClick, OnKey);
@@ -276,6 +278,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private void Use(Settings chosen)
     {
         _settings = chosen;
+        _hover.Invalidate();
         _pricer.Use(chosen);
         if (!chosen.AutoUpdate) _autoInstall?.Cancel();
     }
@@ -336,6 +339,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             if (message is not null) _window.Message(new(client), line); else _window.Display(new(client), "", [], false, line);
         _noticeLine = line;
         var visible = active && (_shown || line is not null);
+        _ = _hover.Tick(_settings.HoverPrices && active && !visible && !Reading && _settingsWindow is null);
         // Over another program it must be gone at once.
         if (_window.Visible != visible && !(active && _window.EndMessage())) _window.Visible = visible;
         if (active && !_keys)
@@ -351,6 +355,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private void OnClick(Point point)
     {
         if (Native.GameInFront() is not { } client || !client.Contains(point)) return;
+        _hover.Invalidate();
         // The read of the options has already shown where the Well stands now: what was clicked before comes first.
         if (_unsure.Any(c => c.Place != _place)) CatchUp(client);
         var layout = new Layout(client, _place);
@@ -367,6 +372,8 @@ internal sealed partial class OverlayApp : ApplicationContext
         {
             var open = _shown || (Reading && _rereading && (_early < 0 || _session.Pick(_early)));
             var (slot, taken) = (_session.Slot, _session.AfterConfirm);
+            var selected = slot == 4 && _current is { Omen: false, Final: true } answer && _session.Picked >= 0
+                ? answer.Tags.ElementAtOrDefault(_session.Picked) : null;
             var unproven = Reading ? _unproven : 0;
             var over = _session.Options is null ? 0 : (Reading ? _over : 0) + 1;
             // Chosen and confirmed faster than the options were read. Whether the game took it shows in the next look: then the options are gone.
@@ -392,7 +399,12 @@ internal sealed partial class OverlayApp : ApplicationContext
             _wellOpen = true;
             _pricer.Taken(taken);
             if (slot == 4) _pricer.Done();
-            Log(new { type = "confirm", slot });
+            if (slot == 4)
+            {
+                Log(new { type = "confirm", slot, mods = taken.Select(t => t.Text), estimate = selected?.Title, advice = selected?.Note });
+                _hover.Changed();
+            }
+            else Log(new { type = "confirm", slot });
             // Before the click on the next Reveal is the only moment to use the omen.
             if (slot == 3 && _pricer.Running) AskOmen(layout);
             return;
@@ -534,6 +546,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private async Task ReadOnce(Layout layout, int delayMs, string trigger, int confirmed = -1, int unproven = 0, int early = -1, int over = 0)
     {
         // A notice that ends forgets the open Well, but options on the screen prove it. The hint that nothing was read does not.
+        _hover.Invalidate();
         var open = _wellOpen || (_shown && _session.Options is not null) || (Reading && _rereading);
         var rereading = trigger == "key" && ((_shown && _session.Options is not null) || (Reading && _rereading));
         var request = ++_request;
@@ -658,7 +671,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException) { /* goes on without the file */ }
     }
 
-    protected override void ExitThreadCore() { _focus.Stop(); _countdown.Stop(); _updateCheck.Stop(); _pricer.Dispose(); _icon.Visible = false; _icon.Dispose(); _listener.DestroyHandle(); base.ExitThreadCore(); }
+    protected override void ExitThreadCore() { _hover.Dispose(); _focus.Stop(); _countdown.Stop(); _updateCheck.Stop(); _pricer.Dispose(); _icon.Visible = false; _icon.Dispose(); _listener.DestroyHandle(); base.ExitThreadCore(); }
 
     /// <summary>Invisible window that receives mouse releases and the two hotkeys.</summary>
     private sealed class Listener : NativeWindow

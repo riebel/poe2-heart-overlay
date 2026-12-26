@@ -233,7 +233,7 @@ internal static class Checks
         window.DrawToBitmap(picture, new(Point.Empty, window.Size));
         picture.Save(target);
         Keys[] good = [Keys.F7, Keys.Control | Keys.R, Keys.Shift | Keys.F9, Keys.Insert], bad = [Keys.R, Keys.Shift | Keys.R, Keys.Escape, Keys.D1, Keys.Enter, Keys.Alt | Keys.F4];
-        var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false, 1.5m, false);
+        var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false, 1.5m, false, true);
         // In a folder of its own: the user's settings stay as they are.
         var own = Directory.CreateTempSubdirectory("heart-overlay-");
         Settings loaded, before;
@@ -269,6 +269,7 @@ internal static class Checks
             ("Steam libraries on other drives", GameLog.SteamLibraries(steam).SequenceEqual([@"C:\Program Files (x86)\Steam", @"E:\Spiele"])),
             ("Epic", GameLog.EpicFolder("{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":\"F:\\\\PoE2\"}") == @"F:\PoE2" && GameLog.EpicFolder("{\"DisplayName\":\"Other\",\"InstallLocation\":\"F:\"}") is null),
             ("a damaged entry of Epic is skipped", new[] { "[]", "", "{", "{\"DisplayName\":7}", "{\"DisplayName\":\"\\uD800\"}", "{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":[]}" }.All(m => GameLog.EpicFolder(m) is null)),
+            ("saved prices require all four rolls and the Heart title", HoverChecks.Match()),
             .. Early()];
         results = [.. results, .. Update(folder)];
         File.WriteAllLines(Path.Combine(folder, "found.txt"), results.Select(r => $"{(r.Ok ? "ok" : "FAILED")} {r.Name}").Append($"this computer: {GameLog.Find() ?? "none"}"));

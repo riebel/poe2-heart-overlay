@@ -1,6 +1,7 @@
 /** Searches the prices of the table one after the other. Only the server (table-server.ts) and its helper (helper.ts) do this, the overlay never. */
 import { TradeError } from './errors.js';
-import { resolveMod, type StatEntry } from './mods.js';
+import type { StatEntry } from './mods.js';
+import { decodeRolls } from './rolls.js';
 import { marketPrice, toChaos } from './heart.js';
 import type { Rates, RateSource } from './rates.js';
 import type { Job, Work } from './table-work.js';
@@ -70,19 +71,16 @@ export class TableFiller {
   }
 }
 
-/** Keep only the lowest ask of each independent seller and the rolls we actually searched. */
+/** Keep the lowest ask of each seller with numeric rolls only. Extra stats are optional for older clients. */
 export function sellerSample(job: Job, result: SearchResult, rates: Rates, entries: StatEntry[]) {
   const ids = [...job.keys].sort().map(key => key.slice(key.indexOf(':') + 1));
-  const stats = entries.filter(e => ids.includes(e.id));
-  const cheapest = new Map<string, { chaos: number; rolls: (number | null)[] }>();
+  const cheapest = new Map<string, NonNullable<import('./table-work.js').Found['sample']>[number]>();
   for (const { seller, price, item } of result.listings) {
     const chaos = toChaos(price, rates.chaosPer);
     if (!seller || !chaos || chaos >= (cheapest.get(seller)?.chaos ?? Infinity)) continue;
-    const rolls = new Map<string, number | null>();
-    for (const text of item?.explicitMods ?? []) {
-      try { const mod = resolveMod(text, stats); rolls.set(mod.statId, mod.value); } catch { /* not part of this set */ }
-    }
-    cheapest.set(seller, { chaos, rolls: ids.map(id => rolls.get(id) ?? null) });
+    const rolls = decodeRolls(item?.explicitMods ?? [], entries);
+    const extra = [...rolls].filter((r): r is [string, number] => r[1] !== null && !ids.includes(r[0]) && /^desecrated\.stat_\d{1,12}$/.test(r[0]));
+    cheapest.set(seller, { chaos, rolls: ids.map(id => rolls.get(id) ?? null), ...(extra.length && ids.length + extra.length === 4 ? { extra } : {}) });
   }
   return [...cheapest.values()].sort((a, b) => a.chaos - b.chaos).slice(0, 10);
 }

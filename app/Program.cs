@@ -12,6 +12,7 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
         var catalog = new ModCatalog(DataPath);
+        if (args is ["--check-hover", var log, var report]) return HoverChecks.Run(catalog, log, report);
         if (args is ["--check", var folder, var output]) return Checks.Run(catalog, folder, output);
         if (args is ["--preview", var image, var target]) return Checks.Preview(catalog, image, target);
         if (args is ["--draw", var answers, var well, var drawn]) return Checks.Draw(answers, well, drawn);

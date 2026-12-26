@@ -41,7 +41,7 @@ The green frame is the option to take. Next to every option, from top to bottom:
 
 A high price behind the arrow alone is no reason to take an option: it is usually a rare hit, and **Ø** already includes it. **bad fit** warns you that an option works against a modifier you already have.
 
-These are estimates from asking prices. The overlay starts with equal chances. After 200 confirmed draws of prefixes or suffixes it gradually adjusts their chances from your local observations. Live comparisons use your actual rolls.
+These are estimates from asking prices. The overlay starts with equal chances. After 200 confirmed draws of prefixes or suffixes it gradually adjusts their chances from your local observations. Live comparisons use your actual rolls. A high roll can also improve the forecast before the final reveal when recent offers support a premium.
 
 A **+** after a number means it may be even more, because some prices are still missing. A **dashed frame** means the overlay is still checking prices, so wait a moment.
 
@@ -60,6 +60,14 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 **List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
 
 **Keep · check price** means the estimate is uncertain or near your reforge limit. Keep the Heart for a closer look. **Reforge** requires a live comparison well below your limit. Neither a table price alone nor a quick sale discount can trigger it.
+
+The overlay checks all four modifiers on offers it has already loaded. A higher price requires at least two independent sellers with comparable rolls and similar asking prices. A Heart with three strong rolls can get **Keep** even when its best pair looks cheap.
+
+### Saved prices on hover (beta)
+
+Enable **Show saved Heart prices on hover** in **Settings**. Pause the pointer over a completed Heart in your inventory or stash. A small label beside the English tooltip shows your saved price and the time you finished the Heart. It stays while the Heart is recognized. Older estimates can be out of date.
+
+The overlay matches all four modifiers and their rolls against the local journal, in any order. If two Hearts are identical, the most recent record wins. A partial, unclear or ambiguous match shows nothing. Try moving the pointer away and back, or open **Sales journal**. This feature uses local Windows text recognition and makes no trade requests. Hover images are discarded.
 
 ### Sales journal
 
@@ -96,7 +104,7 @@ Check the three game settings above. Then press `F7` while the three options are
 Prices come from what other players are asking, not from finished sales. Treat them as a good guide, not a promise.
 
 **Does it play for me?**
-No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it, open or close a window such as your inventory, or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. It also reads in the game's log file which area you enter, and in its settings file which keys open those windows. Your chat is not saved or sent anywhere, and it never asks for your account.
+No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it, open or close a window such as your inventory, or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. With saved prices on hover enabled, it also reads a region around the resting pointer near the sides of the game window. It also reads in the game's log file which area you enter, and in its settings file which keys open those windows. Your chat is not saved or sent anywhere, and it never asks for your account.
 
 **Can I close my inventory while revealing?**
 Yes. The Well moves when you open or close your inventory or character window, and the prices move along with it.

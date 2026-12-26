@@ -7,7 +7,7 @@ import type { StatFilter } from './trade.js';
 /** One search. keys: of two or three modifiers. */
 export type Job = { keys: string[]; filters: StatFilter[] };
 /** chaos null: no market price. undefined: the search could not tell. */
-export type Found = { at: number; offers: number; chaos: number | null | undefined; sample?: { chaos: number; rolls: (number | null)[] }[] };
+export type Found = { at: number; offers: number; chaos: number | null | undefined; sample?: { chaos: number; rolls: (number | null)[]; extra?: [string, number][] | undefined }[] };
 export interface Work {
   next(chaosPerDivine: number): Promise<Job | null>;
   done(job: Job, found: Found): Promise<void>;

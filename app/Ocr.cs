@@ -68,6 +68,22 @@ internal sealed class OptionReader(ModCatalog catalog)
         return await _engine.RecognizeAsync(bitmap);
     }
 
+    internal async Task<(Point Title, SalesJournal.Heart Heart)?> TooltipAsync(Bitmap image, SavedPrices prices)
+    {
+        var lines = (await RecognizeAsync(image)).Lines;
+        var titles = lines.Where(l => SavedPrices.Title(l.Text)).ToArray();
+        if (titles.Length != 1) return null;
+        var words = titles[0].Words;
+        var y = words.Min(w => w.BoundingRect.Top);
+        var x = (words.Min(w => w.BoundingRect.Left) + words.Max(w => w.BoundingRect.Right)) / 2;
+        var h = words.Max(w => w.BoundingRect.Height);
+        var body = lines.Where(l => l.Words[0].BoundingRect.Top > y + h * .5 && l.Words[0].BoundingRect.Top < y + 32 * h)
+            .OrderBy(l => l.Words[0].BoundingRect.Top)
+            .SelectMany(l => l.Words.Where(w => Math.Abs(w.BoundingRect.Left + w.BoundingRect.Width / 2 - x) <= 30 * h));
+        var heart = prices.Find(string.Join(" ", body.Select(w => w.Text)));
+        return heart is null ? null : (new Point((int)x, (int)y), heart);
+    }
+
     private async Task<ModMatch[]> ReadOnceAsync(Bitmap picture)
     {
         var result = await RecognizeAsync(picture);

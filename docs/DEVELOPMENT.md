@@ -22,6 +22,10 @@ The result is in `release/`: the setup and the portable ZIP. Both bring their ow
 
 One read per click on Reveal, on the reroll button of an Omen of Abyssal Echoes or press of `F7`. Every read also looks for the title "The Well of Souls": without it nothing is shown or counted, because other windows such as a trade show items at the same spot. If another program is in front by then, the read waits until the game is back. One look at the title for each key or click that may open or close a window at the edge, as those move the Well to one of three places (`Layout`); the keys come from the game's `poe2_production_Config.ini` (`GameKeys`). While it has to warn that searches are used up, or the word on the omen is still to come after the third choice, it also looks after a click whether the Well is open: up to six times within four seconds, until it is, because the character walks there first. One look when a click means nothing at the Well or a key to walk with (WASD, arrows) is pressed or let go while it counts as open, because walking away closes it. The overlay sends no input to the game.
 
+Optional hover prices use a separate click-through window. While the game is in front and the overlay is free, the existing focus timer checks the pointer. The reader tries up to two crops after movement, then rechecks a visible match about once a second. Only the local log supplies prices. The final confirmation records the chosen row's price and all four mods together. The journal also reconstructs earlier versions from picks and prices.
+
+Run `HeartOverlay.exe --check-hover overlay-log.jsonl report.json` on a copy of the log to exercise reordered matches, wrong numbers and Windows OCR on synthetic tooltips. This is separate from testing live game fonts, scales and placement.
+
 ## Connections
 
 - GitHub: the latest release
@@ -111,7 +115,9 @@ A Heart that is clearly below the limit for reforging by all its pairs gets one 
 
 The overlay gives priority to triples with compatible mods. A missing pair elsewhere in the table no longer suppresses a strong candidate. A live search with fewer than 20 matches needs no fetch. For larger sets, up to one extra page per Heart can resolve seller concentration or missing comparable rolls if fetch capacity allows. The same search ID is reused. The existing time windows, reserves and rest policy still apply.
 
-The price of a Heart is the third-cheapest independent offer with a relaxed roll filter. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`).
+The price of a Heart is the third-cheapest independent offer with a relaxed roll filter. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`). Beyond that, three sellers must agree within 25% of the cheapest comparable offer, with a top-decile demanded roll or all four mods matched. The ten-minute search cache retains all parsed Heart stats. A stricter filter can be answered locally only for the same stats when every offer was loaded and every relevant value was read.
+
+The server sample can include up to two additional stat IDs with rolls. Four-mod matches within one anonymous sample can block a reforge. For forecasts, a roll in the top quarter and two agreeing comparable asks within twelve hours can contribute half the observed premium, capped at 50% of the starting quote. Live prices are never adjusted by this forecast. The ranges in `heart-pool.ts` come from [PoE2DB](https://poe2db.tw/us/Heart_of_the_Well).
 
 The measuring stand plays made-up Hearts through the real price logic against a made-up market and counts searches, breaks and lost value. The prices start from the table of the server; what that table does not know is made up in proportion, so the numbers compare two versions and say little about the real market:
 

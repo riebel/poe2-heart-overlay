@@ -7,7 +7,8 @@ import { MOST_OFFERS } from './trade.js';
 
 const HOUR = 3600000;
 /** Anonymous cheapest offer per seller. Rolls follow the sorted modifier keys. */
-export const sampleSchema = z.array(z.object({ chaos: z.number().positive(), rolls: z.array(z.number().nullable()).min(2).max(3) })).max(10);
+export const sampleSchema = z.array(z.object({ chaos: z.number().positive(), rolls: z.array(z.number().nullable()).min(2).max(3),
+  extra: z.array(z.tuple([z.string().regex(/^desecrated\.stat_\d{1,12}$/), z.number()])).max(2).optional() })).max(10);
 const snapshot = z.object({ at: z.number(), offers: z.number(), chaos: z.number().nullable() });
 export const entrySchema = snapshot.extend({ sample: sampleSchema.optional(), history: z.array(snapshot).max(3).optional() });
 /** chaos null: too few offers or sellers, so no market price. */

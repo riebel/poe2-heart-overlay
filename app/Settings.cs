@@ -4,14 +4,14 @@ namespace HeartOverlay;
 
 /// <summary>What the user can change, kept in settings.json in the data folder. An empty GameFolder means: find it.
 /// ReforgeUpTo: maximum value for considering a reforge. Uncertain cases are kept.</summary>
-internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F8, string GameFolder = "", bool AutoUpdate = true, decimal ReforgeUpTo = 1, bool TellMissing = true)
+internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F8, string GameFolder = "", bool AutoUpdate = true, decimal ReforgeUpTo = 1, bool TellMissing = true, bool HoverPrices = false)
 {
     public const int MostDivines = 100;
     /// <summary>Until v0.1.21 the limit was in chaos under the name ReforgeUpTo, 25 by itself, which was one divine then.</summary>
     private const decimal OldChaosPerDivine = 25;
     private static string FilePath => Path.Combine(Folders.Data, "settings.json");
     private static readonly KeysConverter Names = new();
-    private sealed record Stored(string? ReadAgain, string? NewHeart, string? GameFolder, bool? AutoUpdate, decimal? ReforgeUpToDivines, bool? TellMissing, decimal? ReforgeUpTo = null);
+    private sealed record Stored(string? ReadAgain, string? NewHeart, string? GameFolder, bool? AutoUpdate, decimal? ReforgeUpToDivines, bool? TellMissing, decimal? ReforgeUpTo = null, bool? HoverPrices = null);
 
     /// <summary>A missing or damaged entry falls back to its default.</summary>
     public static Settings Load(string? path = null)
@@ -22,7 +22,7 @@ internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F
         {
             if (!File.Exists(path) || JsonSerializer.Deserialize<Stored>(File.ReadAllText(path)) is not { } stored) return standard;
             var loaded = new Settings(Parse(stored.ReadAgain) ?? standard.ReadAgain, Parse(stored.NewHeart) ?? standard.NewHeart, stored.GameFolder ?? "", stored.AutoUpdate ?? true,
-                (stored.ReforgeUpToDivines ?? FromChaos(stored.ReforgeUpTo)) is >= 0 and <= MostDivines and var divines ? divines : standard.ReforgeUpTo, stored.TellMissing ?? standard.TellMissing);
+                (stored.ReforgeUpToDivines ?? FromChaos(stored.ReforgeUpTo)) is >= 0 and <= MostDivines and var divines ? divines : standard.ReforgeUpTo, stored.TellMissing ?? standard.TellMissing, stored.HoverPrices ?? false);
             return loaded.ReadAgain == loaded.NewHeart ? loaded with { ReadAgain = standard.ReadAgain, NewHeart = standard.NewHeart } : loaded;
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return standard; }
@@ -36,7 +36,7 @@ internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F
         path ??= FilePath;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // On a full disk the settings from before stay whole.
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate, ReforgeUpTo, TellMissing), new JsonSerializerOptions(Program.Json) { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Stored(Name(ReadAgain), Name(NewHeart), GameFolder, AutoUpdate, ReforgeUpTo, TellMissing, HoverPrices: HoverPrices), new JsonSerializerOptions(Program.Json) { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
         File.Move(path + ".tmp", path, true);
     }
 

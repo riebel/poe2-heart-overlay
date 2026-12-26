@@ -13,6 +13,6 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- What touches Windows, the game or the disk has a stand-in here. -->
-    <Compile Include="$(App)\*.cs" Exclude="$(App)\Program.cs;$(App)\Checks.cs;$(App)\Clock.cs;$(App)\Native.cs;$(App)\Ocr.cs;$(App)\OverlayWindow.cs;$(App)\Pricer.cs;$(App)\GameLog.cs;$(App)\GameKeys.cs" LinkBase="app" />
+    <Compile Include="$(App)\*.cs" Exclude="$(App)\Program.cs;$(App)\Checks.cs;$(App)\HoverChecks.cs;$(App)\HoverPrices.cs;$(App)\Clock.cs;$(App)\Native.cs;$(App)\Ocr.cs;$(App)\OverlayWindow.cs;$(App)\Pricer.cs;$(App)\GameLog.cs;$(App)\GameKeys.cs" LinkBase="app" />
   </ItemGroup>
 </Project>

@@ -9,7 +9,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { build } from 'esbuild';
-import type { PoolMod, Side } from '../src/heart-pool.js';
+import { quality } from '../src/rolls.js';
+import { buildPool as referencePool, type PoolMod, type Side } from '../src/heart-pool.js';
 
 const { values: args } = parseArgs({ options: {
   hearts: { type: 'string', default: '300' }, seed: { type: 'string', default: '1' },
@@ -92,7 +93,7 @@ class Market {
 }
 const pairsOf = (keys: string[]) => keys.flatMap((a, i) => keys.slice(i + 1).map(b => [a, b].sort().join('+')));
 
-type Played = { advice: string; samePick?: boolean; searches: number; fetches: number; keep: boolean; paused: boolean; kind: string; worth: number; value: number; shown: number | null; reforge: boolean; list: boolean; mods: string };
+type Played = { early: number[]; actual: string; advice: string; samePick?: boolean; searches: number; fetches: number; keep: boolean; paused: boolean; kind: string; worth: number; value: number; shown: number | null; reforge: boolean; list: boolean; mods: string };
 
 /** The trade site: real limiter, made-up answers. */
 function tradeSite(code: Code, pool: PoolMod[], market: Market, clock: { now: number }, rollOf: (mod: PoolMod) => number, onHeart: () => PoolMod[], text: (mod: PoolMod) => string) {
@@ -143,10 +144,16 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
     const { chaos, offers } = market.price(mods.map(m => m.key));
     await table.store(mods, { at: clock.now, offers, chaos: offers < 20 ? null : chaos });
   }
+  const reference = new Map(referencePool(entries).pool.map(mod => [mod.key, mod]));
   const original = new Map<PoolMod, string>();
   const text = (mod: PoolMod) => original.get(mod) ?? entries.find(e => e.id === mod.statId)!.text.replace(/#/g, String(mod.filter.min ?? mod.filter.max ?? 6));
   let heart = Number(args.first), own: PoolMod[] = [], options: PoolMod[] = [], paused = false, last: Extract<import('../src/overlay-service.js').OverlayMessage, { type: 'prices' }> | null = null;
-  const rollOf = (mod: PoolMod) => chance(`${heart}|${mod.key}|roll`), rolled = (mods: PoolMod[]) => mods.map(m => ({ key: m.key, roll: rollOf(m) }));
+  const rollOf = (mod: PoolMod) => {
+    const raw = original.get(mod);
+    if (args.recorded && raw) return quality({ mod: reference.get(mod.key)!, value: code.resolveMod(raw, entries).value }) ?? 0;
+    return chance(`${heart}|${mod.key}|roll`);
+  };
+  const rolled = (mods: PoolMod[]) => mods.map(m => ({ key: m.key, roll: rollOf(m) }));
   const site = tradeSite(code, pool, market, clock, rollOf, () => [...options, ...own], text);
   const rates = { chaosPerDivine: DIVINE, chaosPer: { chaos: 1, divine: DIVINE } }, omen = 2.3 * DIVINE;
   const service = new code.OverlayService(site as never, async () => rates, table, saved.league, entries, message => {
@@ -167,6 +174,7 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
   };
   const hearts: Played[] = [], first = heart, end = first + Number(args.hearts), start = clock.now;
   for (; heart < end; heart++) {
+    const early: number[] = [];
     original.clear();
     const begin = start + (heart - first) * Number(args.minutes) * MINUTE, before = site.searches.length, fetched = site.fetches.length;
     [own, paused] = [[], false];
@@ -192,6 +200,7 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
         if (slot === 4 && message.reroll) { options = draw(4, 1); message = await ask(4); }
       }
       if (slot === 4) break;
+      early.push(message.tags.findIndex(t => t.best));
       own.push(options[turn ? turn.index : Math.max(0, message.tags.findIndex(t => t.best))]!);
       await service.handle({ type: 'taken', taken: taken() });
       if (slot < 3) continue;
@@ -201,7 +210,8 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
     const top = Math.max(0, ...options.flatMap(o => [...own, o].flatMap((a, i, all) => all.slice(i + 1).flatMap((b, j) => [saved.entries[[a.key, b.key].sort().join('+')], ...all.slice(i + j + 2).map(c => saved.entries[[a.key, b.key, c.key].sort().join('+')])]))).map(e => e?.chaos ?? 0));
     const index = message.tags.findIndex(t => t.best), tag = message.tags[index], amount = tag?.title.match(/([\d.]+)\s*(div|c)/), advice = tag?.note ?? '';
     own.push(options[index < 0 && args.recorded ? logged![heart]![3]!.index : Math.max(0, index)]!);
-    hearts.push({ advice: message.reroll ? 'Reroll' : advice, samePick: args.recorded ? index === logged![heart]![3]!.index : undefined, keep: !!tag?.keep, fetches: site.fetches.length - fetched, searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
+    const selected = args.recorded ? message.tags[logged![heart]![3]!.index] : tag;
+    hearts.push({ early, actual: selected?.note ?? selected?.title ?? '', advice: message.reroll ? 'Reroll' : advice, samePick: args.recorded ? index === logged![heart]![3]!.index : undefined, keep: !!tag?.keep, fetches: site.fetches.length - fetched, searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
       shown: amount ? Number(amount[1]) * (amount[2] === 'div' ? DIVINE : 1) : null, reforge: /Reforge/.test(advice), list: /List/.test(advice), mods: own.map(m => m.short).join(', ') });
     await service.handle({ type: 'done' });
   }
@@ -286,6 +296,10 @@ try {
     report('working copy', now);
     if (base) {
       const change = now.hearts.map((h, i) => (gets(h) - gets(base.hearts[i]!)) / DIVINE), other = now.hearts.filter((h, i) => h.mods !== base.hearts[i]!.mods).length, spread = Math.sqrt(mean(change.map(c => (c - mean(change)) ** 2)) / change.length);
+      if (args.recorded) console.log('Recorded comparison', {
+        earlyChanges: [0, 1, 2].map(slot => now.hearts.filter((h, i) => h.early[slot] !== base.hearts[i]!.early[slot]).length),
+        finalChanges: other, recordedTagChanges: now.hearts.filter((h, i) => h.actual !== base.hearts[i]!.actual).length,
+      });
       console.log(`difference: ${mean(change) >= 0 ? '+' : ''}${mean(change).toFixed(3)} div per Heart (± ${(2 * spread).toFixed(3)}), another Heart in ${other} of ${change.length}`);
     }
   }
