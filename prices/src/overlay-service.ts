@@ -73,6 +73,8 @@ const CHEAP_AGE_MS = 4 * 24 * 60 * 60000;
 const CLEAR = { material: 0.8, reroll: 0.5, afterSearch: 0.8 };
 /** Up to this share of the limit the table alone may say Reforge. High rolls need the same distance to the limit. */
 const CLEARLY_CHEAP = 0.6;
+/** A table price of the last hours says Reforge up to the limit itself when this many sellers ask no more than that for rolls like the own ones: the third-cheapest sets a live price as well. */
+const FRESH_MS = 12 * 60 * 60000, FRESH_SELLERS = 3;
 /**
  * Fewer than MIN_OFFERS set no price, but for three wanted modifiers they can speak against a reforge or a low price: at least this many sellers, none of them within the limit and the second one from this many divines on.
  * Energy Shield 58, Evasion 56 and Crit Damage 9: 6 offers from 18 divines, the second 90, while the pair alone was 1 divine (26 Dec 2026).
@@ -109,8 +111,8 @@ type Limits = [lower: number, upper: number];
 /** average: chaos is no price but the mean over what the next reveals can bring. chance: how likely it reaches this many chaos.
  * now: what the Heart fetches as it is, at least that if open. steps: what is missing to get more below the lower limit, from there to the upper one, and above. */
 type Average = { chance: (chaos: number) => number; now: { chaos: number; open: boolean }; steps: (limits: Limits) => (Step | null)[] };
-/** rare: by its price it would be reforged or sold for much less, but the few who sell three of its modifiers ask at least this much. */
-type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; source?: string; live?: Live; average?: Average; rare?: number };
+/** priced: the modifiers a table price belongs to. rare: by its price it would be reforged or sold for much less, but the few who sell three of its modifiers ask at least this much. */
+type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; source?: string; live?: Live; priced?: PoolMod[]; average?: Average; rare?: number };
 /** In divines. Two neighbours divide the bars, the same ones for all three options, or they could not be compared. See limitsOf for the lower one. */
 const GOALS = [1, 5, 20, 50];
 const NOTHING_BETTER = 'nothing better known';
@@ -614,21 +616,25 @@ export class OverlayService {
       // (26 Dec 2026: 30 offers for three modifiers at 1 div, Keep for Attack Speed 3%, Cooldown 3% and Skill Speed 7%).
       const strong = heart.filter(o => strongRoll(o)).map(o => o.mod);
       const highRolls = strong.length >= 3 && strong.some(m => m.tier >= 2) && strong.filter(m => !live?.mods.includes(m)).length >= 2;
-      if (!live && (highRolls || !this.clearlyCheap(mods, chaos, threshold * divine, divine, shown, looked))) return keep('no live price');
+      // A table price in front hides what the searches showed: two sellers of rolls as good above the limit count here as they do for a live price.
+      const dearer = live ? undefined : this.dearerLive(heart, limit);
+      if (dearer !== undefined) return keep(`equal from ${money(dearer, divine)}`);
+      if (!live && (highRolls || !(this.clearlyCheap(mods, chaos, threshold * divine, divine, shown, looked) || this.freshlyCheap(value, limit, shown, looked)))) return keep('no live price');
       if (live && (!settled || !complete)) return keep('not all checked');
       if (heart.some(({ mod, value }) => value == null || (mod.range && (Math.abs(value) < mod.range[0] || Math.abs(value) > mod.range[1])))) return keep('check rolls');
-      const upside = this.upside(mods, limit, shown);
-      if (upside) return keep(upside);
+      // First, because its number belongs to the price shown.
       // The market quote can include slightly worse rolls. Two independent comparable
       // asks above the limit deserve review even if too far apart to set a price.
       const matches = asGoodAs(own, offers).filter(o => o.seller);
-      if (matches[0] && matches[0].chaos > limit && matches.some(o => o.seller !== matches[0]!.seller)) return keep('premium rolls');
+      if (matches[0] && matches[0].chaos > limit && matches.some(o => o.seller !== matches[0]!.seller)) return keep(`equal from ${money(matches[0].chaos, divine)}`);
+      const upside = this.upside(mods, limit, shown, divine);
+      if (upside) return keep(upside);
       if (live && highRolls) {
         // Only relax the old three-roll veto for a deep, consistently cheap market.
         // Offer count is supply. Prices for combinations on this Heart indicate demand.
         if (live.offers < OFFERS_FOR_CLOSER) return keep('few matches');
         if (strong.some(m => fit(m, mods.filter(other => other !== m)).good)) return keep('mod synergy');
-        if (chaos >= floor || this.upside(mods, floor, shown)) return keep('price potential');
+        if (chaos >= floor || this.upside(mods, floor, shown, divine)) return keep('price potential');
       }
       return { note: 'Reforge', reforge: true };
     }
@@ -649,7 +655,32 @@ export class OverlayService {
     const low = new Set(looked.filter(l => l.chaos < limit * CLEAR.material).flatMap(l => l.mods)), floor = limit * (mods.some(m => low.has(m)) ? CLEAR.material : CLEARLY_CHEAP);
     const recent = (a: PoolMod, b: PoolMod) => this.now() - (this.table.get(a, b)?.at ?? 0) < CHEAP_AGE_MS;
     return chaos < floor && mods.every((a, i) => (this.table.reach(a) < EXPENSIVE_DIVINES * divine || low.has(a)) && mods.slice(i + 1).every(b => !this.table.isWanted(a, b) || recent(a, b)))
-      && !this.upside(mods, floor, shown);
+      && !this.upside(mods, floor, shown, divine);
+  }
+  /**
+   * Too few offers for three modifiers with rolls like these leave the table's price in front, although searches were made. It counts like a live one when it is from the last hours, enough sellers
+   * in its sample would have passed the same search and ask no more than the limit, and no live price of this reveal is higher
+   * (26 Dec 2026: Extra Cold 9%, Lucky Lightning 25% and Rage on Hit, 1 div in the table 3 hours ago, four searches, still Keep).
+   */
+  private freshlyCheap({ mod, priced }: Value, limit: number, shown: (m: PoolMod) => Found, looked: Live[]): boolean {
+    const entry = priced && this.table.getTriple(priced);
+    // The option itself needs a live price: one of the three taken, from reveal 3, or of another option says nothing about it.
+    if (!mod || !entry?.sample || this.now() - entry.at > FRESH_MS || !looked.some(l => l.mods.includes(mod)) || looked.some(l => l.chaos > limit)) return false;
+    // The rolls of a sample follow the sorted keys.
+    const filters = [...priced!].sort((a, b) => a.key < b.key ? -1 : 1).map(m => shown(m).filter);
+    return entry.sample.filter(o => o.chaos <= limit && filters.every(({ min, max }, i) => {
+      const roll = o.rolls[i];
+      return roll != null && roll >= (min ?? -Infinity) && roll <= (max ?? Infinity);
+    })).length >= FRESH_SELLERS;
+  }
+  /** The cheapest offer with rolls at least as good for two or three of these modifiers in the live searches of the last minutes, if two sellers are known and even that one asks more than the limit. Also of searches with too few offers for a price. */
+  private dearerLive(heart: Found[], limit: number): number | undefined {
+    const pairs = heart.flatMap((a, i) => heart.slice(i + 1).map(b => [a, b])), threes = heart.map((_, i) => heart.filter((_, j) => j !== i));
+    const found = [...pairs, ...threes].flatMap(set => {
+      const matches = asGoodAs(set.map(o => o.value), this.known(set.map(o => o.filter))?.rivals ?? []).filter(o => o.seller), first = matches[0];
+      return first && first.chaos > limit && matches.some(o => o.seller !== first.seller) ? [first.chaos] : [];
+    });
+    return found.length ? Math.min(...found) : undefined;
   }
   /** What the few sellers of three of these modifiers ask at least, by the searches of the last minutes with the rolls of this Heart. Undefined: nobody, too few, or too little. */
   private rare(heart: Found[], divine: number): number | undefined {
@@ -669,22 +700,24 @@ export class OverlayService {
     return stats.length === 3 && stats.every(s => this.table.pool.some(m => m.statId === s.id && (m.tier >= 2 || this.table.reach(m) >= EXPENSIVE_DIVINES * divine)));
   }
   /** A recent sample can warn us about premium rolls. A sample is never itself a firm listing price. */
-  private upside(mods: PoolMod[], limit: number, shown: (m: PoolMod) => Found): string | undefined {
+  private upside(mods: PoolMod[], limit: number, shown: (m: PoolMod) => Found, divine: number): string | undefined {
     const heart = mods.map(mod => ({ mod, value: shown(mod).value }));
     if (sampleUpside(heart, this.table, this.now(), limit)) return '4-mod offers';
     const pages = [...this.answers.values()].filter(a => this.now() - a.at < ANSWER_MS).map(a => a.found.rivals);
     if (fourOffers(heart, pages).some(r => r.chaos > limit)) return '4-mod offer';
     const sets = mods.map((_, i) => mods.filter((_, j) => i !== j));
     for (const [i, a] of mods.entries()) for (const b of mods.slice(i + 1)) sets.push([a, b]);
+    let equal = Infinity;
     for (const set of sets) {
       if (set.length < 2) continue;
       if (this.table.hasUpside(set, limit)) return 'higher quotes';
       const entry = this.table.getTriple(set);
-      if (!entry?.sample || this.now() - entry.at > 12 * 3600000) continue;
+      if (!entry?.sample || this.now() - entry.at > FRESH_MS) continue;
       const own = [...set].sort((a, b) => a.key < b.key ? -1 : 1).map(m => shown(m).value);
       const comparable = asGoodAs(own, entry.sample);
-      if (comparable.length >= 2 && comparable[0]!.chaos > limit) return 'premium rolls';
+      if (comparable.length >= 2 && comparable[0]!.chaos > limit) equal = Math.min(equal, comparable[0]!.chaos);
     }
+    if (equal < Infinity) return `equal from ${money(equal, divine)}`;
   }
   /** Taken modifiers to search together with an option and its partner, the most promising first. */
   private thirds(option: PoolMod, partner: PoolMod, taken: PoolMod[]): PoolMod[] {
@@ -761,7 +794,7 @@ export class OverlayService {
   }
   private finished(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, base: Base | null, priced: PoolMod[][] = []): Value {
     const value = this.withPartner(mod, taken, live, checked, priced);
-    return base && base.chaos > value.chaos ? { mod, chaos: base.chaos, detail: base.detail, source: WITHOUT, reliable: true, ...(base.live ? { live: base.live } : {}) } : value;
+    return base && base.chaos > value.chaos ? { mod, chaos: base.chaos, detail: base.detail, source: WITHOUT, reliable: true, ...(base.live ? { live: base.live } : { priced: base.mods }) } : value;
   }
   /** The dearest table price of a modifier with one or two of the taken ones. A live price replaces the table for the modifiers it was asked with and for each of them alone, not for others. asked: sets to leave out, whatever the answer was. */
   private tableBest(mod: PoolMod, taken: PoolMod[], priced: PoolMod[][] = [], asked: PoolMod[][] = []): { set: PoolMod[]; chaos: number; at: number } | null {
@@ -776,7 +809,7 @@ export class OverlayService {
     // The table counts any roll: its price stays the least one, even when too few Hearts with rolls like these are for sale.
     if (checked && !best) return { mod, chaos: MATERIAL_CHAOS, detail: 'no live market price', reliable: true };
     return { mod, chaos: Math.max(MATERIAL_CHAOS, best?.chaos ?? 0), reliable: complete,
-      ...(best ? { detail: this.priceAge(best.at), source: `with ${best.set.map(plainName).join(' + ')}` } : { detail: complete ? 'nothing valuable' : 'not checked yet' }) };
+      ...(best ? { detail: this.priceAge(best.at), source: `with ${best.set.map(plainName).join(' + ')}`, priced: [mod, ...best.set] } : { detail: complete ? 'nothing valuable' : 'not checked yet' }) };
   }
 
   private known(stats: StatFilter[]) {

@@ -1474,7 +1474,7 @@ test('three high rolls still allow a well supported reforge, but keep the reason
   assert.equal((await run({ synergy: true })).note, 'Keep · mod synergy');
   assert.equal((await run({ chaos: 15 })).note, 'Keep · price potential');
   assert.equal((await run({ chaos: 20 })).note, 'Keep · price potential');
-  assert.equal((await run({ sample: true })).note, 'Keep · premium rolls');
+  assert.equal((await run({ sample: true })).note, 'Keep · equal from 1.3 div');
   assert.equal((await run({ limit: 0.5 })).note, 'Keep · price potential');
   const limited = await run({ room: 0 });
   assert.equal(limited.searches, 0);
@@ -1712,6 +1712,67 @@ test('an expensive modifier that a live search has just shown to be cheap here d
   // No search left, or another expensive modifier that nobody looked at: not clear enough.
   assert.equal((await run({ left: 0 })).note, 'Keep · no live price');
   assert.equal((await run({ other: 'ES to Stun' })).note, 'Keep · no live price');
+});
+test('a fresh table price of offers like the Heart says Reforge up to the limit when searches found nothing higher', async () => {
+  // Heart of 26 Dec 2026, 13:46: 1 div for these three in the table, too few offers for them with its rolls, pairs below 1 div.
+  const rolled = ['25% chance for Lightning Damage with Hits to be Lucky', 'Gain 9% of Damage as Extra Cold Damage', 'Gain 1 Rage on Melee Hit'];
+  const run = async ({ hours = 3, sellers = 3, pair = 0.8, left = 20, asks = 25, live = [] as number[], pairs = 100, known = true } = {}) => {
+    const all = await setup((shorts, stats) => stats.length === 3 ? { total: 15, divine: 1, ...(live.length && shorts.includes('Lucky Lightning') && shorts.includes('Rage on Hit') ? { asks: live, mods: rolled } : {}) }
+      : { total: pairs, divine: pair }, left), { service, table, sent, searches, clock, done } = all;
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - 28 * HOUR, offers: 1000, chaos: 12 });
+    await all.fill('Extra Cold', 'Extra Chaos', 11);
+    if (known) for (const [mod, divine] of [['Rage on Hit', 0.78], ['Stun Threshold', 0.78], ['Lucky Lightning', 0.58]] as const) await all.fill('Extra Cold', mod, divine);
+    const three = ['Extra Cold', 'Lucky Lightning', 'Rage on Hit'].map(by);
+    // The search accepts 8% and 22% for 9% and 25%. The order is the one the server wrote on 26 Dec 2026.
+    const row = (lucky: number, chaos: number) => ({ chaos, rolls: [lucky, 9, 1] });
+    await table.store(three, { at: clock.now - hours * HOUR, offers: 51, chaos: 25, sample: Array.from({ length: 10 }, (_, i) => row(i < sellers ? 24 : 18, i < sellers ? asks : 25)) });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['25% chance for Lightning Damage with Hits to be Lucky', '8% increased Stun Threshold', 'Gain 1 Rage on Melee Hit'].map((text, i) => ({ slot: i + 1, text })),
+      options: ['11% increased Mana Cost Efficiency', 'Gain 9% of Damage as Extra Cold Damage', 'Recover 5% of maximum Mana when a Charm is used'] });
+    await done();
+    const tag = last(sent).tags.find(t => t.best)!;
+    return { note: tag.note, title: tag.title, detail: tag.detail, searches: searches.length };
+  };
+  const cheap = await run();
+  assert.deepEqual([cheap.note, cheap.title, cheap.detail], ['Reforge', '1 div', 'price 3 h old']);
+  assert.ok(cheap.searches > 0);
+  // Too old, too few sellers with such rolls, nothing searched live, no answer, or live prices of another option only.
+  assert.equal((await run({ hours: 12 })).note, 'Reforge');
+  for (const doubt of [{ hours: 13 }, { sellers: 2 }, { left: 0 }, { pairs: 5 }, { known: false }]) assert.equal((await run(doubt)).note, 'Keep · no live price', JSON.stringify(doubt));
+  // Those with such rolls ask more, or the market pays more than the table says.
+  assert.equal((await run({ asks: 30 })).note, 'Keep · no live price');
+  assert.match((await run({ pair: 1.5 })).note!, /^List for/);
+  // Live sellers of rolls as good above the limit, also where they set no price: too few offers for the three, or a pair whose market price stays behind the table's.
+  assert.equal((await run({ live: [3, 3.2, 4] })).note, 'Keep · equal from 3 div');
+  assert.equal((await run({ live: [1, 3, 4] })).note, 'Reforge');
+});
+test('a cheap pair with dearer equal rolls prevents a Reforge by the table price in front', async () => {
+  const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 15, divine: 1 }));
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - 28 * HOUR, offers: 1000, chaos: 12 });
+  await fill('Extra Cold', 'Extra Chaos', 11);
+  for (const [mod, divine] of [['Rage on Hit', 0.78], ['Stun Threshold', 0.78], ['Lucky Lightning', 0.58]] as const) await fill('Extra Cold', mod, divine);
+  await table.store(['Extra Cold', 'Lucky Lightning', 'Rage on Hit'].map(by), { at: clock.now - 3 * HOUR, offers: 51, chaos: 25, sample: Array.from({ length: 10 }, () => ({ chaos: 25, rolls: [25, 9, 1] })) });
+  const trade = (service as any).service, few = trade.search, asks = [[0.8, 8], [0.8, 8], [0.8, 8], [0.9, 8], [0.9, 8], [3, 9], [5, 12]] as const;
+  trade.search = async (league: string, stats: any[], ...rest: any[]) => stats.length !== 2 || !stats.some(x => x.id === by('Extra Cold').statId) ? few(league, stats, ...rest)
+    : { totalMatches: 27, listings: asks.map(([amount, cold], i) => ({ price: { amount, currency: 'divine' }, seller: `s${i}`, item: { explicitMods: [`Gain ${cold}% of Damage as Extra Cold Damage`, 'Gain 1 Rage on Melee Hit', '25% chance for Lightning Damage with Hits to be Lucky'] } })) };
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: ['25% chance for Lightning Damage with Hits to be Lucky', '8% increased Stun Threshold', 'Gain 1 Rage on Melee Hit'].map((text, i) => ({ slot: i + 1, text })),
+    options: ['11% increased Mana Cost Efficiency', 'Gain 9% of Damage as Extra Cold Damage', 'Recover 5% of maximum Mana when a Charm is used'] });
+  await done();
+  const tag = last(sent).tags[1]!;
+  assert.deepEqual([tag.title, tag.detail, tag.note], ['1 div', 'price 3 h old', 'Keep · equal from 3 div']);
+});
+test('Keep names the cheapest offer with equal rolls when two sellers do not agree on a price', async () => {
+  // Heart of 26 Dec 2026, 13:49: 1 div by the market, equal ones from 3 and 5 div.
+  const { service, sent, clock, table, fill, done } = await setup(() => ({ total: 4, divine: 1 }));
+  const trade = (service as any).service, few = trade.search, asks = [[1, 15, 8], [1, 16, 8], [1, 15, 9], [2, 15, 10], [2, 16, 8], [3, 17, 9], [5, 18, 9], [20, 17, 9]] as const;
+  trade.search = async (league: string, stats: any[], ...rest: any[]) => !['Cooldown (Prefix)', 'Phys Recoup'].every(s => stats.length === 2 && stats.some(x => x.id === by(s).statId)) ? few(league, stats, ...rest) : ({ totalMatches: 27, listings: asks.map(([amount, cooldown, recoup], i) => ({ price: { amount, currency: 'divine' }, seller: `s${i}`, item: { explicitMods: [`${cooldown}% increased Cooldown Recovery Rate`, `${recoup}% of Physical Damage prevented Recouped as Life`] } })) });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  // Expensive, so the table alone is not enough.
+  await fill('Cooldown (Prefix)', 'Extra Chaos', 8);
+  await service.handle({ type: 'options', id: 1, slot: 4, taken: ['17% increased Cooldown Recovery Rate', '6% increased Stun Threshold', 'Debuffs on you expire 4% faster'].map((text, i) => ({ slot: i + 1, text })),
+    options: ['9% of Physical Damage prevented Recouped as Life', '21% increased Culling Strike Threshold', '41% increased Ice Crystal Life'] });
+  await done();
+  const tag = last(sent).tags[0]!;
+  assert.deepEqual([tag.title, tag.note, tag.keep, tag.reforge], ['1 div', 'Keep · equal from 3 div', true, undefined]);
 });
 test('what players miss: only three modifiers of a Heart without a recent price, limited per address and altogether', async () => {
   const { table, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
@@ -1963,9 +2024,9 @@ test('premium roll samples can block a destructive recommendation without a trad
     await table.store(pair, { at: clock.now, offers: 200, chaos: 12, sample: [
       { chaos: 10, rolls: [4, 4] }, { chaos: 50, rolls: [10, 10] }, { chaos: 55, rolls: [11, 11] }
     ] });
-    const check = (value: number) => (service as any).upside(mods, 25, () => ({ value }));
+    const check = (value: number) => (service as any).upside(mods, 25, () => ({ value }), 25);
     assert.equal(check(4), undefined);
-    assert.equal(check(9), 'premium rolls');
+    assert.equal(check(9), 'equal from 2 div');
     clock.now += 13 * HOUR;
     assert.equal(check(9), undefined);
     assert.equal(searches.length, 0);
