@@ -40,8 +40,18 @@ internal static class ClickTest
     private static OverlayApp _overlay = null!;
     /// <summary>The options must be on the screen.</summary>
     private static bool _expected;
-    /// <summary>The third choice is confirmed and the fourth reveal still to come: time for a word on the omen.</summary>
+    /// <summary>Between confirming choice two or three and opening the next reveal.</summary>
     private static bool _omenDue;
+    /// <summary>The key was pressed at the empty Well: then the advice is shown whatever it says.</summary>
+    private static bool _omenByKey;
+    /// <summary>null: the word on the omen is there exactly when it should be.</summary>
+    private static string? OmenFault()
+    {
+        if (!_omenDue) return null;
+        if (Pricer.Omens == 0) return $"no question about the omen before reveal {Game.Slot}";
+        var wanted = Game.Slot == 4 || Pricer.Worth || _omenByKey;
+        return _overlay.Shown == wanted ? null : $"{(wanted ? "no" : "a needless")} word on the omen before reveal {Game.Slot}";
+    }
     /// <summary>What was wrong in the middle of a step.</summary>
     private static string? _fault;
     /// <summary>Clicks on the button since a reroll, with nothing marked.</summary>
@@ -106,8 +116,8 @@ internal static class ClickTest
                 steps.Add(Make(random, kind));
                 if (random.Next(4) == 0) steps.Add(Make(random, Any[random.Next(Any.Length - (random.Next(4) == 0 ? 0 : 1))]));
             }
-            // Off to buy the omen before the fourth reveal.
-            if (reveal % 4 != 2 || random.Next(2) == 0) continue;
+            // Off to buy the omen before the third or fourth reveal.
+            if (reveal % 4 is not (1 or 2) || random.Next(2) == 0) continue;
             steps.Add(Make(random, Kind.Beside) with { WaitMs = 3000 });
             steps.Add(Make(random, Kind.Leave));
         }
@@ -138,7 +148,7 @@ internal static class ClickTest
         Clock.Clear();
         Game.Start();
         _overlay.Fresh();
-        (_fault, _expected, _omenDue, _idle, _lastButton, _lastReroll, _nextTick, Pricer.Asked, _unseen, _doubt, _moved) = (null, false, false, 2, -10000, -10000, 0, null, false, -10000, -10000);
+        (_fault, _expected, _omenDue, _omenByKey, _idle, _lastButton, _lastReroll, _nextTick, Pricer.Asked, _unseen, _doubt, _moved) = (null, false, false, false, 2, -10000, -10000, 0, null, false, -10000, -10000);
         foreach (var step in steps)
         {
             Do(step);
@@ -179,8 +189,8 @@ internal static class ClickTest
                 if (Game.Rows is not null && Game.Selected < 0) _idle++;
                 var slot = Game.Slot;
                 _expected |= Game.Button(step.ApplyMs, step.Omen);
-                _omenDue = slot == 3 && Game.Slot == 4 || _omenDue && Game.Applying;
-                if (slot != Game.Slot) Pricer.Omens = 0;
+                _omenDue = slot is 2 or 3 && Game.Slot == slot + 1 || _omenDue && Game.Applying;
+                if (slot != Game.Slot) (Pricer.Omens, _omenByKey) = (0, false);
                 _lastButton = Clock.Ms;
                 Click(Middle(Places.Button));
                 break;
@@ -191,6 +201,7 @@ internal static class ClickTest
                 break;
             case Kind.ReadAgain when Game.Well:
                 _expected |= Game.AllVisible;
+                _omenByKey |= _omenDue;
                 _unseen = false;
                 _overlay.Press(false);
                 break;
@@ -211,7 +222,7 @@ internal static class ClickTest
                 Game.Leave();
                 (_expected, _idle) = (false, 2);
                 // Without a word on the omen so far it is due again, and so it is after coming back.
-                if (_omenDue) Pricer.Omens = 0;
+                if (_omenDue) (Pricer.Omens, _omenByKey) = (0, false);
                 // Escape, the X, the world beside it, unnoticed and then a click on something at the right, away to another area, or walking with a key.
                 if (step.Which == 0) Game.Escape = true;
                 else if (step.Which == 4) _overlay.Prices.Say(new Notice(Away: true));
@@ -233,8 +244,8 @@ internal static class ClickTest
                 Click(At(new(2800, 1200)));
                 Pass(step.ApplyMs * 3);
                 Game.Open();
-                Pass(1000);
-                if (_omenDue && !_overlay.Shown) _fault = "no word on the omen after coming back";
+                Pass(1500);
+                if (OmenFault() is { } missing) _fault = $"{missing}, after coming back";
                 // The manual: F7 shows the options of a Heart that was put back.
                 if (Game.AllVisible) { _expected = true; _unseen = false; _overlay.Press(false); }
                 break;
@@ -289,7 +300,7 @@ internal static class ClickTest
         if (heart.Slot != Game.Slot) return $"the overlay is at reveal {heart.Slot}, the game at {Game.Slot}";
         if (heart.Taken.Where((t, i) => t.Text is not "" && Name(t.Text) != Game.Taken[i]).Any()) return $"taken: {string.Join(", ", heart.Taken.Select(t => t.Text))} instead of {string.Join(", ", Game.Taken)}";
         var options = _overlay.Shown ? heart.Options : null;
-        if (_omenDue && (Pricer.Omens == 0 || !_overlay.Shown)) return "no word on the omen before reveal 4";
+        if (OmenFault() is { } omen) return omen;
         if (_overlay.Shown && !_unseen && OverlayWindow.At!.Button != Places.Button) return "the prices are not where the game is";
         if (Game.Rows is not { } rows) return options?.Any(o => o.Ok) == true ? "options on the screen that are gone" : null;
         if (options is null) return _expected && !_overlay.AsksForKey ? "the options are not shown" : null;

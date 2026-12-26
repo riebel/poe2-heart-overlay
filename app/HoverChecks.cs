@@ -60,8 +60,8 @@ internal static class HoverChecks
         return book.Find("Limited to: 1\n" + text) == newer && book.Find(text.Replace("Skill Speed", "Skill\nSpeed")) == newer && book.Find(text.Replace("9%", "90/6")) == newer &&
             book.Find(text.Replace("Skill Speed", "Skill Speed while moving")) is null && book.Find(text) == newer && book.Find(text.Replace("9%", "19%")) is null &&
             book.Find(text.Replace("8%", "18%")) is null && book.Find(text.Replace("3%", "2%")) is null && book.Find(text + "\nCorrupted") is null &&
-            book.Find(string.Join("\n", mods.Skip(1))) is null && SavedPrices.Price(h) == "10c  ·  check price" &&
-            SavedPrices.Price(h with { Advice = "Keep · near limit" }) == "10c  ·  Keep · near limit" &&
+            book.Find(string.Join("\n", mods.Skip(1))) is null && SavedPrices.Price(h) == "10c  ·  Reforge" &&
+            SavedPrices.Price(h with { Advice = "Keep · near limit" }) == "10c" &&
             SavedPrices.Price(newer) == "List for 5 div" && !SavedPrices.Title("The Well of Souls") && SavedPrices.Title("HEART OF THE WELL");
     }
 

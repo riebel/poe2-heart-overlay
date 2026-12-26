@@ -50,8 +50,9 @@ internal sealed class SavedPrices
     {
         var advice = heart.Advice;
         if (advice.StartsWith("List ", StringComparison.Ordinal)) return advice.Split('·')[0].Trim();
-        var hint = advice.StartsWith("Keep · ", StringComparison.Ordinal) ? advice : "check price";
-        return Regex.IsMatch(heart.Estimate, @"^\d+(\.\d+)?\+?\s*(div|c)\+?$") ? $"{heart.Estimate}  ·  {hint}" : "Check price";
+        if (!Regex.IsMatch(heart.Estimate, @"^\d+(\.\d+)?\+?\s*(div|c)\+?$")) return "Check price";
+        // Versions up to 0.1.39 also saved "Keep · …", which told the player neither a price nor what to do.
+        return advice == "Reforge" ? $"{heart.Estimate}  ·  Reforge" : heart.Estimate;
     }
 }
 

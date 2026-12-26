@@ -7,7 +7,7 @@
 - **Marks the best option** after every reveal at the Well of Souls
 - **Knows the prices** from the official trade site
 - **Checks whether the modifiers fit together**, so you don't mix caster and attack stats
-- **Tells you if an Omen of Abyssal Echoes is worth it** before the last reveal
+- **Tells you if an Omen of Abyssal Echoes is worth it** before reveals 3 and 4
 - **Suggests a price** for the finished Heart, or tells you to reforge it
 
 ## Get started
@@ -45,15 +45,17 @@ These are estimates from asking prices. The overlay starts with equal chances. A
 
 A **+** after a number means it may be even more, because some prices are still missing. A **dashed frame** means the overlay is still checking prices, so wait a moment.
 
-### Before the last reveal
+### Before reveals 3 and 4
 
 ![Whether an Omen of Abyssal Echoes is worth it](docs/images/omen.png)
 
-The overlay compares what an Omen of Abyssal Echoes adds to your Heart with what it costs. **some prices missing** means the result could still change.
+After you confirm your second and third choices, the overlay compares what an Omen of Abyssal Echoes adds to your Heart with what it costs. **Worth it** means the estimated gain exceeds the cost by more than 20%. **some prices missing** means the result could still change. Before reveal 3 this box only appears when the omen is worth it. If you see nothing, just go on, or press `F7` to see the numbers.
+
+Before reveal 3, both estimates allow for another omen on reveal 4. The overlay decides separately for each possible third modifier. **net with omen** on an option means its average includes the benefit of that last omen and deducts its cost. The bar shows the chances of reaching each price for the finished Heart. After you confirm, the overlay checks again with your actual choice.
 
 Need to buy one first? Just walk away from the Well: the advice disappears and comes back when you open the Well again.
 
-With the omen active, the overlay frames the reroll button at the last reveal when the three options are worth less than another try.
+With the omen active on reveal 3 or 4, the overlay frames the reroll button when the three options are worth less than another try.
 
 ### When the Heart is done
 
@@ -61,11 +63,17 @@ With the omen active, the overlay frames the reroll button at the last reveal wh
 
 **List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
 
-**Keep** shows why the overlay recommends another look. For example, **equal from 3** means that the cheapest Heart with rolls at least as good as yours costs 3 divine, more than the price shown, and **no live price** means there is only a saved price and it is not clearly low enough. **Alike from 18** means that hardly anybody sells three of your modifiers with rolls like yours, but those who do ask for 18 divine or more, far above the price shown. Keep the Heart for a closer look. **Reforge** means the Heart is worth no more than your limit and nothing points to a higher price. Without a live price it appears only for clearly cheap Hearts: below 60% of your limit, with recent prices and no expensive modifier. If a live search for another option has just confirmed a low price for a modifier of your Heart, 80% is enough, and that modifier no longer counts as expensive. If live searches ran, found nothing above your limit and left a saved price in front, your full limit counts, as long as that price is at most 12 hours old and at least three sellers asked no more than your limit for rolls like yours. When all three options of the last reveal are clearly cheap, **Reforge** appears at once, without a live search. A quick sale discount never triggers it.
+A finished Heart always gets one of two answers: a price to list it for, or **Reforge**.
+
+**Reforge** means the Heart is worth no more than your limit and the overlay knows of nobody asking more for something like it. It also appears when no live search was left and the price comes from the saved table. When all three options of the last reveal are clearly cheap, it appears at once, without a live search. A quick sale discount never triggers it.
+
+If others ask more for something like your Heart, that is the price you see, and the line below says where it comes from. **Equal rolls** are Hearts with rolls at least as good as yours. **Few alike** means that hardly anybody sells these modifiers together. **4-mod offers** are Hearts with all four of your modifiers. These are asking prices, so if your Heart does not sell, lower the price.
+
+There is no answer only while something is missing: **search paused** means the overlay goes on by itself after the countdown, **not all read** means you should read the options again with `F7`, and **prices missing** means the saved table has a gap.
 
 The overlay checks all four modifiers for each option against recent live offers. When the leading Heart is worth at least 2 divine and each modifier looks promising, it can spend one more search on all four together if enough searches are left. It compares equal or better rolls separately from slightly lower rolls.
 
-Two independent sellers must agree within 25% to raise the suggested price. Above three times the initial estimate, it takes three sellers. If the two lowest comparable offers are far above the estimate but there is too little agreement, **4-mod offers** in the header shows those two asking prices, and the box keeps the estimate from two or three modifiers. **Keep · 4 mods from** recommends checking the market before listing or rerolling. Three high rolls alone can still lead to **Reforge** when the market has plenty of low-priced offers.
+Two independent sellers must agree within 25% to raise the suggested price. Above three times the initial estimate, it takes three sellers. If the two lowest comparable offers are far above the estimate but do not agree, the header shows both, and the cheaper one is the price to list for. Three high rolls alone can still lead to **Reforge** when the market has plenty of low-priced offers.
 
 ### Saved prices on hover (beta)
 

@@ -86,6 +86,8 @@ internal sealed class Pricer : IDisposable
     public static string Question(int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options, bool reroll) => $"reveal {slot}: {string.Join(", ", taken.Select(t => t.Text))} with {string.Join(", ", options)}{(reroll ? " or a reroll" : "")}";
     /// <summary>Questions about the omen.</summary>
     public static int Omens;
+    /// <summary>The last answer about it. Before reveal 3 only a yes is shown.</summary>
+    public static bool Worth;
     public void Say(Notice notice) => Noticed?.Invoke(notice);
     public void Say(string status) => StatusChanged?.Invoke(status);
     public void GameLog(string path) { }
@@ -99,7 +101,13 @@ internal sealed class Pricer : IDisposable
         await Clock.Delay(700);
         Answered?.Invoke(new(id, question, [new("1c", "", true), new("1c", "", false), new("1c", "", false)], true));
     }
-    public async void AskOmen(int id, IEnumerable<(int Slot, string Text)> taken) { Omens++; await Clock.Delay(300); Answered?.Invoke(new(id, "omen", [new("Worth it", "", false)], true, true)); }
+    public async void AskOmen(int id, IEnumerable<(int Slot, string Text)> taken) 
+    {
+        Omens++;
+        var worth = Worth = taken.Sum(t => t.Text.Sum(c => c)) % 2 == 0;
+        await Clock.Delay(300);
+        Answered?.Invoke(new(id, "omen", [new(worth ? "Worth it" : "Not worth it", "", worth)], true, true));
+    }
     public void Dispose() { }
 }
 

@@ -171,7 +171,7 @@ internal static class Checks
         g.DrawImage(panel, layout.Options);
         using var region = screen.Clone(layout.Options, screen.PixelFormat);
         var options = Task.Run(() => new OptionReader(catalog).ReadAsync(region)).Result;
-        var (overlay, position) = OverlayWindow.Render(layout, "Reveal 4/4 · not all checked live", Sample(options), pause: new PriceAnswer(0, "", [], true, LockedUntil: DateTimeOffset.Now.AddSeconds(372).ToUnixTimeMilliseconds()).Pause(DateTimeOffset.Now));
+        var (overlay, position) = OverlayWindow.Render(layout, "Reveal 4/4 · search paused", Sample(options), pause: new PriceAnswer(0, "", [], true, LockedUntil: DateTimeOffset.Now.AddSeconds(372).ToUnixTimeMilliseconds()).Pause(DateTimeOffset.Now));
         using (overlay) g.DrawImage(overlay, position);
         using var part = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         part.Save(target);
@@ -376,7 +376,7 @@ internal static class Checks
         Wait(400);
         using var picture = Native.Photo(layout.Options);
         var options = Task.Run(() => new OptionReader(catalog).ReadAsync(picture)).Result;
-        overlay.Display(layout, "Reveal 4/4 · not all checked live", Sample(options));
+        overlay.Display(layout, "Reveal 4/4 · search paused", Sample(options));
         Wait(300);
         // Losing and regaining the focus must not lose the picture.
         overlay.Visible = false;

@@ -57,7 +57,7 @@ internal static class Game
     public static bool Button(int applyMs, bool omen)
     {
         if (!Well || Applying) return false;
-        if (Rows is null) { Roll(); _omen = omen && Slot == 4; return true; }
+        if (Rows is null) { Roll(); _omen = omen && Slot is 3 or 4; return true; }
         if (Selected < 0) return false;
         Taken.Add(Rows[Selected]);
         Choices++;

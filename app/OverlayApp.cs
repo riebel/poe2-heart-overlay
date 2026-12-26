@@ -86,9 +86,10 @@ internal sealed partial class OverlayApp : ApplicationContext
     private int _unproven;
     /// <summary>Clicks on the button over options that had been read, without a choice known for certain. If the options are gone at the next look, one was taken.</summary>
     private int _over;
-    /// <summary>The third choice was counted, but the word on the omen is not on the screen: not said yet, or the Well was closed over it.</summary>
+    /// <summary>The second or third choice was counted, but the advice is pending or the Well was closed over it.</summary>
     private bool _omenOpen;
-    private bool OmenDue => _omenOpen && _session.Slot == 4 && _pricer.Running;
+    private bool CanAdviseOmen => _session.Slot is 3 or 4;
+    private bool OmenDue => _omenOpen && CanAdviseOmen && _pricer.Running;
     /// <summary>Nothing is shown, but there would be something to say at the open Well.</summary>
     private bool WaitsForWell => !_shown && !_wellOpen && !Reading && (_notice.Line(Clock.Now) is not null || (OmenDue && !_notice.Away));
     /// <summary>When the last choice was confirmed. The game shows the options a moment longer.</summary>
@@ -101,7 +102,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private bool Reading => _readingFor == _request;
     private string _asked = "";
 
-    private void Clear() { _omenOpen |= _current is { Omen: true } && _session.Slot == 4; _shown = false; _current = null; _countdown.Stop(); _noticeLine = null; _window.Hide(); }
+    private void Clear() { _omenOpen |= _current is { Omen: true } && CanAdviseOmen; _shown = false; _current = null; _countdown.Stop(); _noticeLine = null; _window.Hide(); }
     private void Draw(PriceAnswer answer)
     {
         var pause = answer.Pause(Clock.Now);
@@ -403,7 +404,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             }
             else Log(new { type = "confirm", slot });
             // Before the click on the next Reveal is the only moment to use the omen.
-            if (slot == 3 && _pricer.Running) AskOmen(layout);
+            if (CanAdviseOmen && _pricer.Running) AskOmen(layout);
             return;
         }
         if (Reading)
@@ -518,7 +519,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         Log(new { type = "confirm-unread", slot = _session.Slot });
         _wellOpen = true;
         _session.ConfirmUnread();
-        _omenOpen = _session.Slot == 4;
+        _omenOpen = CanAdviseOmen;
         Save();
     }
 
@@ -528,14 +529,17 @@ internal sealed partial class OverlayApp : ApplicationContext
         Log(new { type = "confirm-over", slot = _session.Slot });
         _wellOpen = true;
         if (!_session.Confirm()) _session.ConfirmUnread();
-        _omenOpen = _session.Slot == 4;
+        _omenOpen = CanAdviseOmen;
         Save();
     }
 
-    private void AskOmen(Layout layout)
+    /// <summary>After the second choice it is hardly ever worth it: nothing is shown then unless it is, or the player asks with the key.
+    /// It stays due as long as nothing is shown, so that coming back to the Well asks again.</summary>
+    private void AskOmen(Layout layout, bool byKey = false)
     {
-        (_shown, _shownFor, _omenOpen, _wellOpen) = (true, layout, false, true);
-        Draw(new(_request, "Omen of Abyssal Echoes · checking", [], false, true));
+        var quiet = _session.Slot == 3 && !byKey;
+        (_shown, _shownFor, _omenOpen, _wellOpen) = (!quiet, layout, quiet, true);
+        if (!quiet) Draw(new(_request, $"Omen of Abyssal Echoes · {_session.Slot}/4 · checking", [], false, true));
         _pricer.AskOmen(_request, _session.Taken);
     }
 
@@ -610,7 +614,7 @@ internal sealed partial class OverlayApp : ApplicationContext
                     (_early, _earlyConfirm, _over, open) = (-1, false, 0, false);
                 }
                 // As after a Confirm noticed at once.
-                if (OmenDue && well) { AskOmen(layout); return; }
+                if (OmenDue && well) { AskOmen(layout, trigger == "key"); return; }
                 if (trigger != "key") { _pricer.Done(); Log(new { type = "read-nothing" }); return; }
             }
             // Nothing else that may lie over the options, such as the chat, is kept.
@@ -652,7 +656,16 @@ internal sealed partial class OverlayApp : ApplicationContext
 
     private void ShowPrices(PriceAnswer answer)
     {
-        if (answer.Id != _request || !_shown || _shownFor is null) return;
+        if (answer.Id != _request || _shownFor is null) return;
+        if (!_shown)
+        {
+            if (!answer.Omen || !OmenDue || !_wellOpen) return;
+            if (!answer.Tags.Any(t => t.Best)) { Log(new { type = "prices", answer.Header, answer.Tags, shown = false }); return; }
+            // A line about a pause may stand there.
+            Clear();
+            // The Well may have moved since the question.
+            (_shown, _shownFor, _omenOpen) = (true, new(Native.GameInFront() ?? _shownFor.Client, _place), false);
+        }
         // Written before the price program ended, received after it.
         if (_stopped && !answer.Final) return;
         Draw(answer);

@@ -172,19 +172,19 @@ test('a thin four-mod market protects the Charm Heart and a reread uses the cach
   const { answer, tag, checks } = await checkCharm([listing(65, 'b', lowerCharm), listing(35, 'a', lowerSpeed)]);
   assert.deepEqual(checks, [[fire, rage, speed, charm].map(text => resolveMod(text, entries).filter)]);
   assert.equal(answer.header, 'Reveal 4/4 · 4-mod offers 35–65 div');
-  assert.deepEqual([tag.title, tag.detail], ['10 div', 'price 1 min old']);
-  assert.deepEqual([tag.best, tag.keep, tag.note, answer.reroll], [true, true, 'Keep · 4 mods from 35 div', undefined]);
+  assert.deepEqual([tag.title, tag.detail, tag.rivals], ['35 div', '4-mod offers', 'from 35 div']);
+  assert.deepEqual([tag.best, tag.note, answer.reroll], [true, 'List for 35 div', undefined]);
   assert.equal((await checkCharm([], 20, true)).answer.reroll, true);
   const saved = await checkCharm([listing(65, 'b', lowerCharm), listing(35, 'a', lowerSpeed)], 20, true);
   assert.equal(saved.answer.reroll, undefined);
-  assert.equal(saved.tag.keep, true);
+  assert.equal(saved.tag.note, 'List for 35 div');
 });
 
 test('independent similar rolls raise the listing only with enough price agreement', async () => {
   const { tag } = await checkCharm([listing(23, 'b', lowerCharm), listing(20, 'a', lowerSpeed)]);
   assert.deepEqual([tag.title, tag.source, tag.note], ['20 div', 'all four mods', 'List for 20 div']);
   const high = await checkCharm([listing(35, 'a', lowerSpeed), listing(37, 'b', lowerCharm)]);
-  assert.equal(high.tag.keep, true);
+  assert.equal(high.tag.note, 'List for 35 div');
   const supported = await checkCharm([listing(35, 'a', lowerSpeed), listing(37, 'b', lowerCharm), listing(38, 'c', lowerCharm)]);
   assert.equal(supported.tag.title, '35 div');
 });

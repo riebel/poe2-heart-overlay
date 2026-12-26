@@ -31,7 +31,7 @@ const { values: args } = parseArgs({ options: {
 } });
 const prices = join(dirname(fileURLToPath(import.meta.url)), '..'), DIVINE = 24.26, LIMIT = 25, PACE_MS = 47000, MINUTE = 60000;
 type Entry = { at: number; offers: number; chaos: number | null };
-type Code = typeof import('../src/heart-pool.js') & typeof import('../src/heart-table.js') & typeof import('../src/overlay-service.js') & typeof import('../src/rate-limit.js') & typeof import('../src/mods.js');
+type Code = typeof import('../src/heart-pool.js') & typeof import('../src/heart-table.js') & typeof import('../src/overlay-service.js') & typeof import('../src/rate-limit.js') & typeof import('../src/mods.js') & Partial<typeof import('../src/heart-advice.js')>;
 
 /** The same text always gives the same number from 0 to 1, so that both versions meet the same market. */
 function chance(text: string): number {
@@ -53,7 +53,7 @@ async function load(ref?: string): Promise<Code> {
     for (const file of git('ls-tree', '--name-only', ref, 'src/').split('\n').filter(Boolean)) writeFileSync(join(source, file.slice(4)), git('show', `${ref}:./${file}`));
   }
   const outfile = join(directory, `${ref ? 'base' : 'now'}.mjs`);
-  await build({ stdin: { contents: ['heart-pool', 'heart-table', 'overlay-service', 'rate-limit', 'mods'].map(f => `export * from './${f}.ts';`).join(''), resolveDir: source, loader: 'ts' },
+  await build({ stdin: { contents: ['heart-pool', 'heart-table', 'overlay-service', 'rate-limit', 'mods', 'heart-advice'].map(f => `export * from './${f}.ts';`).join(''), resolveDir: source, loader: 'ts' },
     outfile, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'error', nodePaths: [join(prices, 'node_modules')] });
   return await import(pathToFileURL(outfile).href) as Code;
 }
@@ -168,8 +168,8 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
     const side: Side = code.sideOf(slot), rest = pool.filter(m => m.side === side && !from.includes(m)).sort((a, b) => chance(`${heart}|${slot}|${a.key}`) - chance(`${heart}|${slot}|${b.key}`));
     return [...(round ? [] : from), ...rest].filter(m => !code.excluded(m, own)).slice(round * 3, round * 3 + 3);
   };
-  const ask = async (slot: number) => {
-    await service.handle({ type: 'options', id: heart * 10 + slot, slot, taken: taken(), options: options.map(text) });
+  const ask = async (slot: number, reroll = false) => {
+    await service.handle({ type: 'options', id: heart * 10 + slot, slot, taken: taken(), options: options.map(text), reroll });
     return last!;
   };
   const hearts: Played[] = [], first = heart, end = first + Number(args.hearts), start = clock.now;
@@ -178,7 +178,7 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
     original.clear();
     const begin = start + (heart - first) * Number(args.minutes) * MINUTE, before = site.searches.length, fetched = site.fetches.length;
     [own, paused] = [[], false];
-    let cost = 0, message = last!;
+    let cost = 0, active = false, message = last!;
     for (let slot = 1; slot <= 4; slot++) {
       const turn = args.recorded && logged ? logged[heart]?.[slot - 1] : undefined;
       if (turn) {
@@ -191,27 +191,30 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
             original.set(mod, raw);
             return mod;
           });
-          message = await ask(slot);
+          message = await ask(slot, reveal.reroll);
         }
       } else {
         clock.now = Math.max(clock.now, begin + (slot - 1) * Number(args.minutes) * MINUTE / 4);
         options = draw(slot);
-        message = await ask(slot);
-        if (slot === 4 && message.reroll) { options = draw(4, 1); message = await ask(4); }
+        message = await ask(slot, active);
+        if (active && message.reroll) { options = draw(slot, 1); message = await ask(slot); }
       }
       if (slot === 4) break;
       early.push(message.tags.findIndex(t => t.best));
       own.push(options[turn ? turn.index : Math.max(0, message.tags.findIndex(t => t.best))]!);
       await service.handle({ type: 'taken', taken: taken() });
-      if (slot < 3) continue;
-      await service.handle({ type: 'omen', id: heart * 10 + 9, taken: taken() });
-      if (args.recorded ? logged![heart]![3]!.reads.length > 1 : last!.tags[0]!.best) cost = omen;
+      if (slot < 2) continue;
+      // Older versions only know how to answer for reveal 4.
+      const askOmen = slot === 3 || !!code.thirdOmenValue;
+      if (askOmen) await service.handle({ type: 'omen', id: heart * 10 + slot + 6, taken: taken() });
+      active = args.recorded ? logged![heart]![slot]!.reads[0]!.reroll : askOmen && last!.tags[0]!.best;
+      if (active) cost += omen;
     }
     const top = Math.max(0, ...options.flatMap(o => [...own, o].flatMap((a, i, all) => all.slice(i + 1).flatMap((b, j) => [saved.entries[[a.key, b.key].sort().join('+')], ...all.slice(i + j + 2).map(c => saved.entries[[a.key, b.key, c.key].sort().join('+')])]))).map(e => e?.chaos ?? 0));
     const index = message.tags.findIndex(t => t.best), tag = message.tags[index], amount = tag?.title.match(/([\d.]+)\s*(div|c)/), advice = tag?.note ?? '';
     own.push(options[index < 0 && args.recorded ? logged![heart]![3]!.index : Math.max(0, index)]!);
     const selected = args.recorded ? message.tags[logged![heart]![3]!.index] : tag;
-    hearts.push({ early, actual: selected?.note ?? selected?.title ?? '', advice: message.reroll ? 'Reroll' : advice, samePick: args.recorded ? index === logged![heart]![3]!.index : undefined, keep: !!tag?.keep, fetches: site.fetches.length - fetched, searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
+    hearts.push({ early, actual: selected?.note ?? selected?.title ?? '', advice: message.reroll ? 'Reroll' : advice, samePick: args.recorded ? index === logged![heart]![3]!.index : undefined, keep: !!tag && 'keep' in tag && !!tag.keep, fetches: site.fetches.length - fetched, searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
       shown: amount ? Number(amount[1]) * (amount[2] === 'div' ? DIVINE : 1) : null, reforge: /Reforge/.test(advice), list: /List/.test(advice), mods: own.map(m => m.short).join(', ') });
     await service.handle({ type: 'done' });
   }
@@ -220,7 +223,7 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
 }
 
 /** The reveals of the finished Hearts in a log: the options of reveals 1 to 4. */
-type Read = { at: number; options: string[] };
+type Read = { at: number; options: string[]; reroll: boolean };
 type Turn = { index: number; options: string[]; reads: Read[] };
 function readLog(path: string): Turn[][] {
   const hearts: Turn[][] = [];
@@ -228,8 +231,11 @@ function readLog(path: string): Turn[][] {
   for (const line of readFileSync(path, 'utf8').trim().split('\n')) {
     const { entry, at } = JSON.parse(line);
     if (entry.type === 'read' && entry.options) {
-      const read = { at: Date.parse(at), options: entry.options.map((o: { Text: string }) => o.Text) };
-      if (entry.trigger === 'reroll' && reads.length && reads.at(-1)!.options.join() !== read.options.join()) reads.push(read);
+      const read = { at: Date.parse(at), options: entry.options.map((o: { Text: string }) => o.Text), reroll: !!entry.reroll };
+      if (entry.trigger === 'reroll' && reads.length && reads.at(-1)!.options.join() !== read.options.join()) {
+        reads[0]!.reroll = true;
+        reads.push(read);
+      }
       else if (entry.trigger === 'key' && reads.length) reads[reads.length - 1] = read;
       else reads = [read];
     }

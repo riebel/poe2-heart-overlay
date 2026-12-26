@@ -111,26 +111,67 @@ export function steps(table: Pairs, known: PoolMod[], nextSlot: number, triples:
   return result;
 }
 
+type OmenTable = Pairs & Pick<PairTable, 'isWanted' | 'getTriple' | 'allTriples'>;
+/** The gain comes from asking prices and rare hits, the cost is certain. */
+export const OMEN_MARGIN = 0.2;
+export function worthOmen(gain: number, cost: number | null): boolean {
+  return cost !== null && gain > cost * (1 + OMEN_MARGIN);
+}
+
+/** Once paid for, reroll when even the best of the three is below the average of a fresh draw. */
+function drawValue(mods: PoolMod[], values: number[]) {
+  const weights = mods.map(m => m.weight ?? 1);
+  const plain = expectedBest(values, weights);
+  return { plain, withOmen: expectedBest(values.map(v => Math.max(v, plain)), weights) };
+}
+
+/** Both ways of playing reveal 3 can still buy an omen for reveal 4. Decide and pay for it
+ * separately for each possible suffix, before comparing the three options of reveal 3. */
+export function thirdOmenValue(table: OmenTable, taken: PoolMod[], divine: number, cost: number | null) {
+  const eligible = table.pool.filter(m => m.side === 'suffix' && !excluded(m, taken));
+  const triples = table.allTriples(divine);
+  let missing = 0, missingTriples = 0;
+  const values = eligible.map(mod => {
+    const last = lastReveal(table, [...taken, mod], divine, cost, 0, triples);
+    missing += last.missing;
+    missingTriples += last.missingTriples;
+    return last.net;
+  });
+  const count = eligible.length || 1;
+  return { ...drawValue(eligible, values), missing: missing / count, missingTriples: missingTriples / count };
+}
+
+/** Compare suffixes by net return. The bars still describe prices of the finished Heart. */
+export function lastReveal(table: OmenTable, taken: PoolMod[], divine: number, cost: number | null, worth = 0, triples = table.allTriples(divine)) {
+  const last = omenValue(table, taken, divine, worth, triples);
+  const use = cost !== null && worthOmen(last.withOmen - last.plain, cost);
+  const net = use ? last.withOmen - cost : last.plain;
+  return { net, use, chance: (limit: number) => last.chance(limit, use), missing: last.missing, missingTriples: last.missingTriples };
+}
+
 /**
  * The omen shows the options of reveal 4 a second time if wanted, so it pays when the first three are worse than average.
  * worth: live price of the three modifiers together, if known. It counts instead of the table's prices for two of them.
  * missing: share of the pairs that matter for reveal 4 and have no price yet.
  * missingTriples: the same for three modifiers together, 0 if none of them is worth a search.
  */
-export function omenValue(table: Pairs & Pick<PairTable, 'isWanted' | 'getTriple' | 'allTriples'>, taken: PoolMod[], chaosPerDivine: number, worth = 0): { plain: number; withOmen: number; missing: number; missingTriples: number } {
-  const triples = table.allTriples(chaosPerDivine).flatMap(mods => {
+export function omenValue(table: OmenTable, taken: PoolMod[], chaosPerDivine: number, worth = 0, all = table.allTriples(chaosPerDivine)) {
+  const triples = all.flatMap(mods => {
     const open = mods.filter(m => !taken.includes(m));
     return open.length === 1 && open[0]!.side === 'prefix' && !excluded(open[0]!, taken) ? [{ mod: open[0]!, entry: table.getTriple(mods) }] : [];
   });
   let floor = Math.max(MATERIAL_CHAOS, worth), wanted = 0, unknown = 0;
   if (!worth) for (const [i, a] of taken.entries()) for (const b of taken.slice(i + 1)) floor = Math.max(floor, pairValue(table, a, b), table.getTriple(taken)?.chaos ?? 0);
-  const eligible = table.pool.filter(m => m.side === 'prefix' && !excluded(m, taken)), weights = eligible.map(m => m.weight ?? 1);
+  const eligible = table.pool.filter(m => m.side === 'prefix' && !excluded(m, taken));
   const values = eligible.map(mod => {
     for (const other of taken) if (table.isWanted(mod, other)) { wanted++; if (!table.get(mod, other)) unknown++; }
     return Math.max(floor, ...taken.map(other => pairValue(table, mod, other)), ...triples.map(t => t.mod === mod ? t.entry?.chaos ?? 0 : 0));
   });
-  const plain = expectedBest(values, weights);
-  return { plain, withOmen: expectedBest(values.map(v => Math.max(v, plain)), weights), missing: wanted ? unknown / wanted : 0,
+  const draw = drawValue(eligible, values);
+  const above = (limit: number) => expectedBest(values.map(v => Number(v >= limit)), eligible.map(m => m.weight ?? 1));
+  // The final price reaches the goal either immediately on a kept draw, or after a reroll.
+  const chance = (limit: number, reroll: boolean) => reroll ? above(Math.max(limit, draw.plain)) + (1 - above(draw.plain)) * above(limit) : above(limit);
+  return { ...draw, chance, missing: wanted ? unknown / wanted : 0,
     missingTriples: triples.length ? triples.filter(t => !t.entry).length / triples.length : 0 };
 }
 

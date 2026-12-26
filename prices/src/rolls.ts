@@ -101,8 +101,9 @@ export function fourOffers(heart: Rolled[], pages: Iterable<SeenOffer[]>, filter
   return [...sellers.values()].sort((a, b) => a.chaos - b.chaos);
 }
 
-export function sampleUpside(heart: Rolled[], table: PairTable, now: number, limit: number) {
-  if (heart.length !== 4) return false;
+/** The cheapest of at least two offers above the limit with all four modifiers and rolls in range. */
+export function sampleUpside(heart: Rolled[], table: PairTable, now: number, limit: number): number | undefined {
+  if (heart.length !== 4) return;
   const mods = heart.map(o => o.mod).sort((a, b) => a.key < b.key ? -1 : 1);
   // Never count the same anonymous seller twice across samples.
   for (let mask = 1; mask < 15; mask++) {
@@ -116,7 +117,6 @@ export function sampleUpside(heart: Rolled[], table: PairTable, now: number, lim
       set.forEach((m, i) => rolls.set(m.statId, s.rolls[i] ?? null));
       return complete(heart, rolls);
     });
-    if (hits.length >= 2) return true;
+    if (hits.length >= 2) return Math.min(...hits.map(s => s.chaos));
   }
-  return false;
 }
