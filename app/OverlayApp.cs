@@ -115,6 +115,8 @@ internal sealed partial class OverlayApp : ApplicationContext
         _countdown.Enabled = searching || pause is not null;
         // From the clock, so that a new answer does not restart the circle.
         _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll, answer.Likely);
+        // The game may have lost the focus during a live search or a look at the Well.
+        if (Native.GameInFront() is null) _window.Hide();
     }
 
     public OverlayApp(OptionReader reader, int delayMs, int slot, bool updated)
@@ -354,12 +356,14 @@ internal sealed partial class OverlayApp : ApplicationContext
 
     private void OnClick(Point point)
     {
-        if (_keyAsked && Native.GameInFront() is { } client && new Layout(client, _place) is var layout && layout.Others.Prepend(layout).Any(l => l.Button.Contains(point))) _keyAsked = false;
-        Clicked(point);
-    }
-    private void Clicked(Point point)
-    {
         if (Native.GameInFront() is not { } client || !client.Contains(point)) return;
+        var layout = new Layout(client, _place);
+        if (layout.Others.Prepend(layout).Any(l => l.Button.Contains(point))) _keyAsked = false;
+        Clicked(point, client);
+    }
+    /// <summary>Also for a click that had to wait: another program may be in front by now.</summary>
+    private void Clicked(Point point, Rectangle client)
+    {
         _hover.Invalidate();
         // The read of the options has already shown where the Well stands now: what was clicked before comes first.
         if (_unsure.Any(c => c.Place != _place)) CatchUp(client);
@@ -380,7 +384,8 @@ internal sealed partial class OverlayApp : ApplicationContext
             var selected = slot == 4 && _current is { Omen: false, Final: true } answer && _session.Picked >= 0
                 ? answer.Tags.ElementAtOrDefault(_session.Picked) : null;
             var unproven = Reading ? _unproven : 0;
-            var over = _session.Options is null ? 0 : (Reading ? _over : 0) + 1;
+            // Those read last are gone already if a choice among them only waits for the Well to be recognised.
+            var over = _session.Options is null || unproven > 0 ? 0 : (Reading ? _over : 0) + 1;
             // Chosen and confirmed faster than the options were read. Whether the game took it shows in the next look: then the options are gone.
             if (!open && Reading && _early >= 0)
             {
@@ -485,12 +490,15 @@ internal sealed partial class OverlayApp : ApplicationContext
     private void CatchUp(Rectangle client)
     {
         var clicks = _unsure.ToArray();
+        // Pressed after them all.
+        var keyAsked = _keyAsked;
         _unsure.Clear();
         _mayMove = default;
         foreach (var (_, place, there) in clicks)
         {
             Point point = new(there.X + client.X, there.Y + client.Y);
-            if (place != _place || new Layout(client, _place).Uses(point)) Clicked(point);
+            _keyAsked = keyAsked;
+            if (place != _place || new Layout(client, _place).Uses(point)) Clicked(point, client);
             // It stands where it was: the click went beside it.
             else if (new Layout(client, _place).Leaves(point)) { Leave(); break; }
         }
@@ -520,7 +528,18 @@ internal sealed partial class OverlayApp : ApplicationContext
         _ = ReadOnce(new(client, _place), applied, "key", Reading && _earlyConfirm ? _early : -1, Reading ? _unproven : 0, Reading ? _early : -1, Reading ? _over : 0);
     }
 
-    private void Reset() { _request++; _keyAsked = false; _session.Reset(); Save(); Clear(); _pricer.Done(); Log(new { type = "reset" }); }
+    private void Reset()
+    {
+        _request++;
+        _keyAsked = false;
+        _session.Reset();
+        Save();
+        Clear();
+        _pricer.Done();
+        Log(new { type = "reset" });
+        // A look on its way counts no longer, and a window at the edge may just have moved the Well.
+        if (_wellOpen) _ = LookForWell();
+    }
 
     private void ConfirmUnread()
     {
@@ -678,8 +697,6 @@ internal sealed partial class OverlayApp : ApplicationContext
         // Written before the price program ended, received after it.
         if (_stopped && !answer.Final) return;
         Draw(answer);
-        // The game may have lost the focus while a live search was running.
-        if (Native.GameInFront() is null) _window.Hide();
         if (answer is { Final: true, Omen: false }) _answered = (_asked, answer);
         if (answer.Final) Log(new { type = "prices", answer.Header, answer.Tags });
     }

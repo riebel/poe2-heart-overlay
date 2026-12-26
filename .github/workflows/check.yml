@@ -37,4 +37,4 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Random clicks against a made-up game
-        run: dotnet run --project tests/clicks -c Release -- 1000 1
+        run: dotnet run --project tests/clicks -c Release -- 4000 1

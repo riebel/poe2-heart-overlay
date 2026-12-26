@@ -256,9 +256,13 @@ internal static class ClickTest
                 _overlay.Press(true);
                 break;
             case Kind.Away:
+                var (unseen, moved) = (Clock.Ms - _doubt <= 700, Clock.Ms - _moved <= 700);
                 Game.Away = true;
                 Pass(step.Which);
                 Game.Away = false;
+                // So does the look after the Well was moved or clicked at a new place: it starts when the overlay notices that the game is back.
+                if (unseen) _doubt = Clock.Ms + 300;
+                if (moved) _moved = Clock.Ms + 300;
                 // A look that had to wait for the game comes only now.
                 _lastButton = Math.Max(_lastButton, Clock.Ms - 2000);
                 _lastReroll = Math.Max(_lastReroll, Clock.Ms - 2000);
