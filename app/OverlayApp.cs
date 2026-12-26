@@ -121,7 +121,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         Quietly(() => Directory.CreateDirectory(_folder));
         _session = slot == 1 ? Restore() : new(slot);
         _listener = new(OnClick, OnKey);
-        var menu = new ContextMenuStrip();
+        var menu = new TrayMenu();
         menu.Items.Add(new ToolStripMenuItem($"Heart Overlay v{Updates.Current}") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_update);

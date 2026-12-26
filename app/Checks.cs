@@ -270,6 +270,7 @@ internal static class Checks
             ("Epic", GameLog.EpicFolder("{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":\"F:\\\\PoE2\"}") == @"F:\PoE2" && GameLog.EpicFolder("{\"DisplayName\":\"Other\",\"InstallLocation\":\"F:\"}") is null),
             ("a damaged entry of Epic is skipped", new[] { "[]", "", "{", "{\"DisplayName\":7}", "{\"DisplayName\":\"\\uD800\"}", "{\"DisplayName\":\"Path of Exile 2\",\"InstallLocation\":[]}" }.All(m => GameLog.EpicFolder(m) is null)),
             ("saved prices require all four rolls and the Heart title", HoverChecks.Match()),
+            ("tray menu fits the work area and hover captures edge tooltips", HoverChecks.Placement()),
             .. Early()];
         results = [.. results, .. Update(folder)];
         File.WriteAllLines(Path.Combine(folder, "found.txt"), results.Select(r => $"{(r.Ok ? "ok" : "FAILED")} {r.Name}").Append($"this computer: {GameLog.Find() ?? "none"}"));

@@ -11,7 +11,7 @@ internal sealed class SavedPrices
     internal static string Clean(string text) => Regex.Replace(
         Regex.Replace(text.ToUpperInvariant().Replace(',', '.'), @"(?<=\d)0/0", "%"),
         @"[^\p{L}\d.]", "");
-    internal static bool Title(string text) => Clean(text) == "HEARTOFTHEWELL";
+    internal static bool Title(string text) => Clean(text) is "HEARTOFTHEWELL" or "HEARTOFTHEWELLDIAMOND";
 
     public SavedPrices(IEnumerable<SalesJournal.Heart> history)
     {
@@ -25,24 +25,24 @@ internal sealed class SavedPrices
 
     public SalesJournal.Heart? Find(string body)
     {
-        var text = Clean(body);
-        if (text.Contains("CORRUPTED") || text.Contains("UNREVEALED")) return null;
+        var lines = body.Split('\n').Select(Clean).Where(l => l.Length > 0).ToArray();
+        if (lines.Any(l => l.Contains("CORRUPTED") || l.Contains("UNREVEALED"))) return null;
+        // A modifier may wrap. Keep line boundaries so "Limited to: 1" cannot change
+        // the first roll, and a short modifier cannot match the start of a longer one.
+        var candidates = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string joined = "";
+            for (var j = i; j < Math.Min(lines.Length, i + 3); j++) candidates.Add(joined += lines[j]);
+        }
         SalesJournal.Heart? found = null;
         foreach (var (mods, heart) in _items.Values)
         {
-            if (!mods.All(m => Matches(text, m))) continue;
+            if (!mods.All(candidates.Contains)) continue;
             if (found is not null) return null;
             found = heart;
         }
         return found;
-    }
-
-    private static bool Matches(string text, string mod)
-    {
-        var i = text.IndexOf(mod, StringComparison.Ordinal);
-        if (i < 0 || (i > 0 && char.IsDigit(mod[0]) && (char.IsDigit(text[i - 1]) || text[i - 1] == '.'))) return false;
-        int end = i + mod.Length;
-        return end == text.Length || !char.IsDigit(mod[^1]) || !char.IsDigit(text[end]);
     }
 
     public static string Price(SalesJournal.Heart heart)
@@ -72,6 +72,20 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
     public void Changed() { _cache = null; Invalidate(); }
     public void Dispose() { Invalidate(); _disposed = true; _badge.Dispose(); }
 
+    // At the last inventory column a tooltip can extend over 60% of the screen
+    // height towards the centre. Leave room both above and below the cursor.
+    internal static Rectangle Capture(Rectangle client, Point point)
+    {
+        int inward = (int)(client.Height * .70), outward = (int)(client.Height * .41), half = client.Height / 2;
+        int left = point.X < client.Left + client.Width / 2 ? outward : inward;
+        return Rectangle.Intersect(client, new(point.X - left, point.Y - half, inward + outward, half * 2));
+    }
+
+    internal static double Scale(int height, int attempt) =>
+        Math.Clamp((attempt == 0 ? 2160.0 : 2592.0) / height, .5, 2.4);
+
+    private static bool Moved(Point a, Point b) => Math.Abs(a.X - b.X) > 3 || Math.Abs(a.Y - b.Y) > 3;
+
     public async Task Tick(bool enabled)
     {
         if (!enabled || _disposed)
@@ -87,7 +101,7 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
             if (_point.HasValue) Invalidate();
             return;
         }
-        if (_point != point)
+        if (_point is not { } last || Moved(last, point))
         {
             Invalidate();
             _point = point;
@@ -105,20 +119,20 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
                 using var input = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
                 _cache = new(SalesJournal.ReadHearts(input));
             }
-            int radius = (int)(client.Height * .55);
-            var area = Rectangle.Intersect(client, new(point.X - radius, point.Y - radius, radius * 2, radius * 2));
+            var area = Capture(client, point);
             if (area.Width < 120 || area.Height < 100) return;
             using var crop = Native.Photo(area);
-            double scale = Math.Min(1.5, 1440.0 / Math.Max(crop.Width, crop.Height));
-            using var image = new Bitmap(crop, (int)(crop.Width * scale), (int)(crop.Height * scale));
-            var hit = await reader.TooltipAsync(image, _cache);
+            double scale = Scale(client.Height, _attempt % 2);
+            using var image = scale == 1 ? null : new Bitmap(crop, (int)(crop.Width * scale), (int)(crop.Height * scale));
+            var hit = await reader.TooltipAsync(image ?? crop, _cache);
             if (_disposed || generation != _generation) return;
-            _attempt++;
-            if (hit is not { } match || Cursor.Position != point || Native.GameInFront() != client)
+            if (hit is not { } match || Moved(Cursor.Position, point) || Native.GameInFront() != client)
             {
+                _attempt++;
                 _badge.Hide();
                 return;
             }
+            // Keep the successful scale for as long as this tooltip stays open.
             var title = new Point(area.X + (int)(match.Title.X / scale), area.Y + (int)(match.Title.Y / scale));
             Show(client, title, match.Heart);
         }
@@ -143,7 +157,7 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
         g.DrawRectangle(border, 0, 0, width - 1, height - 1);
         g.DrawString(price, font, gold, size * .7f, size * .4f);
         g.DrawString(date, small, Brushes.Gainsboro, size * .7f, size * 1.95f);
-        int gap = (int)(client.Height * .23);
+        int gap = (int)(client.Height * .32);
         var x = title.X < client.Left + client.Width / 2 ? title.X + gap : title.X - gap - width;
         var pos = new Point(Math.Clamp(x, client.Left, client.Right - width), Math.Clamp(title.Y, client.Top, client.Bottom - height));
         _badge.Bounds = new Rectangle(pos, image.Size);

@@ -5,6 +5,23 @@ namespace HeartOverlay;
 
 internal static class HoverChecks
 {
+    internal static bool Placement()
+    {
+        foreach (var area in new Rectangle[] { new(0, 0, 3840, 2100), new(-3840, 0, 3840, 2088), new(3840, 72, 3840, 2088), new(60, -1080, 1860, 1080) })
+        {
+            foreach (var anchor in new Point[] { new(area.Right - 100, area.Bottom - 180), new(area.Left - 30, area.Top - 20) })
+            {
+                var menu = new Rectangle(anchor, new Size(218, 228));
+                var fitted = new Rectangle(TrayMenu.Fit(menu, area, 6), menu.Size);
+                if (!Rectangle.Inflate(area, -6, -6).Contains(fitted)) return false;
+            }
+        }
+        var game = new Rectangle(0, 0, 3840, 2160);
+        return HoverPrices.Capture(game, new(3713, 1596)).Contains(new Rectangle(2473, 913, 1351, 644))
+            && HoverPrices.Capture(game, new(127, 1596)).Contains(new Rectangle(16, 913, 1351, 644))
+            && HoverPrices.Scale(2160, 0) == 1;
+    }
+
     internal static bool Match()
     {
         string[] mods = ["8% increased Skill Speed", "Gain 1 Rage on Melee Hit", "3% increased Cast Speed", "Gain 9% of Damage as Extra Fire Damage"];
@@ -16,7 +33,8 @@ internal static class HoverChecks
         if (saved.Advice != newer.Advice || !saved.Mods.SequenceEqual(mods) || saved.Estimate != newer.Estimate) return false;
         var book = new SavedPrices([h, newer]);
         string text = string.Join("\n", mods.Reverse());
-        return book.Find(text) == newer && book.Find(text.Replace("9%", "19%")) is null &&
+        return book.Find("Limited to: 1\n" + text) == newer && book.Find(text.Replace("Skill Speed", "Skill\nSpeed")) == newer &&
+            book.Find(text.Replace("Skill Speed", "Skill Speed while moving")) is null && book.Find(text) == newer && book.Find(text.Replace("9%", "19%")) is null &&
             book.Find(text.Replace("8%", "18%")) is null && book.Find(text.Replace("3%", "2%")) is null && book.Find(text + "\nCorrupted") is null &&
             book.Find(string.Join("\n", mods.Skip(1))) is null && SavedPrices.Price(h) == "10c  ·  check price" &&
             SavedPrices.Price(newer) == "List for 5 div" && !SavedPrices.Title("The Well of Souls") && SavedPrices.Title("HEART OF THE WELL");

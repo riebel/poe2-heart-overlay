@@ -79,8 +79,21 @@ internal sealed class OptionReader(ModCatalog catalog)
         var h = words.Max(w => w.BoundingRect.Height);
         var body = lines.Where(l => l.Words[0].BoundingRect.Top > y + h * .5 && l.Words[0].BoundingRect.Top < y + 32 * h)
             .OrderBy(l => l.Words[0].BoundingRect.Top)
-            .SelectMany(l => l.Words.Where(w => Math.Abs(w.BoundingRect.Left + w.BoundingRect.Width / 2 - x) <= 30 * h));
-        var heart = prices.Find(string.Join(" ", body.Select(w => w.Text)));
+            .Select(l => string.Join(" ", l.Words.Where(w => Math.Abs(w.BoundingRect.Left + w.BoundingRect.Width / 2 - x) <= 30 * h).Select(w => w.Text)))
+            .Where(s => s.Length > 0).ToArray();
+        var heart = prices.Find(string.Join("\n", body));
+        if (heart is null)
+        {
+            // Game small caps can read as CAIN or AITACK. The same catalogue as the
+            // Well repairs letters only, with every number taken from the actual line.
+            var normalized = body.Select(line =>
+            {
+                if (!line.Any(char.IsDigit) || line.Length > 150) return line;
+                var match = catalog.Match(line);
+                return match.Ok && match.Score >= .88 ? match.Text : line;
+            });
+            heart = prices.Find(string.Join("\n", normalized));
+        }
         return heart is null ? null : (new Point((int)x, (int)y), heart);
     }
 
