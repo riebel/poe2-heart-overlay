@@ -125,12 +125,12 @@ test('every colour of a bar says what is missing for it, unless the Heart is the
   // Heart of 25 Dec 2026: no single modifier lifted Charm Effect to a divine, but pairs did in 21 % of all cases.
   const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }));
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
-  await fill('Extra Fire', 'Life on Kill', 1.6); await fill('Extra Cold', 'Life on Kill', 1); await fill('Extra Chaos', 'Rage on Hit', 6); await fill('Thorns Crit', 'Extra Fire', 1); await fill('Thorns Crit', 'Extra Cold', 1);
+  await fill('Extra Fire', 'Life on Kill', 1.6); await fill('Extra Cold', 'Life on Kill', 1.2); await fill('Extra Chaos', 'Rage on Hit', 6); await fill('Thorns Crit', 'Extra Fire', 1.2); await fill('Thorns Crit', 'Extra Cold', 1.2);
   await service.handle({ type: 'options', id: 1, slot: 1, taken: [], options: ['+2.55% to Thorns Critical Hit Chance', 'Charms applied to you have 24% increased Effect', '7% increased Attack Speed while a Rare or Unique Enemy is in your Presence'] });
   const { tags } = last(sent);
   await done();
   assert.deepEqual(tags.map(t => t.needs!.map(n => `${n.zone} ${n.amount} ${[...n.mods].sort().join(n.all ? ' + ' : '/')}${n.more ? ' …' : ''}`)), [
-    ['1 1–1.6 div Extra Cold/Extra Fire', '2 6 div Extra Chaos + Rage on Hit'], ...Array(2).fill(['1 1.6 div Extra Fire + Life on Kill …', '2 6 div Extra Chaos + Rage on Hit'])]);
+    ['1 1.2–1.6 div Extra Cold/Extra Fire', '2 6 div Extra Chaos + Rage on Hit'], ...Array(2).fill(['1 1.2–1.6 div Extra Fire + Life on Kill …', '2 6 div Extra Chaos + Rage on Hit'])]);
   for (const { bar, needs, most } of tags) { assert.deepEqual(bar!.map(b => b.zone).filter(z => z > 0), needs!.map(n => n.zone)); assert.deepEqual(most, { text: '6 div', zone: 2 }); }
 });
 test('what stays at the present value is no good outcome, and one limit holds for all three options', async () => {
@@ -156,12 +156,35 @@ test('what stays at the present value is no good outcome, and one limit holds fo
   assert.deepEqual(last(sent).tags.map(t => `${t.title} ${t.bar!.map(b => `${'bsg'[b.zone]}${b.text}`).join(' ')}`), ['6 div b91% s9%', '10c b91% s9%', '10c b91% s9%']);
   await done();
 });
+test('white starts above the limit for reforging, whatever the user chose', async () => {
+  // Heart of 27 Dec 2026: "31% white, 1–4.9 div", but nearly all of that was exactly 1 divine, which ends up as Reforge.
+  const bar = async (reforgeUpTo: number | undefined) => {
+    const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 0, 0, { reforgeUpTo: () => reforgeUpTo });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+    for (const [prefix, divine] of [['Evasion', 0.6], ['Skill Speed', 1], ['Extra Fire', 3], ['Extra Lightning', 10]] as const) await fill('Rage on Hit', prefix, divine);
+    await service.handle({ type: 'options', id: 1, slot: 3, taken: heart17.slice(0, 2), options: ['Minions have 3% to all Elemental Resistances', 'Gain 1 Rage on Melee Hit', '10% reduced Slowing Potency of Debuffs on You'] });
+    await done();
+    return read(last(sent).tags[1]!).split(' | ').slice(2).join(' | ');
+  };
+  const standard = 'b82% s9% g9% | s 3 div Extra Fire · g 10 div Extra Lightning';
+  assert.equal(await bar(undefined), standard);
+  assert.equal(await bar(1), standard);
+  // In chaos below one divine.
+  assert.equal(await bar(0.7), 'b74% s16% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
+  assert.equal(await bar(0.5), 'b67% s24% g9% | s 15c–3 div Extra Fire/Skill Speed/Evasion · g 10 div Extra Lightning');
+  assert.equal(await bar(3), 'b91% g9% | g 10 div Extra Lightning');
+  // Above the usual second limit the next one takes its place: ten divines are no longer gold.
+  assert.equal(await bar(6), 'b91% s9% | s 10 div Extra Lightning');
+  assert.match(await bar(200), /^b100% \| b 15c–10 div /);
+  // No Heart is below this limit. The bar would have no brown at all, so one divine divides it.
+  assert.equal(await bar(0), 'b74% s16% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
+});
 test('the same average: the option with the higher chance gets the frame', async () => {
-  // Heart of 25 Dec 2026: Thorns Crit reached a divine more often, Attack Speed just missed it and got the frame for its demand.
+  // Heart of 25 Dec 2026: Thorns Crit got above the limit for reforging more often, Attack Speed just missed it and got the frame for its demand.
   const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }));
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
-  for (const prefix of ['Extra Fire', 'Extra Cold', 'Extra Chaos', 'Skill Speed']) await fill('Thorns Crit', prefix, 1);
-  for (const prefix of ['Extra Fire', 'Extra Cold', 'Extra Chaos', 'Skill Speed']) await fill('Attack Speed (Rare)', prefix, 0.92);
+  for (const prefix of ['Extra Fire', 'Extra Cold', 'Extra Chaos', 'Skill Speed']) await fill('Thorns Crit', prefix, 1.08);
+  for (const prefix of ['Extra Fire', 'Extra Cold', 'Extra Chaos', 'Skill Speed']) await fill('Attack Speed (Rare)', prefix, 1);
   await fill('Attack Speed (Rare)', 'Exposure', 0.8);
   await service.handle({ type: 'options', id: 1, slot: 1, taken: [], options: ['+2.55% to Thorns Critical Hit Chance', 'Charms applied to you have 24% increased Effect', '7% increased Attack Speed while a Rare or Unique Enemy is in your Presence'] });
   await done();
@@ -574,8 +597,35 @@ test('the steps name the fewest modifiers for each range of prices and leave out
   // Two prefixes cannot come together.
   assert.deepEqual(show(['Mana Regen', 'Rage on Hit'], 3), [null, null, '9-9 Extra Chaos']);
   assert.deepEqual(show(['Mana Regen'], 3), [null, '1-1 Cooldown (Suffix) + Extra Chaos', '9-9 Extra Chaos + Rage on Hit']);
+  // Heart of 27 Dec 2026: "4.9 div" where the colour began at 1.2 and mostly ended below 2. The range is that of the colour, also where something cheaper is not named.
+  await fill('Extra Fire', 'Life on Kill', 2);
+  assert.deepEqual(show(['Mana Regen'], 3), [null, '1-2 Extra Fire + Life on Kill …', '9-9 Extra Chaos + Rage on Hit']);
+  assert.deepEqual(show(['Extra Fire'], 2), [null, '1-2 Life on Kill …', '9-9 Extra Chaos + Rage on Hit']);
   assert.equal(worthNow(table, three), 65 * 25);
+  // Whoever gets Extra Cold here always has four divines, so no Heart ends at 1.2.
+  await fill('Mana Regen', 'Extra Cold', 1.2); await fill('Stun Threshold', 'Extra Cold', 4);
+  assert.deepEqual(show(['Exposure', 'Mana Regen', 'Stun Threshold'], 4).slice(1), ['4-4 Extra Cold', null]);
   await done();
+});
+test('bar and lines go by the same prices', async () => {
+  const ask = async (prices: [string, string, number][], omen?: number) => {
+    const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 0, 0, omen ? { omen: async () => omen } : {});
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+    for (const [a, b, divine] of prices) await fill(a, b, divine);
+    // One of the many around a valuable pair: the others have no price yet.
+    if (omen) await table.store(['Extra Chaos', 'Extra Lightning', 'Rage on Hit'].map(by), { at: clock.now, offers: 60, chaos: 200 });
+    const taken = [{ slot: 1, text: 'Gain 7% of Damage as Extra Chaos Damage' }, { slot: 2, text: omen ? 'Gain 1 Rage on Melee Hit' : heart17[1]!.text }];
+    if (omen) await service.handle({ type: 'omen', id: 1, taken });
+    await service.handle({ type: 'options', id: 2, slot: 3, taken, options: third21 });
+    await done();
+    return last(sent).tags.map(t => [t.bar!.map(b => b.zone).filter(z => z), t.needs!.map(n => `${n.zone} ${n.amount}`)]);
+  };
+  // With an omen possible the bar counts every known price of three, and so do the lines.
+  assert.deepEqual(await ask([['Extra Chaos', 'Extra Lightning', 4.5]], 5000), Array(3).fill([[2], ['2 8 div']]));
+  // Exactly the least that reads as more than the present divine.
+  assert.deepEqual(await ask([['Extra Chaos', 'Stun Threshold', 1], ['Extra Chaos', 'Extra Lightning', 1.05]]), Array(3).fill([[1], ['1 1.1 div']]));
+  // 1.1 + 0.05 is a hair more than 1.15 for the computer: the line was there, the white part was not.
+  for (const [bar, lines] of await ask([['Extra Chaos', 'Stun Threshold', 1.1], ['Extra Chaos', 'Extra Lightning', 1.15]])) assert.deepEqual([bar, lines!.length], [[1], 1]);
 });
 test('missing prices are not looked up at the cost of reveals 3 and 4, and a confirm stops the search', async () => {
   const low = await setup(() => ({ total: 100, divine: 1 }), 9);

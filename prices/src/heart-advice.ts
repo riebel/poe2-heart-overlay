@@ -82,16 +82,28 @@ export function worthNow(table: Pairs & Pick<PairTable, 'getTriple'>, known: Poo
 
 /**
  * What a Heart still needs to be worth more, by known prices. sets: each one alone is enough, all of its modifiers are needed; the dearest first.
- * from: what the cheapest of them brings, to: the most the Heart can become in this range. more: there are others, too many or too rare to name.
+ * from, to: the least and the most the Heart can become in this range, whether named or not. It used to start at the price of the named ones: "4.9 div" for a colour that begins at 1.2
+ * and mostly ends below 2 (27 Dec 2026). more: there are others, too many or too rare to name.
  */
 export type Step = { sets: PoolMod[][]; from: number; to: number; more: boolean };
+const setKey = (mods: PoolMod[]) => mods.map(m => m.key).sort().join('|');
 /** One step for each range of prices between two limits, the last one open: the fewest modifiers that lead there. Null: nothing better than now does. */
 export function steps(table: Pairs, known: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[], now: number, limits: number[]): (Step | null)[] {
-  const suffixes = Math.max(0, 4 - nextSlot), all: { missing: PoolMod[]; chaos: number }[] = [];
+  const suffixes = Math.max(0, 4 - nextSlot), all: { missing: PoolMod[]; chaos: number }[] = [], together = new Map(triples.map(t => [setKey(t.mods), t.chaos]));
+  // What the Heart is worth with them: one of them can bring more with something else in it, and then no Heart ends at the price of the set (30 % of the lines, 27 Dec 2026).
+  // What the modifiers taken fetch among themselves is the present value, which a live price may have replaced.
+  const worth = (missing: PoolMod[], chaos: number) => {
+    const mods = [...missing, ...known];
+    for (const [i, a] of missing.entries()) for (const [j, b] of mods.slice(i + 1).entries()) {
+      chaos = Math.max(chaos, pairValue(table, a, b));
+      for (const c of mods.slice(i + j + 2)) chaos = Math.max(chaos, together.get(setKey([a, b, c])) ?? 0);
+    }
+    return chaos;
+  };
   const look = (mods: PoolMod[], chaos: number | null | undefined) => {
     const missing = mods.filter(m => !known.includes(m)), prefixes = missing.filter(m => m.side === 'prefix').length;
     if (chaos == null || chaos <= now || !missing.length || prefixes > 1 || missing.length - prefixes > suffixes || missing.some((m, i) => excluded(m, [...known, ...missing.slice(0, i)]))) return;
-    all.push({ missing, chaos });
+    all.push({ missing, chaos: worth(missing, chaos) });
   };
   for (const [i, a] of table.pool.entries()) for (const b of table.pool.slice(i + 1)) look([a, b], table.get(a, b)?.chaos);
   for (const { mods, chaos } of triples) look(mods, chaos);
@@ -105,8 +117,10 @@ export function steps(table: Pairs, known: PoolMod[], nextSlot: number, triples:
     const sets = new Map(left.filter(s => s.missing.length === fewest).reverse().map(s => [s.missing.map(m => m.key).sort().join('|'), s]));
     const same = [...sets.values()].reverse(), named = fewest === 1 ? same : same.slice(0, 1);
     if (fewest === 1) for (const { missing } of named) dearer.add(missing[0]!);
-    const most = Math.max(...left.map(s => s.chaos)), leads = left.some(s => s.chaos === most && named.some(n => n.missing.every(m => s.missing.includes(m))));
-    result.unshift({ sets: named.map(s => s.missing), from: Math.min(...named.map(s => s.chaos)), to: most, more: same.length > named.length || !leads });
+    const prices = left.map(s => s.chaos), least = Math.min(...prices), most = Math.max(...prices);
+    // Reached with one of the named sets, perhaps together with something else.
+    const leads = (chaos: number) => left.some(s => s.chaos === chaos && named.some(n => n.missing.every(m => s.missing.includes(m))));
+    result.unshift({ sets: named.map(s => s.missing), from: least, to: most, more: same.length > named.length || !leads(least) || !leads(most) });
   }
   return result;
 }

@@ -109,22 +109,33 @@ type Found = { mod: PoolMod; filter: StatFilter; value: number | null };
 /** Two amounts in chaos that divide the bars. */
 type Limits = [lower: number, upper: number];
 /** average: chaos is no price but the mean over what the next reveals can bring. chance: how likely it reaches this many chaos.
- * now: what the Heart fetches as it is, at least that if open. steps: what is missing to get more below the lower limit, from there to the upper one, and above. */
-type Average = { chance: (chaos: number) => number; now: { chaos: number; open: boolean }; steps: (limits: Limits) => (Step | null)[]; lastOmen?: boolean };
+ * goals: see goalsOf. now: what the Heart fetches as it is, at least that if open. steps: what is missing to get more below the lower limit, from there to the upper one, and above. */
+type Average = { goals: number[]; chance: (chaos: number) => number; now: { chaos: number; open: boolean }; steps: (limits: Limits) => (Step | null)[]; lastOmen?: boolean };
 /** priced: the modifiers a table price belongs to. rare: similar Hearts start far above the estimate. four: the two lowest independent asks for all four mods, for the header only: wishes are no estimate. */
 type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; source?: string; live?: Live; priced?: PoolMod[]; average?: Average; rare?: number; four?: string };
-/** In divines. Two neighbours divide the bars, the same ones for all three options, or they could not be compared. See limitsOf for the lower one. */
-const GOALS = [1, 5, 20, 50];
+/** In divines, after the user's limit for reforging. */
+const GOALS = [5, 20, 50];
 const NOTHING_BETTER = 'nothing better known';
 /** From this average on the second goal decides between equal options. Between 1.5 and 2 divines the first one often speaks against the option with the highest average (21% of such reveals, measured
  * with the prices of 25 Dec 2026), the second one never. */
 const GOOD_DIVINES = 1.5;
 /** The least amount that reads as this many divines, so that a chance never speaks against the other numbers. */
 const readsAs = (goal: number) => goal - (goal > 10 ? 0.5 : 0.05);
-/** The least amount in chaos that reads as more than this one. Only from one divine on. */
+/** The least amount in chaos that reads as more than this one. A hair less, or 1.15 divines at 100 chaos would miss 115. */
 function readsAbove(chaos: number, divine: number): number {
   const amount = chaos / divine;
-  return (amount >= 9.95 ? Math.round(amount) + 0.5 : Math.round(amount * 10) / 10 + 0.05) * divine;
+  if (amount < readsAs(1)) return Math.min(Math.round(chaos) + 0.5, readsAs(1) * divine);
+  return (amount >= 9.95 ? Math.round(amount) + 0.5 : Math.round(amount * 10) / 10 + 0.05) * divine * (1 - 1e-12);
+}
+
+/**
+ * In chaos. Two neighbours divide the bars, the same ones for all three options, or they could not be compared. The first one is just above the limit for reforging:
+ * white from 0.95 divines on counted Hearts for exactly 1 divine as good, a quarter of all Hearts and more, and in the end they said "Reforge" (27 Dec 2026).
+ * A limit that no Heart stays below divides nothing: then it is one divine.
+ */
+function goalsOf(divine: number, reforgeUpTo = 1): number[] {
+  const limit = reforgeLimit(reforgeUpTo, divine);
+  return [limit < MATERIAL_CHAOS ? readsAs(1) * divine : limit * (1 + 1e-9), ...GOALS.map(goal => readsAs(goal) * divine)];
 }
 
 export class OverlayService {
@@ -826,17 +837,20 @@ export class OverlayService {
     const mod = option.mod, taken = own.map(o => o.mod), table = forecast(this.table, [...own, option], divine, this.now());
     const known = [...taken, mod], triples = table.triples(), price = worth || worthNow(table, known), now = Math.max(MATERIAL_CHAOS, price ?? 0);
     const open = known.some((a, i) => known.slice(i + 1).some(b => this.table.isWanted(a, b) && !this.table.get(a, b)));
-    // What would read the same as now is no step.
-    const least = now < readsAs(1) * divine ? now : readsAbove(now, divine);
-    const next = (limits: Limits) => steps(table, known, slot + 1, triples, least, [0, ...limits]);
+    const goals = goalsOf(divine, this.market.reforgeUpTo?.());
+    // What would read the same as now is no step, unless it is above the limit for reforging and now is not. A price on the limit itself counts, as it does in the bar.
+    const least = now < readsAs(1) * divine ? now : Math.min(readsAbove(now, divine), now < goals[0]! ? goals[0]! : Infinity) * (1 - 1e-9);
+    // By the same prices as the bar: with an omen possible that is every known price of three.
+    const priced = lastCost === null ? triples : table.allTriples(divine).flatMap(mods => { const chaos = table.getTriple(mods)?.chaos; return chaos ? [{ mods, chaos }] : []; });
+    const next = (limits: Limits) => steps(table, known, slot + 1, priced, least, [0, ...limits]);
     const base = { mod, reliable: this.table.coverage(mod) >= ENOUGH_COVERAGE, detail: '' };
-    const average = { now: { chaos: now, open: !worth && open }, steps: next };
+    const average = { goals, now: { chaos: now, open: !worth && open }, steps: next };
     // Compare the actual suffixes on the same basis as a fresh draw, including live prices and rolls.
     if (lastCost !== null) {
       const last = lastReveal(table, known, divine, lastCost, worth);
       return { ...base, chaos: last.net, average: { ...average, chance: last.chance, lastOmen: last.use } };
     }
-    const goals = GOALS.map(goal => readsAs(goal) * divine), { chaos, chances } = prospects(table, known, slot + 1, triples, worth, goals);
+    const { chaos, chances } = prospects(table, known, slot + 1, triples, worth, goals);
     const asked = new Map(goals.map((goal, i) => [goal, chances[i]!]));
     // Other limits depend on all three options, so they are worked out when they are asked for.
     const chance = (limit: number) => {
@@ -951,16 +965,17 @@ function advice(listing: Extract<Listing, { reforge: false }>, divine: number, s
 /** Why the option won, on its chip. */
 const REASONS: Record<Choice['reason'], string> = { '': '', fit: 'best fit', chance: 'best chance', hope: 'best fit', price: 'best price', tier: 'best demand', meta: 'most played', none: 'close call' };
 /**
- * What divides the bars of all three options: two neighbours of GOALS. When one of the options is worth the lower one already, the limit moves just above the dearest of them:
+ * What divides the bars of all three options: two neighbours of goalsOf. When one of the options is worth the lower one already, the limit moves just above the dearest of them:
  * everything below it is no gain over that. "1 div, 82% good" hid that half of these Hearts stay at 1 div (26 Dec 2026).
  */
 function limitsOf(values: Value[], divine: number): Limits {
-  const averages = values.flatMap(v => v.average ?? []), goals = GOALS.map(goal => readsAs(goal) * divine), now = Math.max(0, ...averages.map(a => a.now.chaos));
+  const averages = values.flatMap(v => v.average ?? []), goals = averages[0]?.goals, now = Math.max(0, ...averages.map(a => a.now.chaos));
+  if (!goals) return [0, 0];
   let lower = 0;
   // A bar that is all gold would tell nothing.
-  while (averages.length && lower < goals.length - 2 && (now >= goals[lower + 1]! || averages.every(a => a.chance(goals[lower + 1]!) > 0.97))) lower++;
+  while (lower < goals.length - 2 && (Math.max(now, goals[0]!) >= goals[lower + 1]! || averages.every(a => a.chance(goals[lower + 1]!) > 0.97))) lower++;
   const gain = now >= goals[0]! ? readsAbove(now, divine) : 0;
-  return [Math.max(goals[lower]!, gain), Math.max(goals[lower + 1]!, gain)];
+  return [Math.max(goals[0]!, goals[lower]!, gain), Math.max(goals[0]!, goals[lower + 1]!, gain)];
 }
 /** Which of these limits decides between options with the same average. */
 function sharedGoal(values: Value[], divine: number): number {
