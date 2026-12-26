@@ -1525,9 +1525,34 @@ test('one search is enough for a Heart that is reforging material by every price
   assert.match(close.header, /final price 3 div/);
   // Hardly anybody sells three such modifiers together: that costs no search.
   assert.equal((await run({ offers: 4 })).searches, 1);
-  // Nobody sells rolls like these: the table's price is little too.
+  // The live price is even lower than the table's, and that one is little too: two witnesses for a cheap Heart.
   const alone = await run({ table: 0.6, divines: 0.2 });
-  assert.deepEqual([alone.searches, /^Keep/.test(alone.note!)], [1, true]);
+  assert.deepEqual([alone.searches, alone.note], [1, 'Reforge']);
+});
+test('no search when the table alone makes every option a Reforge', async () => {
+  // Heart of 26 Dec 2026, 06:17: a search and ten seconds of waiting for a price of 12c that the table knew.
+  const lucky = ['17% chance for Lightning Damage with Hits to be Lucky', 'Damaging Ailments deal damage 4% faster', '2% increased Movement Speed'].map((text, i) => ({ slot: i + 1, text }));
+  const cheap = ['8% chance to Aggravate Bleeding on targets you Hit with Attacks', 'Charms applied to you have 20% increased Effect', 'Recover 2% of maximum Life on Killing a Poisoned Enemy'];
+  const run = async ({ options = cheap, price = 0.48, days = 0, limit = 1, reroll = false, missing = false, history = 0 } = {}) => {
+    const all = await setup(() => ({ total: 100, divine: 0.5 }), 20, 0, { reforgeUpTo: () => limit, omen: async () => 0.1 }), { service, table, sent, searches, clock, done } = all;
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - days * 24 * HOUR, offers: 1000, chaos: price * 25,
+      ...(history ? { history: [{ at: clock.now - HOUR, offers: 100, chaos: history * 25 }] } : {}) });
+    await all.fill('Extra Fire', 'Extra Chaos', 9);
+    if (missing) (table as any).pairs.delete([by('Lucky Lightning').key, by('Movement Speed').key].sort().join('+'));
+    if (reroll) await service.handle({ type: 'omen', id: 1, taken: lucky });
+    const before = searches.length;
+    await service.handle({ type: 'options', id: 2, slot: 4, taken: lucky, options, reroll });
+    await done();
+    const { header, final, tags } = last(sent);
+    return { searches: searches.length - before, header, final, note: tags.find(t => t.best)?.note };
+  };
+  assert.deepEqual(await run(), { searches: 0, header: 'Reveal 4/4 · final price 12c', final: true, note: 'Reforge' });
+  // An expensive modifier among the options, even if it is not the framed one: 1 divine at most became 2 and 5 with it.
+  assert.ok((await run({ options: [cheap[0]!, cheap[1]!, 'Gain 13% of Damage as Extra Fire Damage'] })).searches > 0);
+  // Near the limit, old or missing prices, a dearer quote not long ago, an option that was not read, or a limit of the player below the price.
+  for (const doubt of [{ price: 0.7 }, { days: 5 }, { missing: true }, { history: 0.8 }, { options: [cheap[0]!, cheap[1]!, '???'] }, { limit: 0.5 }]) assert.ok((await run(doubt)).searches > 0, JSON.stringify(doubt));
+  // While the omen's button is there, the reroll is decided as before.
+  assert.ok((await run({ reroll: true })).searches > 0);
 });
 test('a cheap Heart with an expensive modifier is searched with three modifiers as well', async () => {
   const taken = ['12% increased Skill Effect Duration', 'Recover 2% of maximum Mana on Kill', '2% of Damage taken Recouped as Life'].map((text, i) => ({ slot: i + 1, text }));
@@ -1629,6 +1654,28 @@ test('a table estimate alone says Reforge only when the Heart is clearly cheap',
   assert.equal(await run(0.5, undefined, { expensive: 4 }), 'Reforge');
   assert.match(await run(0.8, 'Rage on Hit'), /^Keep/);
   assert.match(await run(1.2), /^List for/);
+});
+test('an expensive modifier that a live search has just shown to be cheap here does not prevent a Reforge', async () => {
+  // Heart of 26 Dec 2026: 15c for Energy Shield + Spell Crit in the table, 15c live for Energy Shield + Attack Speed (Rare), and the frame on another option without a live price.
+  const run = async ({ live = 0.6, table = 0.6, left = 20, other = '' } = {}) => {
+    const all = await setup(() => ({ total: 149, divine: live }), left), { service, sent, searches, clock, done } = all;
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (all.table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - 28 * HOUR, offers: 100, chaos: 10 });
+    await all.fill('Energy Shield', 'Extra Chaos', 6);
+    for (const mod of ['Spell Crit', 'Attack Speed (Rare)']) await all.fill('Energy Shield', mod, table);
+    // Expensive as well, and never searched here.
+    if (other) await all.fill(other, 'Extra Chaos', 6);
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['58% increased Energy Shield from Equipped Body Armour', '6% increased Critical Hit Chance for Spells', 'Add 6% of maximum Energy Shield to your Stun Threshold'].map((text, i) => ({ slot: i + 1, text })),
+      options: ['7% increased Attack Speed while a Rare or Unique Enemy is in your Presence', 'Charms applied to you have 25% increased Effect', '9% chance for Trigger skills to refund half of Energy Spent'] });
+    await done();
+    const tag = last(sent).tags.find(t => t.best)!;
+    return { note: tag.note, detail: tag.detail, searches: searches.map(s => s.join('+')) };
+  };
+  const seen = await run();
+  assert.match(seen.detail, /old$/, JSON.stringify(seen));
+  assert.deepEqual([seen.note, seen.searches.some(s => s.includes('Energy Shield'))], ['Reforge', true]);
+  // No search left, or another expensive modifier that nobody looked at: not clear enough.
+  assert.equal((await run({ left: 0 })).note, 'Keep · no live price');
+  assert.equal((await run({ other: 'ES to Stun' })).note, 'Keep · no live price');
 });
 test('what players miss: only three modifiers of a Heart without a recent price, limited per address and altogether', async () => {
   const { table, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
