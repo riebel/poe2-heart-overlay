@@ -23,6 +23,8 @@ const { values: args } = parseArgs({ options: {
   minutes: { type: 'string', default: '1.6' },
   /** An overlay-log.jsonl: its reveals are played instead of made-up ones. */
   log: { type: 'string' },
+  /** Hold earlier picks, rolls, rerolls and timing fixed for a comparison of final advice. */
+  recorded: { type: 'boolean' },
   /** Set by the program itself: the first Heart of this process, and the file for its results. */
   first: { type: 'string', default: '0' }, out: { type: 'string' },
 } });
@@ -90,10 +92,10 @@ class Market {
 }
 const pairsOf = (keys: string[]) => keys.flatMap((a, i) => keys.slice(i + 1).map(b => [a, b].sort().join('+')));
 
-type Played = { searches: number; paused: boolean; kind: string; worth: number; value: number; shown: number | null; reforge: boolean; list: boolean; mods: string };
+type Played = { advice: string; samePick?: boolean; searches: number; fetches: number; keep: boolean; paused: boolean; kind: string; worth: number; value: number; shown: number | null; reforge: boolean; list: boolean; mods: string };
 
 /** The trade site: real limiter, made-up answers. */
-function tradeSite(code: Code, pool: PoolMod[], market: Market, clock: { now: number }, rollOf: (mod: PoolMod) => number, onHeart: () => PoolMod[]) {
+function tradeSite(code: Code, pool: PoolMod[], market: Market, clock: { now: number }, rollOf: (mod: PoolMod) => number, onHeart: () => PoolMod[], text: (mod: PoolMod) => string) {
   const limits = { search: [[5, 10], [15, 60], [30, 300], [600, 21600]], fetch: [[12, 4], [16, 12], [50, 300], [1000, 21600]] } as const;
   const done: Record<'search' | 'fetch', number[]> = { search: [], fetch: [] };
   const limiter = new code.RateLimiter(undefined, async () => {}, 10, { now: () => clock.now, sleep: async ms => { clock.now += ms; } });
@@ -104,17 +106,30 @@ function tradeSite(code: Code, pool: PoolMod[], market: Market, clock: { now: nu
     const state = limits[group].map(([, s]) => `${done[group].filter(at => at > clock.now - s * 1000).length}:${s}:0`).join(',');
     await limiter.observe(group, new Headers({ 'x-rate-limit-policy': group, 'x-rate-limit-rules': 'ip', 'x-rate-limit-ip': limits[group].map(([n, s]) => `${n}:${s}:60`).join(','), 'x-rate-limit-ip-state': state }), 200);
   };
-  return { searches: done.search, status: async () => limiter.status(), search: async (_league: string, stats: { id: string }[]) => {
+  return { searches: done.search, fetches: done.fetch, status: async () => limiter.status(), search: async (_league: string, stats: { id: string }[], _signal?: AbortSignal, enough?: (page: import('../src/trade.js').SearchResult) => boolean, minToFetch = 1) => {
     await request('search');
     // A search of the table for any roll hands over the pool's own filters.
     const mods = stats.map(s => { const own = pool.find(m => m.filter === s), mod = own ?? onHeart().find(m => m.statId === s.id)!; return { key: mod.key, roll: own ? 0 : rollOf(mod) }; });
     const { chaos, offers } = market.rolled(mods);
-    if (offers) await request('fetch');
-    return { totalMatches: offers, listings: Array.from({ length: Math.min(10, offers) }, (_, i) => ({ price: { amount: chaos * (0.92 + 0.04 * i), currency: 'chaos' }, seller: `s${i}`, item: { explicitMods: [] } })) };
+    const page: import('../src/trade.js').SearchResult = { totalMatches: offers, listings: [], more: offers > 0 };
+    const texts = mods.map(({ key }) => text(pool.find(m => m.key === key)!));
+    // The historical log contains no rival rolls. Simulate a mix of near and exact competitors.
+    const comparableFrom = Math.floor(chance(mods.map(m => m.key).join('|')) * 14);
+    while (offers >= minToFetch && page.more && (!page.listings.length || (enough && !enough(page)))) {
+      await request('fetch');
+      const end = Math.min(offers, page.listings.length + 10);
+      for (let i = page.listings.length; i < end; i++) {
+        const explicitMods = !args.recorded ? [] : i >= comparableFrom ? texts :
+          texts.map(t => t.replace(/\d+(?:\.\d+)?/, s => String(Math.max(1, Math.floor(Number(s) * 0.9)))));
+        page.listings.push({ price: { amount: chaos * (0.92 + 0.04 * i), currency: 'chaos' }, seller: `s${i}`, item: { explicitMods } });
+      }
+      page.more = end < offers && end < 50;
+    }
+    return page;
   } };
 }
 
-async function play(code: Code, entries: { id: string; text: string }[], saved: { league: string; entries: Record<string, Entry> }, logged: string[][][] | null): Promise<{ hearts: Played[]; peak: number }> {
+async function play(code: Code, entries: { id: string; text: string }[], saved: { league: string; entries: Record<string, Entry> }, logged: Turn[][] | null): Promise<{ hearts: Played[]; peak: number }> {
   const { pool } = code.buildPool(entries), market = new Market(saved.entries), clock = { now: Math.max(...Object.values(saved.entries).map(e => e.at)) };
   const file = join(directory, `table-${Math.random()}.json`);
   writeFileSync(file, JSON.stringify({ version: 1, league: saved.league, pairs: saved.entries }));
@@ -128,10 +143,11 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
     const { chaos, offers } = market.price(mods.map(m => m.key));
     await table.store(mods, { at: clock.now, offers, chaos: offers < 20 ? null : chaos });
   }
-  const text = (mod: PoolMod) => entries.find(e => e.id === mod.statId)!.text.replace(/#/g, String(mod.filter.min ?? mod.filter.max ?? 6));
+  const original = new Map<PoolMod, string>();
+  const text = (mod: PoolMod) => original.get(mod) ?? entries.find(e => e.id === mod.statId)!.text.replace(/#/g, String(mod.filter.min ?? mod.filter.max ?? 6));
   let heart = Number(args.first), own: PoolMod[] = [], options: PoolMod[] = [], paused = false, last: Extract<import('../src/overlay-service.js').OverlayMessage, { type: 'prices' }> | null = null;
   const rollOf = (mod: PoolMod) => chance(`${heart}|${mod.key}|roll`), rolled = (mods: PoolMod[]) => mods.map(m => ({ key: m.key, roll: rollOf(m) }));
-  const site = tradeSite(code, pool, market, clock, rollOf, () => [...options, ...own]);
+  const site = tradeSite(code, pool, market, clock, rollOf, () => [...options, ...own], text);
   const rates = { chaosPerDivine: DIVINE, chaosPer: { chaos: 1, divine: DIVINE } }, omen = 2.3 * DIVINE;
   const service = new code.OverlayService(site as never, async () => rates, table, saved.league, entries, message => {
     if (message.type !== 'prices') return;
@@ -141,7 +157,7 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
   const taken = () => own.map((m, i) => ({ slot: i + 1, text: text(m) }));
   /** The same three for both versions, as far as the modifiers taken allow it. round 1: after the reroll. */
   const draw = (slot: number, round = 0) => {
-    const from = logged?.[heart]?.[slot - 1]?.flatMap(t => { try { const id = code.resolveMod(t, entries).statId; return pool.find(m => m.statId === id && m.side === code.sideOf(slot)) ?? []; } catch { return []; } }) ?? [];
+    const from = logged?.[heart]?.[slot - 1]?.options.flatMap(t => { try { const id = code.resolveMod(t, entries).statId; return pool.find(m => m.statId === id && m.side === code.sideOf(slot)) ?? []; } catch { return []; } }) ?? [];
     const side: Side = code.sideOf(slot), rest = pool.filter(m => m.side === side && !from.includes(m)).sort((a, b) => chance(`${heart}|${slot}|${a.key}`) - chance(`${heart}|${slot}|${b.key}`));
     return [...(round ? [] : from), ...rest].filter(m => !code.excluded(m, own)).slice(round * 3, round * 3 + 3);
   };
@@ -151,25 +167,41 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
   };
   const hearts: Played[] = [], first = heart, end = first + Number(args.hearts), start = clock.now;
   for (; heart < end; heart++) {
-    const begin = start + (heart - first) * Number(args.minutes) * MINUTE, before = site.searches.length;
+    original.clear();
+    const begin = start + (heart - first) * Number(args.minutes) * MINUTE, before = site.searches.length, fetched = site.fetches.length;
     [own, paused] = [[], false];
     let cost = 0, message = last!;
     for (let slot = 1; slot <= 4; slot++) {
-      clock.now = Math.max(clock.now, begin + (slot - 1) * Number(args.minutes) * MINUTE / 4);
-      options = draw(slot);
-      message = await ask(slot);
-      if (slot === 4 && message.reroll) { options = draw(4, 1); message = await ask(4); }
+      const turn = args.recorded && logged ? logged[heart]?.[slot - 1] : undefined;
+      if (turn) {
+        for (const reveal of turn.reads) {
+          clock.now = Math.max(clock.now, start + reveal.at - logged![0]![0]!.reads[0]!.at);
+          options = reveal.options.map(raw => {
+            const id = code.resolveMod(raw, entries).statId;
+            const mod = pool.find(m => m.statId === id && m.side === code.sideOf(slot));
+            if (!mod) throw Error('Unknown recorded mod: ' + raw);
+            original.set(mod, raw);
+            return mod;
+          });
+          message = await ask(slot);
+        }
+      } else {
+        clock.now = Math.max(clock.now, begin + (slot - 1) * Number(args.minutes) * MINUTE / 4);
+        options = draw(slot);
+        message = await ask(slot);
+        if (slot === 4 && message.reroll) { options = draw(4, 1); message = await ask(4); }
+      }
       if (slot === 4) break;
-      own.push(options[Math.max(0, message.tags.findIndex(t => t.best))]!);
+      own.push(options[turn ? turn.index : Math.max(0, message.tags.findIndex(t => t.best))]!);
       await service.handle({ type: 'taken', taken: taken() });
       if (slot < 3) continue;
       await service.handle({ type: 'omen', id: heart * 10 + 9, taken: taken() });
-      if (last!.tags[0]!.best) cost = omen;
+      if (args.recorded ? logged![heart]![3]!.reads.length > 1 : last!.tags[0]!.best) cost = omen;
     }
     const top = Math.max(0, ...options.flatMap(o => [...own, o].flatMap((a, i, all) => all.slice(i + 1).flatMap((b, j) => [saved.entries[[a.key, b.key].sort().join('+')], ...all.slice(i + j + 2).map(c => saved.entries[[a.key, b.key, c.key].sort().join('+')])]))).map(e => e?.chaos ?? 0));
     const index = message.tags.findIndex(t => t.best), tag = message.tags[index], amount = tag?.title.match(/([\d.]+)\s*(div|c)/), advice = tag?.note ?? '';
-    own.push(options[Math.max(0, index)]!);
-    hearts.push({ searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
+    own.push(options[index < 0 && args.recorded ? logged![heart]![3]!.index : Math.max(0, index)]!);
+    hearts.push({ advice: message.reroll ? 'Reroll' : advice, samePick: args.recorded ? index === logged![heart]![3]!.index : undefined, keep: !!tag?.keep, fetches: site.fetches.length - fetched, searches: site.searches.length - before, paused, kind: top <= 0.6 * LIMIT ? 'dud' : top < 1.5 * DIVINE ? 'middle' : 'valuable', worth: market.heart(rolled(own)), value: market.heart(rolled(own)) - cost,
       shown: amount ? Number(amount[1]) * (amount[2] === 'div' ? DIVINE : 1) : null, reforge: /Reforge/.test(advice), list: /List/.test(advice), mods: own.map(m => m.short).join(', ') });
     await service.handle({ type: 'done' });
   }
@@ -178,31 +210,49 @@ async function play(code: Code, entries: { id: string; text: string }[], saved: 
 }
 
 /** The reveals of the finished Hearts in a log: the options of reveals 1 to 4. */
-function readLog(path: string): string[][][] {
-  const hearts: string[][][] = [];
-  let slots: string[][] = [], options: string[] = [];
+type Read = { at: number; options: string[] };
+type Turn = { index: number; options: string[]; reads: Read[] };
+function readLog(path: string): Turn[][] {
+  const hearts: Turn[][] = [];
+  let slots: Turn[] = [], reads: Read[] = [], picked = '';
   for (const line of readFileSync(path, 'utf8').trim().split('\n')) {
-    const { entry } = JSON.parse(line) as { entry: { type: string; slot?: number; options?: { Text: string }[] } };
-    if (entry.type === 'read' && entry.options) options = entry.options.map(o => o.Text);
+    const { entry, at } = JSON.parse(line);
+    if (entry.type === 'read' && entry.options) {
+      const read = { at: Date.parse(at), options: entry.options.map((o: { Text: string }) => o.Text) };
+      if (entry.trigger === 'reroll' && reads.length && reads.at(-1)!.options.join() !== read.options.join()) reads.push(read);
+      else if (entry.trigger === 'key' && reads.length) reads[reads.length - 1] = read;
+      else reads = [read];
+    }
+    if (entry.type === 'pick') picked = entry.mod;
     if (entry.type !== 'confirm' || !entry.slot) continue;
     if (entry.slot === 1) slots = [];
-    slots[entry.slot - 1] = options;
-    if (entry.slot === 4 && slots.filter(Boolean).length === 4) hearts.push(slots);
+    const options = reads.at(-1)?.options ?? [], index = options.indexOf(picked);
+    if (index >= 0 && options.length === 3 && slots.length === entry.slot - 1) slots.push({ index, options, reads });
+    reads = [];
+    picked = '';
+    if (entry.slot === 4 && slots.length === 4) hearts.push(slots);
   }
   return hearts;
 }
 
-/** What the player gets: a Heart that is reforged brings only the material. Without advice the price shown decides. */
+/** Only an explicit Reforge destroys an item. */
 const REFORGED = 10;
-const gets = (h: Played) => h.reforge || (!h.list && (h.shown ?? 0) <= LIMIT) ? h.value - Math.max(0, h.worth - REFORGED) : h.value;
+const gets = (h: Played) => {
+  // Upper bound: a held Heart retains its model value, not realized income.
+  if (h.reforge) return h.value - Math.max(0, h.worth - REFORGED);
+  return h.value;
+};
 const mean = (numbers: number[]) => numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : 0;
 const quantile = (numbers: number[], q: number) => [...numbers].sort((a, b) => a - b)[Math.floor(q * (numbers.length - 1))] ?? 0;
 function report(name: string, { hearts, peak }: { hearts: Played[]; peak: number }): void {
   const share = (list: unknown[]) => `${(100 * list.length / hearts.length).toFixed(1)}%`, wrong = hearts.filter(h => h.reforge && h.worth > LIMIT);
-  const off = (list: Played[], q: number) => `${(100 * quantile(list.filter(h => h.shown !== null && h.value > LIMIT).map(h => Math.abs(h.shown! - h.value) / h.value), q)).toFixed(0)}%`;
+  const off = (list: Played[], q: number) => `${(100 * quantile(list.filter(h => h.shown !== null && h.worth > LIMIT).map(h => Math.abs(h.shown! - h.worth) / h.worth), q)).toFixed(0)}%`;
   console.log(`${name}: ${mean(hearts.map(h => h.searches)).toFixed(2)} searches per Heart, most in ten minutes ${peak}, Hearts with a break ${share(hearts.filter(h => h.paused))}`);
+  console.log('  totals', { hearts: hearts.length, searches: hearts.reduce((s,h) => s+h.searches,0), fetches: hearts.reduce((s,h) => s+h.fetches,0),
+    reforge: hearts.filter(h => h.reforge).length, wrong: wrong.length, keep: hearts.filter(h => h.keep).length, list: hearts.filter(h => h.list).length,
+    lostToReforgeDiv: +(wrong.reduce((s,h) => s + h.worth - REFORGED,0) / DIVINE).toFixed(2) });
   for (const kind of ['dud', 'middle', 'valuable']) { const own = hearts.filter(h => h.kind === kind); console.log(`  ${kind.padEnd(8)} ${share(own).padStart(6)}  ${mean(own.map(h => h.searches)).toFixed(2)} searches, price off by ${off(own, 0.5)} (median), ${off(own, 0.9)} (nine of ten) where worth more than the limit`); }
-  console.log(`  worth ${(mean(hearts.map(h => h.value)) / DIVINE).toFixed(3)} div on average, the player gets ${(mean(hearts.map(gets)) / DIVINE).toFixed(3)}; no advice ${share(hearts.filter(h => !h.reforge && !h.list))}; "Reforge" although worth more than the limit ${share(wrong)}, the dearest ${(Math.max(0, ...wrong.map(h => h.worth)) / DIVINE).toFixed(1)} div`);
+  console.log(`  worth ${(mean(hearts.map(h => h.value)) / DIVINE).toFixed(3)} div on average, retained model value ${(mean(hearts.map(gets)) / DIVINE).toFixed(3)}; no advice ${share(hearts.filter(h => !h.reforge && !h.keep && !h.list))}; "Reforge" although worth more than the limit ${share(wrong)}, the dearest ${(Math.max(0, ...wrong.map(h => h.worth)) / DIVINE).toFixed(1)} div`);
 }
 
 type Result = { hearts: Played[]; peak: number };
@@ -212,17 +262,19 @@ try {
   const file = args.table ?? join(directory, 'live.json');
   if (!args.table) writeFileSync(file, await (await fetch('https://heart.vazzi.de/v1/table')).text());
   const logged = args.log ? readLog(args.log) : null;
+  if ((args.recorded || args.log) && !logged?.length) throw Error('No complete Hearts in --log');
   if (args.out) {
+    // Worker output, also useful for checking individual Hearts.
     const saved = JSON.parse(readFileSync(file, 'utf8')) as { league: string; entries: Record<string, Entry> };
     const entries = JSON.parse(readFileSync(join(prices, '../app/data/desecrated-mods.json'), 'utf8')) as { id: string; text: string }[];
     const now = await play(await load(), entries, saved, logged), base = args.base ? await play(await load(args.base), entries, saved, logged) : null;
     writeFileSync(args.out, JSON.stringify({ now, base }));
   } else {
-    const count = logged?.length ?? Number(args.hearts), parts = Array.from({ length: Math.ceil(count / PER_PROCESS) }, (_, i) => i), results: { now: Result; base: Result | null }[] = [];
+    const count = logged?.length ?? Number(args.hearts), parts = Array.from({ length: Math.ceil(count / (args.recorded ? count : PER_PROCESS)) }, (_, i) => i), results: { now: Result; base: Result | null }[] = [];
     const run = async () => {
       for (let part = parts.shift(); part !== undefined; part = parts.shift()) {
         const out = join(directory, `part${part}.json`), first = part * PER_PROCESS;
-        await promisify(execFile)(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2), '--table', file, '--first', String(first), '--hearts', String(Math.min(PER_PROCESS, count - first)), '--out', out]);
+        await promisify(execFile)(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2), '--table', file, '--first', String(first), '--hearts', String(args.recorded ? count : Math.min(PER_PROCESS, count - first)), '--out', out]);
         results[part] = JSON.parse(readFileSync(out, 'utf8'));
       }
     };

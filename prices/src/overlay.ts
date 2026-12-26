@@ -11,6 +11,7 @@ import { RateLimiter } from './rate-limit.js';
 import { StateStore } from './state.js';
 import { TradeService } from './trade.js';
 import { USER_AGENT } from './user-agent.js';
+import { Draws } from './draws.js';
 import { AreaLog, WELL_AREA } from './area-log.js';
 import { fetchMeta } from './heart-fit.js';
 import { buildPool } from './heart-pool.js';
@@ -109,7 +110,8 @@ async function serve(begun?: string): Promise<string | undefined> {
   const { pool, missing } = buildPool(entries);
   if (missing.length) console.error('Not in the trade catalog, never priced:', missing.join('; '));
   const table = new PairTable(join(stateDir, 'poe2-heart-prices.json'), league, pool);
-  await table.load();
+  const draws = new Draws(pool, league, join(stateDir, 'draws.json'));
+  await Promise.all([table.load(), draws.load()]);
   const ninja = new NinjaRates();
   const rates = () => ninja.get(league);
   let unreadable = '';
@@ -126,7 +128,7 @@ async function serve(begun?: string): Promise<string | undefined> {
   const server = background && tableUrl ? new TableDownload(webCall(tableUrl), league, table, undefined, tell && (async (season, sets) => { if (tellMissing) await tell(season, sets); })) : null;
   let failed = '', loading: Promise<void> = Promise.resolve();
   const service = new OverlayService(trade, rates, table, league, entries, send, undefined,
-    { reforgeUpTo: () => reforgeUpTo, missed: mods => { if (tellMissing) server?.miss(mods); }, tableMissing: () => server && !server.loaded && table.size < FEW_PRICES ? failed ? 'price table unreachable' : 'loading the price table' : null, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
+    { observe: (slot, taken, options) => { void draws.observe(slot, taken, options); }, reforgeUpTo: () => reforgeUpTo, missed: mods => { if (tellMissing) server?.miss(mods); }, tableMissing: () => server && !server.loaded && table.size < FEW_PRICES ? failed ? 'price table unreachable' : 'loading the price table' : null, meta: await fetchMeta(league), omen: async () => (await ninja.get(league, 'Ritual'))?.chaosPer['omen-of-abyssal-echoes'] ?? null });
   receive = line => {
     heard = Date.now();
     const request = parse(line);

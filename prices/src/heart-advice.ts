@@ -7,9 +7,23 @@ export const MATERIAL_CHAOS = 10;
 const OFFERED = 3;
 
 /** Expected best of three different modifiers drawn at random, when the best one is always taken. */
-export function expectedBest(values: number[]): number { return bestOf(values.map(v => [v]))[0] ?? 0; }
+export function expectedBest(values: number[], weights?: number[]): number { return bestOf(values.map(v => [v]), weights)[0] ?? 0; }
 /** The same for several numbers of each modifier: the first one decides which is taken. */
-function bestOf(rows: number[][]): number[] {
+function bestOf(rows: number[][], weights?: number[]): number[] {
+  // For independent weights, each unordered triple has mass w1*w2*w3. In ascending
+  // order the winner contributes its weight times the total mass of earlier pairs.
+  if (rows.length > OFFERED && weights?.some(w => w !== 1)) {
+    const order = rows.map((row, i) => ({ row, w: weights[i] ?? 1 })).sort((a, b) => a.row[0]! - b.row[0]!);
+    let singles = 0, pairs = 0, total = 0;
+    const sum = rows[0]!.map(() => 0);
+    for (const { row, w } of order) {
+      for (let i = 0; i < row.length; i++) sum[i]! += row[i]! * w * pairs;
+      total += w * pairs;
+      pairs += w * singles;
+      singles += w;
+    }
+    return sum.map(n => n / total);
+  }
   const sorted = [...rows].sort((a, b) => a[0]! - b[0]!), n = sorted.length;
   if (n <= OFFERED) return sorted.at(-1) ?? [];
   const draws = n * (n - 1) * (n - 2) / 6, sum = sorted[0]!.map(() => 0);
@@ -22,7 +36,7 @@ const pairValue = (table: Pairs, a: PoolMod, b: PoolMod) => table.get(a, b)?.cha
 
 /**
  * Expected value of a Heart that has these modifiers and still gets the reveals from nextSlot on.
- * Every modifier counts as equally likely, and a Heart is worth its best pair or, where prices are known, its best three modifiers.
+ * Before enough draws are known each modifier is equally likely. A Heart is worth its best pair or, where prices are known, its best three modifiers.
  * worth: live price of exactly these modifiers, if known. It counts instead of the table's prices for some of them.
  */
 export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0): number {
@@ -42,14 +56,15 @@ export function prospects(table: Pairs, taken: PoolMod[], nextSlot: number, trip
     if (slot > 4) return [best, ...goals.map(goal => best >= goal ? 1 : 0)];
     const key = `${slot}|${mods.map(m => m.key).sort().join('|')}`, cached = known.get(key);
     if (cached !== undefined) return cached;
-    const values = [];
+    const values = [], weights: number[] = [];
     for (const mod of table.pool) {
       if (mod.side !== sideOf(slot) || excluded(mod, mods)) continue;
       let value = Math.max(best, together(mod, mods));
       for (const other of mods) value = Math.max(value, pairValue(table, mod, other));
+      weights.push(mod.weight ?? 1);
       values.push(visit([...mods, mod], value, slot + 1));
     }
-    const result = values.length ? bestOf(values) : [0, ...goals.map(() => 0)];
+    const result = values.length ? bestOf(values, weights) : [0, ...goals.map(() => 0)];
     known.set(key, result);
     return result;
   };
@@ -109,12 +124,13 @@ export function omenValue(table: Pairs & Pick<PairTable, 'isWanted' | 'getTriple
   });
   let floor = Math.max(MATERIAL_CHAOS, worth), wanted = 0, unknown = 0;
   if (!worth) for (const [i, a] of taken.entries()) for (const b of taken.slice(i + 1)) floor = Math.max(floor, pairValue(table, a, b), table.getTriple(taken)?.chaos ?? 0);
-  const values = table.pool.filter(m => m.side === 'prefix' && !excluded(m, taken)).map(mod => {
+  const eligible = table.pool.filter(m => m.side === 'prefix' && !excluded(m, taken)), weights = eligible.map(m => m.weight ?? 1);
+  const values = eligible.map(mod => {
     for (const other of taken) if (table.isWanted(mod, other)) { wanted++; if (!table.get(mod, other)) unknown++; }
     return Math.max(floor, ...taken.map(other => pairValue(table, mod, other)), ...triples.map(t => t.mod === mod ? t.entry?.chaos ?? 0 : 0));
   });
-  const plain = expectedBest(values);
-  return { plain, withOmen: expectedBest(values.map(v => Math.max(v, plain))), missing: wanted ? unknown / wanted : 0,
+  const plain = expectedBest(values, weights);
+  return { plain, withOmen: expectedBest(values.map(v => Math.max(v, plain)), weights), missing: wanted ? unknown / wanted : 0,
     missingTriples: triples.length ? triples.filter(t => !t.entry).length / triples.length : 0 };
 }
 
@@ -145,11 +161,11 @@ const reforgeLimit = (divines: number, divine: number) => (divines < 0.95 ? divi
 /** From here on one divine more or less is a small step; cheaper Hearts are listed in chaos. */
 const WHOLE_DIVINES_FROM = 5;
 export type Rival = { chaos: number; rolls: (number | null)[]; seller?: string | undefined };
-/** Rivals with reforge: the value was enough, but equal offers leave too little to ask. next: without rivals, the cheapest offer above the value with rolls at least as good, 0 if none was loaded. */
+/** next: without rivals, the cheapest offer above the value with rolls at least as good, 0 if none was loaded. */
 export type Listing = { reforge: true; rivals: number; from: number } | { reforge: false; amount: number; currency: 'div' | 'c'; rivals: number; from: number; next: number };
 
 /** Offers with rolls at least as good as these, the cheapest first. */
-function asGoodAs(own: (number | null)[], offers: Rival[]): Rival[] {
+export function asGoodAs(own: (number | null)[], offers: Rival[]): Rival[] {
   return offers.filter(o => own.every((roll, i) => {
     const theirs = o.rolls[i];
     return roll === null || (theirs != null && (roll < 0 ? theirs <= roll : theirs >= roll));
@@ -170,17 +186,16 @@ export function priceForRolls(market: number, own: (number | null)[], offers: Ri
 }
 
 /**
- * What to ask for a finished Heart. Buyers take the cheapest of equal offers: where rolls at least as good are for sale
- * up to the market value, ask about a tenth less, otherwise the value itself, but never more than the next equal one costs. Trade prices are whole numbers.
+ * Quick sale undercuts comparable offers. A discount or rounding must never turn a sale into a reforge.
  */
-export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[], reforgeUpTo = REFORGE_UP_TO): Listing {
+export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[], reforgeUpTo = REFORGE_UP_TO, quick = true): Listing {
   const limit = reforgeLimit(reforgeUpTo, divine);
   if (value <= limit) return { reforge: true, rivals: 0, from: 0 };
   const asGood = asGoodAs(own, offers).map(o => o.chaos);
-  const rivals = asGood.filter(chaos => chaos <= value * 1.001).length, from = rivals ? asGood[0]! : 0, next = rivals ? 0 : asGood[0] ?? 0, target = rivals ? value * 0.9 : value;
+  const rivals = asGood.filter(chaos => chaos <= value * 1.001).length, from = rivals ? asGood[0]! : 0, next = rivals ? 0 : asGood[0] ?? 0, target = quick && rivals ? value * 0.9 : value;
   const whole = Math.round(target / divine), isWhole = Math.abs(target / divine - whole) < 0.03 && !(next && whole * divine > next);
   const inDivines = whole >= 1 && (target >= WHOLE_DIVINES_FROM * divine || isWhole);
-  const step = inDivines ? divine : 5, steps = Math.round(target / step), price = (rivals && steps * step >= value * 0.99) || (next && steps * step > next) ? steps - 1 : steps;
-  if (price * step <= limit) return { reforge: true, rivals, from };
+  const step = inDivines ? divine : 5, steps = Math.round(target / step), price = (quick && rivals && steps * step >= value * 0.99) || (next && steps * step > next) ? steps - 1 : steps;
+  if (price * step <= limit) return { reforge: false, amount: Math.max(1, Math.floor(value), Math.floor(limit) + 1), currency: 'c', rivals, from, next };
   return { reforge: false, amount: inDivines ? price : price * step, currency: inDivines ? 'div' : 'c', rivals, from, next };
 }

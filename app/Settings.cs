@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace HeartOverlay;
 
 /// <summary>What the user can change, kept in settings.json in the data folder. An empty GameFolder means: find it.
-/// ReforgeUpTo: a Heart that sells for no more divines than this is material.</summary>
+/// ReforgeUpTo: maximum value for considering a reforge. Uncertain cases are kept.</summary>
 internal sealed record Settings(Keys ReadAgain = Keys.F7, Keys NewHeart = Keys.F8, string GameFolder = "", bool AutoUpdate = true, decimal ReforgeUpTo = 1, bool TellMissing = true)
 {
     public const int MostDivines = 100;

@@ -102,7 +102,7 @@ const SUFFIXES: Record<1 | 2, Row[]> = {
 };
 
 export type { StatFilter };
-export type PoolMod = { key: string; side: Side; tier: 1 | 2 | 3; short: string; statId: string;
+export type PoolMod = { key: string; weight?: number; side: Side; tier: 1 | 2 | 3; short: string; statId: string;
   /** Any roll. Limited only where a prefix and a suffix share one stat and differ just by the roll. */
   filter: StatFilter };
 

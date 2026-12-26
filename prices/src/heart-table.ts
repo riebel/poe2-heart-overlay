@@ -6,7 +6,10 @@ import { excluded, type PoolMod } from './heart-pool.js';
 import { MOST_OFFERS } from './trade.js';
 
 const HOUR = 3600000;
-export const entrySchema = z.object({ at: z.number(), offers: z.number(), chaos: z.number().nullable() });
+/** Anonymous cheapest offer per seller. Rolls follow the sorted modifier keys. */
+export const sampleSchema = z.array(z.object({ chaos: z.number().positive(), rolls: z.array(z.number().nullable()).min(2).max(3) })).max(10);
+const snapshot = z.object({ at: z.number(), offers: z.number(), chaos: z.number().nullable() });
+export const entrySchema = snapshot.extend({ sample: sampleSchema.optional(), history: z.array(snapshot).max(3).optional() });
 /** chaos null: too few offers or sellers, so no market price. */
 type Entry = z.infer<typeof entrySchema>;
 /** Before 25 Dec 2026 null also meant that one seller had the ten cheapest of many offers. That says nothing about the price. */
@@ -80,7 +83,10 @@ export class PairTable {
     const key = keyOf(mods);
     this.reserved.delete(key);
     if (chaos === undefined) { this.unclear.set(key, this.now() + HOUR); return; }
-    this.pairs.set(key, { ...entry, chaos });
+    const previous = this.pairs.get(key);
+    const history = previous && previous.at < entry.at
+      ? [{ at: previous.at, offers: previous.offers, chaos: previous.chaos }, ...previous.history ?? []].slice(0, 3) : [];
+    this.pairs.set(key, { ...entry, chaos, ...(history.length ? { history } : {}) });
     await this.save();
   }
   reserve(mods: PoolMod[], ms: number): void { this.reserved.set(keyOf(mods), this.now() + ms); }
@@ -114,6 +120,13 @@ export class PairTable {
   getTriple(mods: PoolMod[]): Entry | undefined {
     const entry = this.pairs.get(keyOf(mods));
     return entry && mods.length === 3 && this.now() - entry.at > FORGOTTEN_MS ? undefined : entry;
+  }
+  /** A thin market or a recent fall deserves another look, never an invented sale price. */
+  hasUpside(mods: PoolMod[], limit: number): boolean {
+    const entry = this.getTriple(mods);
+    if (!entry || this.now() - entry.at > 48 * HOUR) return false;
+    return (entry.chaos ?? 0) > limit || (entry.history ?? []).some(h => this.now() - h.at < 24 * HOUR && (h.chaos ?? 0) > limit)
+      || (entry.chaos === null && (entry.sample ?? []).filter(o => o.chaos > limit).length >= 2 && (entry.sample ?? []).every(o => o.chaos > limit));
   }
   /** Whether the price is missing or older than it should be. */
   needs(mods: PoolMod[], chaosPerDivine: number): boolean {

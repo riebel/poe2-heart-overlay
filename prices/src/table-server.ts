@@ -55,7 +55,7 @@ try {
   const { league, entries } = await patiently(async () => ({ league: await trade.currentLeague(stop.signal), entries: await trade.desecratedMods(stop.signal) }));
   const table = new PairTable(join(stateDir, 'poe2-heart-prices.json'), league, buildPool(entries).pool);
   await table.load();
-  const ninja = new NinjaRates(), rates = () => ninja.get(league), requests = new TableRequests(table), work = new TableWork(table, requests), filler = new TableFiller(trade, rates, work, league);
+  const ninja = new NinjaRates(), rates = () => ninja.get(league), requests = new TableRequests(table), work = new TableWork(table, requests), filler = new TableFiller(trade, rates, work, league, undefined, undefined, entries);
   // Without this file nobody but the server fills the table.
   const helperKey = (await readFile(join(stateDir, 'helper-key'), 'utf8').catch(() => '')).trim(), desk = new HelperDesk(work, table, requests, league, rates);
   // Combinations to check once, put there by hand: a list of three keys each.

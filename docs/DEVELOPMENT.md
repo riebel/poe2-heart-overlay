@@ -78,6 +78,12 @@ Pre-releases are not offered. `build.ps1` takes the repository from the git remo
 
 To try out an update, build two versions with `-UpdateServer http://127.0.0.1:<port>` and `-InstanceName <name>` and serve GitHub's answer yourself.
 
+## Local pricing data
+
+- `draws.json` keeps counts of eligible and observed modifiers in this league. The first draw of each confirmed reveal counts once. After 200 draws on one side, smooth each frequency toward uniform with 30 prior appearances and clamp weights to 0.5–1.5. The model weights each possible set of three by the product of its weights. These are estimated probabilities.
+- `sales.json` stores the prices, costs and hours entered in the tray journal, keyed by local confirmation time. Only completed sales with a recorded cost contribute to net proceeds. These records are for analysis and do not change price estimates.
+- Each refreshed server entry may carry the last three price observations and up to ten cheapest independent offers with their rolls in sorted key order. No seller names are saved. Old tables and helpers remain readable. Update the server and helper bundles to collect these samples. Sparse samples can block a reforge but cannot set a firm price.
+
 ## Making a release
 
 ```powershell
@@ -103,7 +109,9 @@ The numbers are how many sequences and the first seed; the same seed always play
 
 A Heart that is clearly below the limit for reforging by all its pairs gets one search, for its best pair. If one of the modifiers is expensive, meaning that it brings 5 divines or more with some other one, and no pair of the Heart reaches 2 divines, the first search goes to the most promising three modifiers instead, and the pair follows only when hardly anybody sells the three (`closer` in `prices/src/overlay-service.ts`).
 
-The price of a Heart is the third-cheapest offer with rolls up to a tenth lower. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`).
+The overlay gives priority to triples with compatible mods. A missing pair elsewhere in the table no longer suppresses a strong candidate. A live search with fewer than 20 matches needs no fetch. For larger sets, up to one extra page per Heart can resolve seller concentration or missing comparable rolls if fetch capacity allows. The same search ID is reused. The existing time windows, reserves and rest policy still apply.
+
+The price of a Heart is the third-cheapest independent offer with a relaxed roll filter. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`).
 
 The measuring stand plays made-up Hearts through the real price logic against a made-up market and counts searches, breaks and lost value. The prices start from the table of the server; what that table does not know is made up in proportion, so the numbers compare two versions and say little about the real market:
 
@@ -113,3 +121,11 @@ npm run play -- --hearts 300 --base main --server-hours 10
 ```
 
 `--base` plays the same Hearts with the code of that commit, `--server-hours` lets each version fill the table by its own rules first, `--log` plays the reveals of an `overlay-log.jsonl`.
+
+For a continuous replay of the logged timings, first three picks, actual roll text and observed rerolls, use the following command. The fourth recommendation remains free to change. Provide a saved table response to run completely offline.
+
+```
+npm run play -- --recorded --log overlay-log.jsonl --table table.json --base v0.1.24
+```
+
+The simulator uses modeled rival offers, roll premiums, missing prices and an assumed exchange rate. It does not reconstruct historical supply or actual sales. The retained value counts held Hearts as inventory at modeled value. Compare wrong reforges, review volume, searches, fetches and pauses alongside that upper bound.

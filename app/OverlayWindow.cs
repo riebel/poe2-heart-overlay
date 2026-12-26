@@ -11,7 +11,7 @@ namespace HeartOverlay;
 /// Before the last reveal: Most: what the Heart can still become. Bar: how likely it ends up in each zone. Needs: what is missing for that.
 /// At the last one: Rivals: offers that lower the price to ask, or the cheapest one above it with rolls as good. Note: what to do with the Heart. Reforge: it is not worth listing.</summary>
 internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Chip = null, string? Source = null,
-    Most? Most = null, Share[]? Bar = null, Need[]? Needs = null, string? Rivals = null, bool Reforge = false);
+    Most? Most = null, Share[]? Bar = null, Need[]? Needs = null, string? Rivals = null, bool Reforge = false, bool Keep = false);
 /// <summary>Zone: 0 poor, 1 good, 2 best. The same colours in the bar and beside it.</summary>
 internal sealed record Most(string Text, int Zone);
 /// <param name="Part">Of 1.</param>
@@ -211,7 +211,8 @@ internal sealed partial class OverlayWindow : Form
             if (tag.Best && frame) Box(row, Color.Transparent, green, 6, spin >= 0);
             var box = new RectangleF(left, row.Y + 14 * s, TagWidth * s, row.Height - 28 * s);
             var reforge = tag.Best && tag.Reforge;
-            Box(box, reforge ? Color.FromArgb(235, 43, 38, 32) : tag.Best ? Color.FromArgb(235, 24, 62, 34) : Color.FromArgb(225, 24, 28, 24), tag.Best ? green : Color.FromArgb(80, 86, 80), tag.Best ? 4 : 2);
+            var keep = tag.Best && tag.Keep;
+            Box(box, keep ? Color.FromArgb(235, 65, 47, 21) : reforge ? Color.FromArgb(235, 43, 38, 32) : tag.Best ? Color.FromArgb(235, 24, 62, 34) : Color.FromArgb(225, 24, 28, 24), keep ? orange : tag.Best ? green : Color.FromArgb(80, 86, 80), tag.Best ? 4 : 2);
             // The first line is centred in this height.
             float x = box.X + 16 * s, end = box.Right - 16 * s, first = box.Y + 33 * s;
             if (tag.Bar is { Length: > 0 } bar)
@@ -229,7 +230,7 @@ internal sealed partial class OverlayWindow : Form
                 var at = Line(tag.Detail, text, grey, x, y, end);
                 if (tag.Rivals is { } rivals) Line(rivals, strong, white, Line(" · ", text, grey, at, y, end), y, end);
             }
-            if (tag.Note is { Length: > 0 } note) Line(note, told, reforge ? Color.FromArgb(211, 189, 164) : tag.Best ? green : grey, x, box.Y + 107 * s, end);
+            if (tag.Note is { Length: > 0 } note) Line(note, told, keep ? orange : reforge ? Color.FromArgb(211, 189, 164) : tag.Best ? green : grey, x, box.Y + 107 * s, end);
             if (tag.Chip is { Length: > 0 } chip) Chip(chip, tag, box);
 
             void Missing(Need need, float y)

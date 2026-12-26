@@ -147,3 +147,14 @@ test('a list between two leagues is asked for again, a clear one is kept', async
   assert.equal(await trade.currentLeague(), 'New');
   assert.equal(calls, 2);
 });
+test('small searches cost no fetch in the overlay but still allow server sampling', async () => {
+  const calls: string[] = [];
+  const service = new TradeService({ request: async (group: string) => {
+    calls.push(group);
+    return group === 'search' ? { id: 'Q', total: 3, result: ['1','2','3'] } : { result: [] };
+  } } as any);
+  const sparse = await service.search('Season', [{ id: 'x' }], undefined, () => true, 20);
+  assert.deepEqual([calls, sparse.totalMatches, marketPrice(sparse, {})], [['search'], 3, null]);
+  await service.search('Season', [{ id: 'x' }]);
+  assert.deepEqual(calls, ['search','search','fetch']);
+});

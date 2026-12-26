@@ -132,6 +132,12 @@ internal sealed partial class OverlayApp : ApplicationContext
             _update.Enabled = _installing is null;
         };
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
+        menu.Items.Add("Sales journal", null, (_, _) =>
+        {
+            try { using var journal = new SalesJournal(); journal.ShowDialog(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            { MessageBox.Show(error.Message, "Could not open the sales journal"); }
+        });
         menu.Items.Add("Data folder", null, (_, _) => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { Folders.Data } }));
         menu.Items.Add(new ToolStripMenuItem("GitHub page", null, (_, _) => Open(Updates.Home)) { Visible = Updates.Possible });
         menu.Items.Add(new ToolStripSeparator());

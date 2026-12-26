@@ -51,9 +51,9 @@ export class RemoteWork implements Work {
   }
 
   private async handIn(): Promise<void> {
-    const { job: { keys }, found: { at, offers, chaos } } = this.kept!, ageMs = Math.max(0, this.now() - at);
+    const { job: { keys }, found: { at, offers, chaos, sample } } = this.kept!, ageMs = Math.max(0, this.now() - at);
     if (ageMs > MOST_AGE_MS) { this.kept = null; return; }
-    const { taken } = z.object({ taken: z.boolean() }).parse(await this.send({ do: 'done', keys, ageMs, offers, ...(chaos === undefined ? {} : { chaos }) }));
+    const { taken } = z.object({ taken: z.boolean() }).parse(await this.send({ do: 'done', keys, ageMs, offers, sample, ...(chaos === undefined ? {} : { chaos }) }));
     this.kept = null;
     if (taken && chaos !== undefined) this.handedIn++;
   }

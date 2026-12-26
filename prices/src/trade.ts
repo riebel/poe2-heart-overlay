@@ -70,12 +70,12 @@ export class TradeService {
     return stats.result.find(group => group.id === 'desecrated')?.entries ?? [];
   }
 
-  /** Costs one search and one fetch, or up to MOST_PAGES of them while the offers are not enough. */
-  search(league: string, stats: StatFilter[], signal?: AbortSignal, enough: (result: SearchResult) => boolean = () => true): Promise<SearchResult> {
-    return this.cache.get(`search:${league}:${JSON.stringify(stats)}`, SEARCH_TTL_MS, async () => {
+  /** One search. Below minToFetch the count alone suffices, otherwise load pages until enough returns true. */
+  search(league: string, stats: StatFilter[], signal?: AbortSignal, enough: (result: SearchResult) => boolean = () => true, minToFetch = 1): Promise<SearchResult> {
+    return this.cache.get(`search:${league}:${minToFetch}:${JSON.stringify(stats)}`, SEARCH_TTL_MS, async () => {
       const found = parse(searchSchema, await this.http.request('search', `${API}/search/poe2/${encodeURIComponent(league)}`, heartQuery(stats), signal));
       const all = [...new Set(found.result)], answer: SearchResult = { totalMatches: found.total, listings: [], more: all.length > 0 };
-      for (let from = 0; answer.more && from < MOST_OFFERS && (!from || !enough(answer)); from += OFFERS) {
+      for (let from = 0; found.total >= minToFetch && answer.more && from < MOST_OFFERS && (!from || !enough(answer)); from += OFFERS) {
         answer.listings.push(...await this.offers(league, found.id, all.slice(from, from + OFFERS), signal));
         answer.more = found.total > from + OFFERS && all.length > from + OFFERS;
       }

@@ -1,7 +1,7 @@
 /** The server's side of the helper (helper.ts): a second computer of the operator that searches part of the table. Unlike players it may send prices, so it needs the key. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import type { PairTable } from './heart-table.js';
+import { sampleSchema, type PairTable } from './heart-table.js';
 import type { RateSource } from './rates.js';
 import type { TableRequests } from './table-requests.js';
 import type { TableWork } from './table-work.js';
@@ -14,7 +14,7 @@ export const MAX_HELPER_BYTES = 32768;
 /** ageMs instead of a time: the helper's clock may be wrong. chaos missing: the search could not tell. */
 export const helperSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('next'), league }),
-  z.object({ do: z.literal('done'), league, keys, ageMs: z.number().min(0).max(MOST_AGE_MS), offers: z.number().int().nonnegative(), chaos: z.number().positive().nullable().optional() }),
+  z.object({ do: z.literal('done'), league, keys, ageMs: z.number().min(0).max(MOST_AGE_MS), offers: z.number().int().nonnegative(), chaos: z.number().positive().nullable().optional(), sample: sampleSchema.optional() }),
   z.object({ do: z.literal('failed'), league, keys, again: z.boolean() }),
   z.object({ do: z.literal('wanted'), league, sets: z.array(z.array(key).length(3)).max(MOST_SETS) }),
 ]);
@@ -39,7 +39,7 @@ export class HelperDesk {
       if (!mods) return { status: 400, body: {} };
       // Handed in late, after its reservation had run out and somebody else had searched it.
       if ((this.table.getTriple(mods)?.at ?? 0) >= at) return { status: 200, body: { taken: false } };
-      await this.work.done(message, { at, offers: message.offers, chaos: message.chaos });
+      await this.work.done(message, { at, offers: message.offers, chaos: message.chaos, ...(message.sample && { sample: message.sample }) });
       if (message.chaos !== undefined) this.taken++;
       return { status: 200, body: { taken: true } };
     }

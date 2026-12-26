@@ -41,7 +41,7 @@ The green frame is the option to take. Next to every option, from top to bottom:
 
 A high price behind the arrow alone is no reason to take an option: it is usually a rare hit, and **Ø** already includes it. **bad fit** warns you that an option works against a modifier you already have.
 
-These are estimates from asking prices. They treat every modifier as equally likely, and how high yours rolled only counts once the overlay searches live.
+These are estimates from asking prices. The overlay starts with equal chances. After 200 confirmed draws of prefixes or suffixes it gradually adjusts their chances from your local observations. Live comparisons use your actual rolls.
 
 A **+** after a number means it may be even more, because some prices are still missing. A **dashed frame** means the overlay is still checking prices, so wait a moment.
 
@@ -57,7 +57,13 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 
 ![The final price of the Heart](docs/images/final-price.png)
 
-**List for** is the price to ask. It is a little lower when others already sell a Heart with rolls as good as yours: **3 equal from 15** tells you how many and from which price. **equal from 14** without a number means that your rolls beat every cheaper offer and the cheapest Heart as good costs 14: you can try to ask for more. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 1 divine. You can choose another limit in the settings.
+**List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
+
+**Keep · check price** means the estimate is uncertain or near your reforge limit. Keep the Heart for a closer look. **Reforge** requires a live comparison well below your limit. Neither a table price alone nor a quick sale discount can trigger it.
+
+### Sales journal
+
+Open **Sales journal** from the tray icon. It reads completed Hearts and advice from your local overlay log. Enter the listed price, sale price and total cost in divines, plus the time to sell in hours. Leave unknown fields blank. The summary shows net proceeds for sales with recorded costs. Sales are entered manually and stay in your data folder.
 
 ## Keys
 
@@ -73,7 +79,7 @@ Right-click the icon next to the clock and choose **Settings**.
 ![The settings](docs/images/settings.png)
 
 - **Keys:** click a field, press the key you like, save.
-- **Reforge up to (divines):** if the finished Heart sells for this much or less, you see **Reforge** instead of a price. Decimals work too, such as 0.5. With 0 nearly every Heart gets a price.
+- **Reforge up to (divines):** the upper limit for considering a reforge. The overlay recommends keeping a Heart from 80% of this threshold up to the limit. Decimals work too, such as 0.5. With 0 nearly every Heart gets a price.
 - **Folder of Path of Exile 2:** found by itself, for the standalone version and for Steam. Only choose it yourself if it says "Not found".
 - **Tell the price server which mod combinations have no price yet:** the server then looks up the price, and everybody needs fewer searches. Only the names of three mods are sent, never your prices, your Hearts or who you are. Untick it and nothing is sent.
 - **Updates:** new versions install themselves and the overlay restarts. It waits until you are done at the Well. Turn it off and you will only see a short line in the game. To check or install yourself, right-click the icon next to the clock and choose **Check for updates**.
@@ -99,7 +105,7 @@ Yes. The Well moves when you open or close your inventory or character window, a
 It is not an official tool, and Grinding Gear Games has not approved it. Use it at your own risk.
 
 **Something is wrong. How do I report it?**
-Open an issue here and describe what you saw, best with a screenshot. It helps a lot to add the file `overlay-log.jsonl`: right-click the icon next to the clock, choose **Data folder** and open the folder `log`. The file lists the options the overlay read, the prices it showed and where your game is installed. It contains no chat.
+Open an issue here and describe what you saw, best with a screenshot. It helps a lot to add the file `overlay-log.jsonl`: right-click the icon next to the clock, choose **Data folder** and open the folder `log`. The file lists the options the overlay read, the prices it showed and where your game is installed. It also supplies the history shown in the sales journal. It contains no chat.
 
 **How do I remove it?**
 Setup: uninstall it like any other Windows program. Portable: delete the folder.

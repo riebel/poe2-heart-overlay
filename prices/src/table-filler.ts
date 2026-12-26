@@ -1,6 +1,7 @@
 /** Searches the prices of the table one after the other. Only the server (table-server.ts) and its helper (helper.ts) do this, the overlay never. */
 import { TradeError } from './errors.js';
-import { marketPrice } from './heart.js';
+import { resolveMod, type StatEntry } from './mods.js';
+import { marketPrice, toChaos } from './heart.js';
 import type { Rates, RateSource } from './rates.js';
 import type { Job, Work } from './table-work.js';
 import type { SearchResult, TradeService } from './trade.js';
@@ -22,7 +23,7 @@ export class TableFiller {
   private pace: number;
   private lastSearch = 0;
   constructor(private readonly trade: Pick<TradeService, 'search' | 'status'>, private readonly rates: RateSource, private readonly work: Work, private readonly league: string,
-    private readonly now = Date.now, private readonly least = paceFor) { this.pace = least(false); }
+    private readonly now = Date.now, private readonly least = paceFor, private readonly entries: StatEntry[] = []) { this.pace = least(false); }
 
   /** One search. Returns how long to wait before the next one. */
   async step(signal?: AbortSignal): Promise<number> {
@@ -62,8 +63,26 @@ export class TableFiller {
     const start = this.lastSearch = this.now();
     // One seller may have all of the cheapest offers: then the next ones too, until there is a price.
     const price = (result: SearchResult) => marketPrice(result, rates.chaosPer), result = await this.trade.search(this.league, job.filters, signal, r => price(r) !== undefined);
-    await this.work.done(job, { at: this.now(), offers: result.totalMatches, chaos: price(result) });
+    const sample = sellerSample(job, result, rates, this.entries);
+    await this.work.done(job, { at: this.now(), offers: result.totalMatches, chaos: price(result), ...(sample.length && this.entries.length ? { sample } : {}) });
     this.pace = Math.max(this.least(refused), this.pace * 0.98);
     return Math.max(1000, start + this.pace - this.now());
   }
+}
+
+/** Keep only the lowest ask of each independent seller and the rolls we actually searched. */
+export function sellerSample(job: Job, result: SearchResult, rates: Rates, entries: StatEntry[]) {
+  const ids = [...job.keys].sort().map(key => key.slice(key.indexOf(':') + 1));
+  const stats = entries.filter(e => ids.includes(e.id));
+  const cheapest = new Map<string, { chaos: number; rolls: (number | null)[] }>();
+  for (const { seller, price, item } of result.listings) {
+    const chaos = toChaos(price, rates.chaosPer);
+    if (!seller || !chaos || chaos >= (cheapest.get(seller)?.chaos ?? Infinity)) continue;
+    const rolls = new Map<string, number | null>();
+    for (const text of item?.explicitMods ?? []) {
+      try { const mod = resolveMod(text, stats); rolls.set(mod.statId, mod.value); } catch { /* not part of this set */ }
+    }
+    cheapest.set(seller, { chaos, rolls: ids.map(id => rolls.get(id) ?? null) });
+  }
+  return [...cheapest.values()].sort((a, b) => a.chaos - b.chaos).slice(0, 10);
 }

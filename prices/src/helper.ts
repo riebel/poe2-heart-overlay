@@ -39,7 +39,7 @@ async function run(): Promise<void> {
     const league = await currentLeague(settings.server);
     if (!league) return;
     const ninja = new NinjaRates(), work = new RemoteWork(webPost(settings.server, settings.key), league);
-    const filler = new TableFiller(new TradeService(http, league), () => ninja.get(league), work, league, undefined, () => PACE_MS);
+    const filler = new TableFiller(new TradeService(http, league), () => ninja.get(league), work, league, undefined, () => PACE_MS, catalog);
     const watched = [...settings.others, ...(settings.overlay ? [join(settings.overlay, 'rate-state.json')] : [])];
     /** Until when the address is left to other programs: ten minutes from their last search on. */
     const busyUntil = async () => {
