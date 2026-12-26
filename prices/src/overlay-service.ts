@@ -73,6 +73,11 @@ const CHEAP_AGE_MS = 4 * 24 * 60 * 60000;
 const CLEAR = { material: 0.8, reroll: 0.5, afterSearch: 0.8 };
 /** Up to this share of the limit the table alone may say Reforge. High rolls need the same distance to the limit. */
 const CLEARLY_CHEAP = 0.6;
+/**
+ * Fewer than MIN_OFFERS set no price, but for three wanted modifiers they can speak against a reforge: at least this many sellers, none of them within the limit and the second one from this many divines on.
+ * Energy Shield 58, Evasion 56 and Crit Damage 9: 6 offers from 18 divines, the second 90, while the pair alone was 1 divine (26 Dec 2026).
+ */
+const RARE_SELLERS = 3, RARE_DIVINES = 5;
 /** A shorter wait only spaces the searches. */
 const LOCK_MS = 30000;
 /** How often a reveal is priced again after a pause. */
@@ -103,7 +108,8 @@ type Limits = [lower: number, upper: number];
 /** average: chaos is no price but the mean over what the next reveals can bring. chance: how likely it reaches this many chaos.
  * now: what the Heart fetches as it is, at least that if open. steps: what is missing to get more below the lower limit, from there to the upper one, and above. */
 type Average = { chance: (chaos: number) => number; now: { chaos: number; open: boolean }; steps: (limits: Limits) => (Step | null)[] };
-type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; source?: string; live?: Live; average?: Average };
+/** rare: by its price it would be reforged, but the few who sell three of its modifiers ask at least this much. */
+type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; source?: string; live?: Live; average?: Average; rare?: number };
 /** In divines. Two neighbours divide the bars, the same ones for all three options, or they could not be compared. See limitsOf for the lower one. */
 const GOALS = [1, 5, 20, 50];
 const NOTHING_BETTER = 'nothing better known';
@@ -559,11 +565,15 @@ export class OverlayService {
       if (chaos <= v.chaos) return v;
       const detail = `${rivals.length} sellers · 4 mods`, source = 'all four mods';
       return { ...v, chaos, detail, source, live: { chaos, mods: heart.map(r => r.mod), offers: rivals.length, detail, source, partner: mods[0]!, own: rolls, rivals } };
+    }).map((v, i) => {
+      const o = found[i], rare = o && !unread && this.isMaterial(v.chaos, divine) ? this.rare([...own, o], divine) : undefined;
+      return rare === undefined ? v : { ...v, rare };
     });
-    const best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4, divine)?.index ?? -1]?.chaos ?? best;
+    const best = Math.max(...result.map(v => v.chaos)), chosen = result[this.pick(result, mods, 4, divine)?.index ?? -1], framed = chosen?.chaos ?? best;
     const settledPrice = problem === '' && !unasked;
     const recommendation = this.ask(result, mods, divine, settledPrice, !short && !unread && found.every(Boolean), shown, [...live.values(), ...(base?.live ? [base.live] : [])]);
-    const again = rerolls(result), hint = problem !== '' && likely(result);
+    // A reroll would lose it as well.
+    const rare = chosen?.rare !== undefined, again = !rare && rerolls(result), hint = !rare && problem !== '' && likely(result);
     reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again ? undefined : recommendation, problem !== '', hint ? 'likely' : again && !problem);
   }
 
@@ -584,6 +594,7 @@ export class OverlayService {
     const choice = this.pick(values, taken, 4, divine), value = choice && values[choice.index]!;
     if (!value) return undefined;
     const keep = (why: string): Advice => ({ note: `Keep · ${why}`, keep: true });
+    if (value.rare !== undefined) return keep(`alike from ${money(value.rare, divine)}`);
     if (!value.reliable) return keep('missing data');
     if (!value.live && !settled) return keep('not all checked');
     const { live, chaos } = value, threshold = this.market.reforgeUpTo?.() ?? 1;
@@ -632,6 +643,23 @@ export class OverlayService {
     const recent = (a: PoolMod, b: PoolMod) => this.now() - (this.table.get(a, b)?.at ?? 0) < CHEAP_AGE_MS;
     return chaos < floor && mods.every((a, i) => (this.table.reach(a) < EXPENSIVE_DIVINES * divine || low.has(a)) && mods.slice(i + 1).every(b => !this.table.isWanted(a, b) || recent(a, b)))
       && !this.upside(mods, floor, shown);
+  }
+  /** What the few sellers of three of these modifiers ask at least, by the searches of the last minutes with the rolls of this Heart. Undefined: nobody, too few, or too little. */
+  private rare(heart: Found[], divine: number): number | undefined {
+    const limit = reforgeLimit(this.market.reforgeUpTo?.() ?? 1, divine);
+    const found = heart.flatMap((_, i) => {
+      const three = heart.filter((_, j) => j !== i), answer = three.length === 3 && this.known(three.map(o => o.filter));
+      if (!answer || answer.offers >= MIN_OFFERS) return [];
+      const sellers = new Map<string, number>();
+      for (const { seller, chaos } of answer.rivals) if (seller) sellers.set(seller, Math.min(sellers.get(seller) ?? Infinity, chaos));
+      const [first, second] = [...sellers.values()].sort((a, b) => a - b);
+      return sellers.size >= RARE_SELLERS && first! > limit && second! >= RARE_DIVINES * divine ? [first!] : [];
+    });
+    return found.length ? Math.max(...found) : undefined;
+  }
+  /** Three modifiers that somebody looks for: with any other one a few high prices are only wishes. */
+  private allWanted(stats: StatFilter[], divine: number): boolean {
+    return stats.length === 3 && stats.every(s => this.table.pool.some(m => m.statId === s.id && (m.tier >= 2 || this.table.reach(m) >= EXPENSIVE_DIVINES * divine)));
   }
   /** A recent sample can warn us about premium rolls. A sample is never itself a firm listing price. */
   private upside(mods: PoolMod[], limit: number, shown: (m: PoolMod) => Found): string | undefined {
@@ -693,6 +721,9 @@ export class OverlayService {
     return { chaos: chaos == null ? chaos : priceForRolls(chaos, own, rivals, searched.some(o => o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.9)), offers, rivals, mods: searched.map(s => s.mod), partner: partners[0]!, own, detail: offersText(offers), source: `with ${partners.map(plainName).join(' + ')}` };
   }
   private pick(values: Value[], taken: PoolMod[], slot: number, divine: number): Choice | null {
+    // Only when every option would be reforged by its price.
+    const rare = values.every(v => v.mod && this.isMaterial(v.chaos, divine)) ? Math.max(0, ...values.map(v => v.rare ?? 0)) : 0;
+    if (rare) return { index: values.findIndex(v => v.rare === rare), reason: '' };
     const goal = sharedGoal(values, divine);
     const options = values.flatMap(({ mod, chaos, average }) => mod ? { mod, chaos, shown: money(chaos, divine), ...(average ? { chance: wholePercent(average.chance(goal)) } : {}) } : []);
     return options.length === values.length ? choose(this.table, options, taken, slot, this.market.meta ?? null) : null;
@@ -783,7 +814,8 @@ export class OverlayService {
       }
       this.extended = true;
       return false;
-    }, MIN_OFFERS);
+      // Too few for a price are loaded only where they can speak against a reforge.
+    }, own && this.allWanted(stats, rates.chaosPerDivine) ? RARE_SELLERS : MIN_OFFERS);
     const rivals = parse(result);
     const found = { offers: result.totalMatches, chaos: marketPrice(result, rates.chaosPer), rivals };
     for (const [old, { at }] of this.answers) if (this.now() - at >= ANSWER_MS) this.answers.delete(old);

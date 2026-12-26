@@ -23,20 +23,21 @@ const by = (short: string) => pool.find(m => m.short === short)!;
 const rates = parseRates({ core: { primary: 'divine', rates: { exalted: 300, chaos: 25 } }, lines: [] });
 const HOUR = 3600000;
 
-async function setup(search: (shorts: string[], stats: any[]) => { total: number; divine: number; mods?: string[] } | TradeError, searchesLeft = 20, longCount = 0, market: Market = {}) {
+async function setup(search: (shorts: string[], stats: any[]) => { total: number; divine: number; mods?: string[]; asks?: number[] } | TradeError, searchesLeft = 20, longCount = 0, market: Market = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'heart-'));
   const clock = { now: 1_000 * HOUR }, sent: OverlayMessage[] = [], searches: string[][] = [];
   const table = new PairTable(join(directory, 'prices.json'), 'Season', pool, () => clock.now);
   const trade = {
     status: async () => ({ requestsLeft: { search: searchesLeft, fetch: 40 }, groups: { search: 'p' }, policies: { p: [{ limit: 600, count: longCount, periodMs: 6 * HOUR, resetAt: clock.now + HOUR }] } }),
-    search: async (_league: string, stats: any[], signal?: AbortSignal) => {
+    search: async (_league: string, stats: any[], signal?: AbortSignal, _enough?: unknown, minToFetch = 1) => {
       signal?.throwIfAborted();
       // Options of reveal 4 are prefixes; for a shared stat the test never relies on the side.
       const shorts = stats.map((s: any) => pool.find(m => m.statId === s.id)!.short);
       searches.push(shorts);
       const found = search(shorts, stats);
       if (found instanceof TradeError) throw found;
-      return { totalMatches: found.total, listings: Array.from({ length: 10 }, (_, i) => ({ price: { amount: found.divine, currency: 'divine' }, seller: `s${i}`, indexedAt: null, item: { explicitMods: found.mods } })) };
+      const asks = found.asks ?? Array.from({ length: 10 }, () => found.divine);
+      return { totalMatches: found.total, listings: (found.total < minToFetch ? [] : asks).map((amount, i) => ({ price: { amount, currency: 'divine' }, seller: `s${i}`, indexedAt: null, item: { explicitMods: found.mods } })) };
     },
   };
   const service = new OverlayService(trade as any, async () => rates, table, 'Season', entries, message => sent.push(message), () => clock.now, market);
@@ -992,7 +993,7 @@ test('Heart 28: both suffixes of a valuable Heart are checked, the better one se
 });
 test('a Heart that is worth most as it is gets advice from offers like it', async () => {
   const run = async (own: number | null, base = 1, three: number | null = null) => {
-    const all = await setup((shorts, stats) => ['Extra Chaos', 'Crit Damage', 'Spell Crit'].every(s => shorts.includes(s)) ? { total: three === null ? 7 : 180, divine: three ?? 9 }
+    const all = await setup((shorts, stats) => ['Extra Chaos', 'Crit Damage', 'Spell Crit'].every(s => shorts.includes(s)) ? { total: three === null ? 7 : 180, divine: three ?? 1.2 }
       : shorts.includes('Extra Chaos') && shorts.includes('Crit Damage') && stats.length === 2 ? { total: own === null ? 3 : 300, divine: own ?? 0 } : { total: 200, divine: 0.7 });
     for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (all.table as any).pairs.set([a.key, b.key].sort().join('+'), { at: all.clock.now, offers: 100, chaos: 10 });
     await all.fill('Extra Chaos', 'Crit Damage', base); await all.fill('Extra Chaos', 'Spell Crit', 0.98);
@@ -1583,6 +1584,33 @@ test('a cheap Heart with an expensive modifier is searched with three modifiers 
   assert.deepEqual([cheap, thin].map(r => [r.count, r.sets.length, /^Reforge/.test(r.note!)]), [[1, 1, true], [2, 1, true]]);
   // Nothing expensive in it, too few offers for two of them, or the table knows already: the two alone.
   for (const plain of [await run({ expensive: 4 }), await run({ offers: 150 }), await run({ priced: true })]) assert.deepEqual([plain.count, plain.sets.length, /^Reforge/.test(plain.note!)], [1, 0, true]);
+});
+test('few but dear offers for three wanted modifiers forbid a reforge', async () => {
+  // The Heart of 26 Dec 2026: 6 offers with rolls like these from 18 divine, "Reforge" because its best pair was 1 divine.
+  const run = async ({ asks = [18, 90, 95, 150, 150, 200], crit = '9% increased Critical Damage Bonus', limit = 1, omen = false } = {}) => {
+    const taken = ['56% increased Evasion Rating from Equipped Body Armour', crit, 'Recover 1% of maximum Life on Kill'].map((text, i) => ({ slot: i + 1, text }));
+    const options = ['47% increased Ice Crystal Life', '58% increased Energy Shield from Equipped Body Armour', '7% of Physical Damage prevented Recouped as Life'];
+    const { service, table, sent, searches, clock, done } = await setup(shorts => shorts.length === 3 ? { total: asks.length, divine: 0, asks } : { total: 132, divine: 1 }, 20, 0, { reforgeUpTo: () => limit, omen: async () => 1 });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 600, chaos: 12 });
+    for (const prefix of ['Energy Shield', 'Extra Lightning', 'Extra Fire']) await table.set(by(prefix), by('Extra Chaos'), { at: clock.now, offers: 519, chaos: 150 });
+    if (omen) for (const prefix of pool.filter(m => m.tier === 3 && m.side === 'prefix')) await table.set(prefix, by('Evasion'), { at: clock.now, offers: 600, chaos: 5000 });
+    if (omen) await service.handle({ type: 'omen', id: 1, taken });
+    await service.handle({ type: 'options', id: 2, slot: 4, taken, options, reroll: omen });
+    await done();
+    const { header, reroll, tags } = last(sent), index = tags.findIndex(t => t.best);
+    return { header, reroll, index, title: tags[index]?.title, note: tags[index]?.note, keep: tags[index]?.keep, first: searches[0]!.length };
+  };
+  assert.deepEqual(await run(), { header: 'Reveal 4/4 · final price 1 div', reroll: undefined, index: 1, title: '1 div', note: 'Keep · alike from 18 div', keep: true, first: 3 });
+  // One seller far below does not count as many, two sellers are too few, and prices near the limit are no reason to keep it.
+  for (const asks of [[0.8, 90, 95], [90, 95], [3, 4, 5, 6], [18, 90].slice(0, 1), []]) assert.equal((await run({ asks })).note, 'Reforge', asks.join());
+  // Nobody looks for the third one: high prices are only wishes.
+  assert.equal((await run({ crit: '8% increased Flask Charges gained' })).note, 'Reforge');
+  // The player's own limit counts.
+  assert.equal((await run({ limit: 20 })).note, 'Reforge');
+  // The omen's reroll would lose the Heart as well.
+  const kept = await run({ omen: true });
+  assert.deepEqual([kept.reroll, kept.index, kept.note], [undefined, 1, 'Keep · alike from 18 div']);
+  assert.equal((await run({ omen: true, asks: [] })).reroll, true);
 });
 test('the reroll is advised from the table while the search still runs', async () => {
   const run = async ({ live = 0.4, gap = false, omen = true } = {}) => {
