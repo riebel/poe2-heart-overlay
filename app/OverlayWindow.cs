@@ -9,7 +9,7 @@ namespace HeartOverlay;
 
 /// <summary>What to show next to one option. Chip: on the frame. Warn: the option works against a modifier already taken. Source: not drawn, for the log only.
 /// Before the last reveal: Most: what the Heart can still become. Bar: how likely it ends up in each zone. Needs: what is missing for that.
-/// At the last one: Rivals: offers that lower the price to ask. Note: what to do with the Heart. Reforge: it is not worth listing.</summary>
+/// At the last one: Rivals: offers that lower the price to ask, or the cheapest one above it with rolls as good. Note: what to do with the Heart. Reforge: it is not worth listing.</summary>
 internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Chip = null, string? Source = null,
     Most? Most = null, Share[]? Bar = null, Need[]? Needs = null, string? Rivals = null, bool Reforge = false);
 /// <summary>Zone: 0 poor, 1 good, 2 best. The same colours in the bar and beside it.</summary>

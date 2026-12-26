@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TradeError } from '../src/errors.js';
-import { expectedBest, expectedValue, listingPrice, livePairs, omenValue, prospects, steps, worthNow } from '../src/heart-advice.js';
+import { expectedBest, expectedValue, listingPrice, livePairs, omenValue, priceForRolls, prospects, steps, worthNow } from '../src/heart-advice.js';
 import { choose, fit, namesInRules, parseMeta } from '../src/heart-fit.js';
 import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
@@ -298,6 +298,89 @@ test('the price to ask: undercut rolls that are as good, keep the value for bett
   // Up to what reads as 1 divine it is material, also when only an equal offer pushes the price down to that.
   assert.deepEqual([ask(1), ask(1.04), ask(1.2), ask(1.13, offer(1.13, 10, 1, 10))], ['reforge', 'reforge', '30 c 0', 'reforge']);
   assert.deepEqual(listingPrice(28, 24.7, [5], [{ chaos: 28, rolls: [5] }]), { reforge: true, rivals: 1, from: 28 });
+  // Better rolls than all cheaper offers: the next one as good, whatever the order of the offers.
+  const next = (...offers: ReturnType<typeof offer>[]) => { const l = listingPrice(5 * 23.57, 23.57, own, offers); return l.reforge ? null : [l.amount, Math.round(l.next / 23.57)]; };
+  assert.deepEqual([next(offer(5, 9, 1, 15), offer(17, 10, 1, 10), offer(14, 12, 1, 12)), next(offer(5, 9, 1, 15)), next(offer(4, 10, 1, 10), offer(14, 12, 1, 12))], [[5, 14], [5, 0], [105, 0]]);
+  // Rounding up must not lead past it: 5.6 divine with an equal one for 5.8 is not listed for 6.
+  assert.deepEqual([ask(5.6), ask(5.6, offer(5.8, 10, 1, 10)), ask(5.6, offer(6, 10, 1, 10))], ['6 div 0', '5 div 0', '6 div 0']);
+  // Below 5 divine it is a step in chaos, not a whole divine less.
+  assert.deepEqual([ask(2.98), ask(2.98, offer(2.99, 10, 1, 10))], ['3 div 0', '70 c 0']);
+});
+test('rolls that beat every cheaper offer count in the price, or the answer names the next one as good', async () => {
+  // The Heart of 26 Dec 2026 with 59, 13 and 1: three for 5 divine are a little worse, the first as good costs 14.
+  const offers = [[5, 54, 13], [5, 54, 14], [5, 56, 12], [6, 54, 11], [10, 53, 14], [13, 54, 15], [14, 60, 15], [17, 59, 13]] as const;
+  const run = async (shown: readonly (readonly [number, number, number])[]) => {
+    const { service, fill, sent, done } = await setup(() => ({ total: 40, divine: 5 }));
+    await fill('Extra Lightning', 'Extra Chaos', 18);
+    (service as any).service.search = async () => ({ totalMatches: 40, listings: shown.map(([amount, shield, lightning], i) => ({ price: { amount, currency: 'divine' }, seller: `s${i}`,
+      item: { explicitMods: [`${shield}% increased [EnergyShield|Energy Shield] from Equipped Body Armour`, `Gain ${lightning}% of Damage as Extra [Lightning] Damage`, 'Recover 1% of maximum Mana on Kill', '5% increased Flask Charges gained'] } })) });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['59% increased Energy Shield from Equipped Body Armour', 'Recover 1% of maximum Mana on Kill', '5% increased Flask Charges gained'].map((text, i) => ({ slot: i + 1, text })),
+      options: ['6% chance for Trigger skills to refund half of Energy Spent', 'Gain 13% of Damage as Extra Lightning Damage', 'Minions Revive 5% faster'] });
+    const tag = last(sent).tags.find(t => t.best)!;
+    await done();
+    return [tag.title, tag.detail, tag.rivals, tag.note];
+  };
+  // Two sellers ask about the same for rolls as good: that is the price. One alone may be dreaming, he is only named.
+  assert.deepEqual(await run(offers), ['14 div', '40 offers', '1 equal from 14 div', 'List for 13 div']);
+  assert.deepEqual(await run(offers.slice(0, 7)), ['5 div', '40 offers', 'equal from 14 div', 'List for 5 div']);
+  assert.deepEqual(await run(offers.slice(0, 6)), ['5 div', '40 offers · best rolls', undefined, 'List for 5 div']);
+});
+test('the price for good rolls needs two sellers who agree, not far above the market', () => {
+  const offer = (chaos: number, roll: number, seller = `s${chaos}`) => ({ chaos, rolls: [roll], seller });
+  const price = (...offers: ReturnType<typeof offer>[]) => priceForRolls(100, [10], offers);
+  assert.equal(price(offer(100, 9), offer(250, 12), offer(200, 10)), 200);
+  // Further apart than a quarter, the same seller twice, more than three times the market, or cheaper than it.
+  assert.deepEqual([price(offer(200, 10), offer(251, 10)), price(offer(200, 10, 'a'), offer(210, 10, 'a')), price(offer(310, 10), offer(320, 10)), price(offer(90, 10), offer(95, 10))], [100, 100, 100, 100]);
+  // An offer without a seller's name neither counts nor hides the next one.
+  assert.equal(priceForRolls(100, [10], [offer(200, 10), { chaos: 205, rolls: [10] }, offer(210, 10)]), 200);
+  // Lower is better for a reduced effect; a roll that could not be read is not as good.
+  assert.equal(priceForRolls(100, [-8], [offer(200, -8), offer(210, -10), offer(120, -7)]), 200);
+  assert.equal(priceForRolls(100, [10], [{ chaos: 200, rolls: [null], seller: 'a' }, offer(210, 10)]), 100);
+});
+test('the server prices Mana on Kill on top of cheap pairs with an expensive modifier, and those prices count in the averages', async () => {
+  const { table, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }));
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (a.statId !== b.statId) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 500, chaos: 15 });
+  assert.equal(table.next(25), null);
+  // Extra Lightning is expensive with Extra Chaos. That pair asks for every third one as usual.
+  await fill('Extra Lightning', 'Extra Chaos', 8);
+  (table as any).pairs.set([by('Extra Lightning').key, by('Thorns Crit').key].sort().join('+'), { at: clock.now, offers: 150, chaos: 15 });
+  const asked = new Set<string>();
+  for (let mods = table.next(25); mods; mods = table.next(25)) { asked.add(mods.map(m => m.short).sort().join(' + ')); await table.store(mods, { at: clock.now, offers: 100, chaos: mods.includes(by('Energy Shield')) && mods.includes(by('Extra Lightning')) && mods.includes(by('Mana on Kill')) ? 100 : 15 }); }
+  assert.ok(asked.has('Energy Shield + Extra Lightning + Mana on Kill'));
+  // Nothing expensive in it, or too few offers.
+  assert.ok(!asked.has('Energy Shield + Life Recoup + Mana on Kill') && !asked.has('Extra Lightning + Mana on Kill + Thorns Crit'));
+  const triples = table.settledTriples(25), found = triples.find(t => t.chaos === 100)!;
+  assert.deepEqual(found.mods.map(m => m.short).sort(), ['Energy Shield', 'Extra Lightning', 'Mana on Kill']);
+  assert.ok(expectedValue(table, [by('Energy Shield'), by('Mana on Kill')], 3, triples) > expectedValue(table, [by('Energy Shield'), by('Mana on Kill')], 3));
+  assert.equal(new Set(triples.map(t => t.mods.map(m => m.key).sort().join())).size, triples.length);
+  // Forgotten after a week: no price any more, but the server looks it up again.
+  clock.now += 8 * 24 * HOUR;
+  assert.ok(!table.settledTriples(25).some(t => t.chaos === 100) && (table as any).valuableTriples(25).some((mods: PoolMod[]) => mods.includes(by('Energy Shield'))));
+  clock.now -= 8 * 24 * HOUR;
+  // A price that belongs to a valuable pair still waits until all of its third modifiers are known.
+  (table as any).pairs.delete([by('Extra Lightning'), by('Extra Chaos'), by('Stun Buildup')].map(m => m.key).sort().join('+'));
+  assert.ok(!table.settledTriples(25).some(t => t.mods.includes(by('Extra Lightning')) && t.mods.includes(by('Extra Chaos')) && t.mods.includes(by('Life Regen'))));
+  await done();
+});
+test('three taken modifiers: too few offers leave the search for two, a high price reaches the server', async () => {
+  const run = async (sellers: number, left: number, forTwo = 300) => {
+    const missed: string[][] = [];
+    const { service, table, sent, searches, clock, fill, done } = await setup(shorts => shorts.length === 3 ? { total: sellers, divine: 3 } : { total: forTwo, divine: 1.8 }, left, 0, { missed: mods => missed.push(mods.map(m => m.short).sort()) });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (a.statId !== b.statId) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 500, chaos: 12 });
+    // Two of the taken ones are expensive, none of the options.
+    await fill('Extra Fire', 'Extra Cold', 9); await fill('Rage on Hit', 'Extra Cold', 9);
+    const trade = (service as any).service, status = trade.status;
+    trade.status = async () => ({ ...await status(), searchesToBreak: left - searches.length });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['Gain 12% of Damage as Extra Fire Damage', 'Gain 1 Rage on Melee Hit', '2% of Damage taken Recouped as Life'].map((text, i) => ({ slot: i + 1, text })), options: junk });
+    await done();
+    return { sizes: searches.map(s => s.length), header: last(sent).header, missed };
+  };
+  const thin = await run(8, 5);
+  assert.deepEqual([thin.sizes, thin.header], [[3, 2], 'Reveal 4/4 · final price 1.8 div']);
+  // Nobody sells the two either: that was the look, a second pair would lead into the break.
+  assert.deepEqual((await run(8, 5, 6)).sizes, [3, 2]);
+  const dear = await run(60, 5);
+  assert.deepEqual([dear.header, dear.missed], ['Reveal 4/4 · final price 3 div', [['Extra Fire', 'Life Recoup', 'Rage on Hit']]]);
 });
 test('the limit for reforging is the one the user chose', async () => {
   const ask = (value: number, limit: number, divine = 100) => { const l = listingPrice(value, divine, [], [], limit); return l.reforge ? 'reforge' : `${l.amount} ${l.currency}`; };

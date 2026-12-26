@@ -57,7 +57,7 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 
 ![The final price of the Heart](docs/images/final-price.png)
 
-**List for** is the price to ask. It is a little lower when others already sell a Heart with rolls as good as yours: **3 equal from 15** tells you how many and from which price. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 1 divine. You can choose another limit in the settings.
+**List for** is the price to ask. It is a little lower when others already sell a Heart with rolls as good as yours: **3 equal from 15** tells you how many and from which price. **equal from 14** without a number means that your rolls beat every cheaper offer and the cheapest Heart as good costs 14: you can try to ask for more. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 1 divine. You can choose another limit in the settings.
 
 ## Keys
 

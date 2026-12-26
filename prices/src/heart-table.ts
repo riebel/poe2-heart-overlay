@@ -20,6 +20,18 @@ export const CLOCK_SLACK_MS = 60000;
 export const VALUABLE_DIVINES = 2;
 /** From this value on two prefixes are searched with every wanted suffix: "Chaos + Lightning" 6 divine, with Attack Speed 14 (24 Dec 2026). */
 export const STRONG_DIVINES = 4;
+/**
+ * A modifier that brings this much with some other one is expensive: a Heart that is worth less than VALUABLE_DIVINES by its pairs is searched with three modifiers first then.
+ * Extra Lightning + Skill Duration was 15 chaos, with Mana on Kill 2 divine (26 Dec 2026).
+ */
+export const EXPENSIVE_DIVINES = 5;
+/** Below this many offers for two of them hardly anybody sells the three: 1 of 32 such sets had a price, 105 of 246 above (26 Dec 2026). */
+export const OFFERS_FOR_CLOSER = 200;
+/**
+ * The third modifier that lifts a price most, also on cheap pairs: 2.7 times in the middle on pairs from VALUABLE_DIVINES on, the other suffixes 1.1 to 2 times.
+ * "Energy Shield + Extra Lightning" 0.6 divine, with it 4 (26 Dec 2026).
+ */
+const LIFTING = 'Mana on Kill';
 /** Before every missing pair (1.4 to 1.6), after a valuable price that is long overdue. */
 const MISSING_TRIPLE = 1.8;
 const MISSING_SUFFIX = 1.7;
@@ -44,7 +56,9 @@ export class PairTable {
   private saving: Promise<void> = Promise.resolve();
   /** Pairs worth a search: a tier 3 modifier with anything, tier 2 with tier 2. */
   private readonly wanted: [PoolMod, PoolMod][] = [];
+  private readonly byKey: Map<string, PoolMod>;
   constructor(private readonly path: string, private readonly league: string, readonly pool: PoolMod[], private readonly now = Date.now) {
+    this.byKey = new Map(pool.map(m => [m.key, m]));
     for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (this.isWanted(a, b)) this.wanted.push([a, b]);
   }
   /** Two suffixes alone do not make a Heart valuable; one stat as prefix and suffix cannot be told apart in a search. */
@@ -129,22 +143,42 @@ export class PairTable {
     return [...carried, ...pairs.flatMap(([a, b]) => strong.filter(m => m.side === 'suffix' && m.statId !== a.statId && m.statId !== b.statId)
       .map(suffix => [a, b, suffix])).filter(mods => !known.has(keyOf(mods)))];
   }
-  /** Every three worth a price: those and any third modifier around a valuable pair. */
+  /** Every three worth a price: those, any third modifier around a valuable pair, the lifted ones, and whatever else has a price. */
   allTriples(chaosPerDivine: number): PoolMod[][] {
-    return [...new Map([...this.triples(chaosPerDivine), ...this.around(chaosPerDivine).map(t => t.mods)].map(mods => [keyOf(mods), mods])).values()];
+    const all = [...this.triples(chaosPerDivine), ...this.around(chaosPerDivine).map(t => t.mods), ...this.lifted(chaosPerDivine), ...this.pricedTriples().filter(t => this.getTriple(t.mods)).map(t => t.mods)];
+    return [...new Map(all.map(mods => [keyOf(mods), mods])).values()];
   }
   /**
    * Prices of three modifiers together, only for pairs whose third modifiers have all been looked up:
    * otherwise one would win just because its price is the one already known.
+   * Three that belong to no such pair count as soon as they have a price: next to nothing of what is unknown there is worth anything (6 of 388, 26 Dec 2026).
    */
   settledTriples(chaosPerDivine: number): { mods: PoolMod[]; chaos: number }[] {
-    const settled = new Map<string, { mods: PoolMod[]; chaos: number }>();
+    const settled = new Map<string, { mods: PoolMod[]; chaos: number }>(), grouped = new Set<string>();
     // Each kind by itself: while the many around a valuable pair are being filled, the prefixes with all wanted suffixes count already.
     for (const kind of [this.triples(chaosPerDivine).map(mods => ({ mods, pair: keyOf(mods.slice(0, 2)) })), this.around(chaosPerDivine)]) {
       const all = kind.map(t => ({ ...t, entry: this.getTriple(t.mods) })), open = new Set(all.filter(t => !t.entry).map(t => t.pair));
+      for (const { mods } of all) grouped.add(keyOf(mods));
       for (const { mods, pair, entry } of all) if (entry?.chaos != null && !open.has(pair)) settled.set(keyOf(mods), { mods, chaos: entry.chaos });
     }
-    return [...settled.values()];
+    return [...settled.values(), ...this.pricedTriples().filter(({ mods }) => !grouped.has(keyOf(mods)) && this.getTriple(mods))];
+  }
+  /** Every three with a price, also a forgotten one: it is worth looking up again. */
+  private pricedTriples(): { mods: PoolMod[]; chaos: number }[] {
+    return [...this.pairs].flatMap(([key, { chaos }]) => {
+      const parts = key.split('+');
+      if (chaos === null || parts.length !== 3) return [];
+      const mods = parts.flatMap(part => this.byKey.get(part) ?? []);
+      return mods.length === 3 ? [{ mods, chaos }] : [];
+    });
+  }
+  /** LIFTING on top of every pair with an expensive modifier, valuable or not, where enough is for sale. */
+  private lifted(chaosPerDivine: number): PoolMod[][] {
+    const lifting = this.pool.find(m => m.short === LIFTING), few = (a: PoolMod, b: PoolMod) => (this.get(a, b)?.offers ?? Infinity) < OFFERS_FOR_CLOSER;
+    if (!lifting) return [];
+    const expensive = new Set(this.pool.filter(m => this.reach(m) >= EXPENSIVE_DIVINES * chaosPerDivine));
+    return this.pool.flatMap((a, i) => this.pool.slice(i + 1).flatMap(b => (expensive.has(a) || expensive.has(b)) && this.possible(a, b) && this.get(a, b)
+      && !excluded(lifting, [a, b]) && !few(a, b) && !few(a, lifting) && !few(b, lifting) ? [[a, b, lifting]] : []));
   }
   /** Those whose suffix carries value itself. */
   carried(chaosPerDivine: number): PoolMod[][] {
@@ -176,17 +210,13 @@ export class PairTable {
   }
   /** Known prices of three that are valuable themselves. They stay fresh when their pairs lose value and triples() drops them: reveal 4 still reads them. */
   private valuableTriples(chaosPerDivine: number): PoolMod[][] {
-    return [...this.pairs].flatMap(([key, entry]) => {
-      if ((entry.chaos ?? 0) < VALUABLE_DIVINES * chaosPerDivine) return [];
-      const mods = key.split('+').flatMap(part => this.pool.find(m => m.key === part) ?? []);
-      return mods.length === 3 ? [mods] : [];
-    });
+    return this.pricedTriples().filter(t => t.chaos >= VALUABLE_DIVINES * chaosPerDivine).map(t => t.mods);
   }
   /** The next pair or three modifiers to look up, or null while everything is recent. always: then the one closest to its age limit. */
   next(chaosPerDivine: number, always = false): PoolMod[] | null {
     let best: PoolMod[] | null = null, top = 0;
     const carried = new Set(this.carried(chaosPerDivine).map(keyOf)), triples = this.triples(chaosPerDivine), first = new Set(triples.map(keyOf));
-    for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.valuableTriples(chaosPerDivine)]) {
+    for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.lifted(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)]) {
       const key = keyOf(mods), entry = this.pairs.get(key);
       if ((this.unclear.get(key) ?? 0) > this.now() || (this.reserved.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.

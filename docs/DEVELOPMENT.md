@@ -37,7 +37,7 @@ One search every 40 seconds, after a first refusal by the trade site every 47 se
 - `server/heart-table.service` to `/etc/systemd/system/`; it keeps its prices in `/var/lib/heart-table`
 - `server/heart.vazzi.de.conf` to nginx, which hands out `GET /v1/table?since=<Unix milliseconds>` and takes `POST /v1/wanted`
 
-It looks up pairs, every third modifier around a pair worth 2 divine or more, and again whatever is valuable or old. When one seller has all of the cheapest offers it loads up to fifty; without a price even then the one before stays.
+It looks up pairs, every third modifier around a pair worth 2 divine or more, Mana on Kill on top of every pair with an expensive modifier (`lifted` in `prices/src/heart-table.ts`: no other suffix lifts the price of a valuable pair as much), and again whatever is valuable or old. When one seller has all of the cheapest offers it loads up to fifty; without a price even then the one before stays.
 
 What players miss (`prices/src/table-requests.ts`) is searched in between, at most every fifth search while prices of the table are due. No player can send a price: the server searches each combination itself. It takes 40 combinations per address and day, keeps at most 200 waiting, and forgets addresses after a day. An optional `sample.json` in its data folder, a list of three modifier keys each, is searched once in the same way.
 
@@ -102,6 +102,8 @@ dotnet run --project tests/clicks -c Release -- 1000 1
 The numbers are how many sequences and the first seed; the same seed always plays the same sequence. A sequence that ends in a difference is cut down to the steps it needs. `tests/clicks/Game.cs` holds what is known about the game's behaviour, `StandIns.cs` replaces the clock, the screen, the text recognition and the prices. So it says nothing about reading the screen or about the prices themselves.
 
 A Heart that is clearly below the limit for reforging by all its pairs gets one search, for its best pair. If one of the modifiers is expensive, meaning that it brings 5 divines or more with some other one, and no pair of the Heart reaches 2 divines, the first search goes to the most promising three modifiers instead, and the pair follows only when hardly anybody sells the three (`closer` in `prices/src/overlay-service.ts`).
+
+The price of a Heart is the third-cheapest offer with rolls up to a tenth lower. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`).
 
 The measuring stand plays made-up Hearts through the real price logic against a made-up market and counts searches, breaks and lost value. The prices start from the table of the server; what that table does not know is made up in proportion, so the numbers compare two versions and say little about the real market:
 

@@ -144,25 +144,43 @@ const REFORGE_UP_TO = 1;
 const reforgeLimit = (divines: number, divine: number) => (divines < 0.95 ? divines : divines + 0.049) * divine;
 /** From here on one divine more or less is a small step; cheaper Hearts are listed in chaos. */
 const WHOLE_DIVINES_FROM = 5;
-export type Rival = { chaos: number; rolls: (number | null)[] };
-/** Rivals with reforge: the value was enough, but equal offers leave too little to ask. */
-export type Listing = { reforge: true; rivals: number; from: number } | { reforge: false; amount: number; currency: 'div' | 'c'; rivals: number; from: number };
+export type Rival = { chaos: number; rolls: (number | null)[]; seller?: string | undefined };
+/** Rivals with reforge: the value was enough, but equal offers leave too little to ask. next: without rivals, the cheapest offer above the value with rolls at least as good, 0 if none was loaded. */
+export type Listing = { reforge: true; rivals: number; from: number } | { reforge: false; amount: number; currency: 'div' | 'c'; rivals: number; from: number; next: number };
+
+/** Offers with rolls at least as good as these, the cheapest first. */
+function asGoodAs(own: (number | null)[], offers: Rival[]): Rival[] {
+  return offers.filter(o => own.every((roll, i) => {
+    const theirs = o.rolls[i];
+    return roll === null || (theirs != null && (roll < 0 ? theirs <= roll : theirs >= roll));
+  })).sort((a, b) => a.chaos - b.chaos);
+}
+/** Two sellers ask about the same when the second price is at most this much higher. */
+const AGREE = 1.25;
+/** Beyond that the two are more likely dreaming than right: slightly worse rolls are for sale at the market price. */
+const MOST_FOR_ROLLS = 3;
+/**
+ * The market price counts rolls up to a tenth lower than the own ones, which is a third of the range for Energy Shield. When two sellers ask about the same for rolls
+ * at least as good, the cheaper of them says what these rolls fetch: 59 % Energy Shield, 13 % Lightning, 1 % Mana on Kill was 5 divine by the market, 14 and 17 by rolls (26 Dec 2026).
+ */
+export function priceForRolls(market: number, own: (number | null)[], offers: Rival[]): number {
+  // Offers without a seller's name cannot be told apart.
+  const asGood = asGoodAs(own, offers).filter(o => o.seller), first = asGood[0], second = asGood.find(o => o.seller !== first?.seller);
+  return first && second && first.chaos > market && second.chaos <= first.chaos * AGREE && first.chaos <= market * MOST_FOR_ROLLS ? first.chaos : market;
+}
 
 /**
  * What to ask for a finished Heart. Buyers take the cheapest of equal offers: where rolls at least as good are for sale
- * up to the market value, ask about a tenth less, otherwise the value itself. Trade prices are whole numbers.
+ * up to the market value, ask about a tenth less, otherwise the value itself, but never more than the next equal one costs. Trade prices are whole numbers.
  */
 export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[], reforgeUpTo = REFORGE_UP_TO): Listing {
   const limit = reforgeLimit(reforgeUpTo, divine);
   if (value <= limit) return { reforge: true, rivals: 0, from: 0 };
-  const asGood = offers.filter(o => o.chaos <= value * 1.001 && own.every((roll, i) => {
-    const theirs = o.rolls[i];
-    return roll === null || (theirs != null && (roll < 0 ? theirs <= roll : theirs >= roll));
-  }));
-  const rivals = asGood.length, from = rivals ? Math.min(...asGood.map(o => o.chaos)) : 0, target = rivals ? value * 0.9 : value;
-  const whole = Math.round(target / divine), isWhole = Math.abs(target / divine - whole) < 0.03;
+  const asGood = asGoodAs(own, offers).map(o => o.chaos);
+  const rivals = asGood.filter(chaos => chaos <= value * 1.001).length, from = rivals ? asGood[0]! : 0, next = rivals ? 0 : asGood[0] ?? 0, target = rivals ? value * 0.9 : value;
+  const whole = Math.round(target / divine), isWhole = Math.abs(target / divine - whole) < 0.03 && !(next && whole * divine > next);
   const inDivines = whole >= 1 && (target >= WHOLE_DIVINES_FROM * divine || isWhole);
-  const step = inDivines ? divine : 5, steps = Math.round(target / step), price = rivals && steps * step >= value * 0.99 ? steps - 1 : steps;
+  const step = inDivines ? divine : 5, steps = Math.round(target / step), price = (rivals && steps * step >= value * 0.99) || (next && steps * step > next) ? steps - 1 : steps;
   if (price * step <= limit) return { reforge: true, rivals, from };
-  return { reforge: false, amount: inDivines ? price : price * step, currency: inDivines ? 'div' : 'c', rivals, from };
+  return { reforge: false, amount: inDivines ? price : price * step, currency: inDivines ? 'div' : 'c', rivals, from, next };
 }
