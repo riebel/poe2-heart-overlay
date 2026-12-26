@@ -39,7 +39,7 @@ The green frame is the option to take. Next to every option, from top to bottom:
 - **The bar** shows how likely each outcome is: brown is little value, white is good, gold is great. All three options use the same limits, usually 1 and 5 divine, so you can compare them. If one of the options is already worth 1 divine or more, brown means it brings nothing beyond that: with **1 divine** and 45% brown, 45 of 100 such Hearts stay at 1 divine or less.
 - **The small squares** tell you what is still missing for white and gold, and what the Heart would be worth with it. That is no minimum: without one of them it ends up in brown. With **/** or a comma, one of the modifiers is enough. With **+** you need all of them. **…** means there are more.
 
-A high price behind the arrow alone is no reason to take an option: it is usually a rare hit, and **Ø** already includes it. **bad fit** warns you that an option works against a modifier you already have.
+A high price behind the arrow alone is no reason to take an option: it is usually a rare hit, and **Ø** already includes it. **bad fit** warns you that an option works against a modifier you already have. It never stands on the green frame: if such an option is still the best one, just take it.
 
 These are estimates from asking prices. The overlay starts with equal chances. After 200 confirmed draws of prefixes or suffixes it gradually adjusts their chances from your local observations. Live comparisons use your actual rolls. A high roll can also improve the forecast before the final reveal when recent offers support a premium.
 

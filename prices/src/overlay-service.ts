@@ -27,7 +27,7 @@ export const requestSchema = z.discriminatedUnion('type', [
 export type OverlayRequest = z.infer<typeof requestSchema>;
 /** Colours of the bar and of what belongs to it: 0 below the lower of two amounts, 1 between them, 2 above. */
 export type Zone = 0 | 1 | 2;
-/** title: what the Heart is worth with this option. chip: on the frame, the average and why the option won. warn: it works against a modifier taken. source: with which modifiers it fetches that, for the log only.
+/** title: what the Heart is worth with this option. chip: on the frame, the average and why the option won. warn: it works against a modifier taken and is not the one to take. source: with which modifiers it fetches that, for the log only.
  * Before reveal 4: most: what it can still become. bar: how likely it ends up in each zone. needs: what is missing for that, one of mods or, with all, every one of them; more: others do it too.
  * At reveal 4: rivals: the offers that lower the price to ask, or the cheapest one above it with rolls as good. note: what to do with the Heart. reforge: it is not worth listing. */
 export type Tag = { title: string; detail: string; best: boolean; note?: string; warn?: boolean; chip?: string; source?: string;
@@ -965,11 +965,13 @@ export function toTags(values: Value[], divine: number, choice: Choice | null, t
   const amount = (chaos: number, sure: boolean) => sure ? money(chaos, divine) : money(chaos, divine).replace(/(?= div$)|(?<=c)$/, '+');
   return values.map((v, i) => {
     const { bad } = v.mod ? fit(v.mod, taken) : {}, best = i === choice?.index, source = v.source ? { source: v.source } : {};
-    // What a finished Heart fetches is known: a bad fit is no argument against the dearest option any more.
-    const why = bad && (v.average || !best) ? 'bad fit' : best ? REASONS[choice.reason] || (comparable || advice ? '' : 'likely best') : '';
+    // The option to take never carries the warning: it won in spite of the clash, and both at once only made players doubt the frame (26 Dec 2026).
+    // It is not praised as a "best fit" either.
+    const warn = !!bad && !best, reason = best && !(bad && (choice.reason === 'fit' || choice.reason === 'hope')) ? REASONS[choice.reason] : '';
+    const why = warn ? 'bad fit' : best ? reason || (comparable || advice ? '' : 'likely best') : '';
     if (!v.average) {
       const told = best && advice ? advice : undefined;
-      return { title: !v.mod ? '?' : amount(v.chaos, v.reliable), detail: `${v.detail}${told?.best ? ' · best rolls' : ''}`, best, warn: !!bad && !best, ...source, ...(why ? { chip: why } : {}),
+      return { title: !v.mod ? '?' : amount(v.chaos, v.reliable), detail: `${v.detail}${told?.best ? ' · best rolls' : ''}`, best, warn, ...source, ...(why ? { chip: why } : {}),
         ...(told ? { note: told.note, ...(told.rivals ? { rivals: told.rivals } : {}), ...(told.reforge ? { reforge: true } : {}) } : {}) };
     }
     const { chance, now } = v.average, bar = shares(chance(limits[0]), chance(limits[1])), all = v.average.steps(limits);
@@ -978,7 +980,7 @@ export function toTags(values: Value[], divine: number, choice: Choice | null, t
     const needs = next.flatMap((step, n) => step ? [{ zone: n as Zone, amount: range(step.from, step.to, divine), mods: step.sets.length > 1 ? [...new Set(step.sets.map(s => plainName(s[0]!)))] : step.sets[0]!.map(plainName),
       ...(step.sets[0]!.length > 1 ? { all: true } : {}), ...(step.more ? { more: true } : {}) }] : []);
     const top = needs.at(-1), most = top ? { most: { text: money(next[top.zone]!.to, divine), zone: top.zone } } : {};
-    return { title: amount(now.chaos, !now.open), detail: needs.length ? '' : v.detail || (v.reliable ? NOTHING_BETTER : 'no prices yet'), best, warn: !!bad, ...source,
+    return { title: amount(now.chaos, !now.open), detail: needs.length ? '' : v.detail || (v.reliable ? NOTHING_BETTER : 'no prices yet'), best, warn, ...source,
       chip: `Ø ${amount(v.chaos, v.reliable)}${v.average.lastOmen ? ' · net with omen' : ''}${why && ` · ${why}`}`, ...most, bar, needs };
   });
 }

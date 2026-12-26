@@ -10,7 +10,7 @@ import { expectedBest, expectedValue, lastReveal, listingPrice, livePairs, omenV
 import { choose, fit, namesInRules, parseMeta } from '../src/heart-fit.js';
 import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
-import { money, OverlayService, type Market, type OverlayMessage, type Tag } from '../src/overlay-service.js';
+import { money, OverlayService, toTags, type Market, type OverlayMessage, type Tag } from '../src/overlay-service.js';
 import { parseRates } from '../src/rates.js';
 import { CAREFUL_PACE_MS, PACE_MS, sellerSample, TableFiller } from '../src/table-filler.js';
 import { reportSchema, TableRequests } from '../src/table-requests.js';
@@ -1307,6 +1307,14 @@ test('offers nobody can convert are no reason to reforge', async () => {
 test('a cheap Heart is offered below an equal one as well', () => {
   const ask = (value: number, rivals: number[]) => (listingPrice(value, 100, [], rivals.map(chaos => ({ chaos, rolls: [] })), 0.25) as { amount: number }).amount;
   assert.deepEqual([ask(30, []), ask(30, [30]), ask(35, [35]), ask(60, [60])], [30, 30, 30, 55]);
+});
+test('the option to take is never called a bad fit, nor a best fit when it clashes', () => {
+  // 26 Dec 2026: Crit Damage had the highest average in spite of a minion modifier and showed "bad fit" on the green frame.
+  const average = { now: { chaos: 10, open: false }, chance: () => 0.3, steps: () => [null, null, null] };
+  const values = ['Spell Crit', 'Life Regen', 'Crit Damage'].map((n, i) => ({ mod: by(n), chaos: [19, 19, 21][i]!, detail: '', reliable: true, average })) as unknown as Parameters<typeof toTags>[0];
+  const shown = (reason: 'fit' | 'chance' | 'hope' | '') => toTags(values, 25, { index: 2, reason }, [by('Minion Speed')]).map(t => [t.chip, t.warn]);
+  assert.deepEqual(shown(''), [['Ø 19c · bad fit', true], ['Ø 19c', false], ['Ø 21c', false]]);
+  assert.deepEqual([shown('fit')[2], shown('hope')[2], shown('chance')[2]], [['Ø 21c', false], ['Ø 21c', false], ['Ø 21c · best chance', false]]);
 });
 test('before reveal 4 a bad fit loses to an option that is nearly as good', () => {
   // 26 Dec 2026, 01:13: Armour and Spell Crit taken, the minions had 20c on average, the others 19c, all three the same chance.
