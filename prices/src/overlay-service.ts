@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TradeError } from './errors.js';
 import type { SearchResult, TradeService } from './trade.js';
-import { asGoodAs, bestPartner, listingPrice, livePairs, MATERIAL_CHAOS, omenValue, priceForRolls, prospects, steps, worthNow, type Listing, type Rival, type Step } from './heart-advice.js';
+import { asGoodAs, bestPartner, listingPrice, livePairs, MATERIAL_CHAOS, omenValue, priceForRolls, prospects, reforgeLimit, steps, worthNow, type Listing, type Rival, type Step } from './heart-advice.js';
 import { choose, fit, type Choice, type Meta } from './heart-fit.js';
 import { marketPrice, MIN_OFFERS, toChaos } from './heart.js';
 import { modKey, sideOf, type PoolMod, type StatFilter } from './heart-pool.js';
@@ -37,9 +37,9 @@ export type OverlayMessage = { type: 'prices'; id: number; header: string; tags:
   likely?: boolean;
   /** Until when GGG refuses searches, and whether this reveal is priced again by itself afterwards. */
   lockedUntil?: number; rest?: boolean; resumes?: boolean } | { type: 'status'; text: string }
-  /** Shown at the Well before a reveal while live searches are missing; without both fields it goes away. */
+  /** Shown at the Well before a reveal while live searches are paused; without lockedUntil it goes away. */
   /** away: the Well was left, not just a warning that is over. */
-  | { type: 'notice'; lockedUntil?: number; rest?: boolean; text?: string; away?: boolean };
+  | { type: 'notice'; lockedUntil?: number; rest?: boolean; away?: boolean };
 
 const OMEN = 'Omen of Abyssal Echoes';
 const MAX_LIVE_PAIRS = 3;
@@ -69,6 +69,8 @@ const CHEAP_AGE_MS = 4 * 24 * 60 * 60000;
  * A third modifier can triple a price the table knows for two only: Lightning + Armour 1 divine, with Movement Speed 3 (25 Dec 2026, limit 1 divine).
  */
 const CLEAR = { material: 0.8, reroll: 0.5, afterSearch: 0.8 };
+/** Up to this share of the limit the table alone may say Reforge. High rolls need the same distance to the limit. */
+const CLEARLY_CHEAP = 0.6;
 /** A shorter wait only spaces the searches. */
 const LOCK_MS = 30000;
 /** How often a reveal is priced again after a pause. */
@@ -153,22 +155,23 @@ export class OverlayService {
     if (untold?.request !== this.request) return;
     if (untold.message.type === 'omen') await this.adviseOmen(untold.message); else await this.advise(untold.message);
   }
-  /** Warns before the first reveal, called every few seconds. Knows the area from the game's log, not from the screen. */
+  /** Tells of a pause before the first reveal, called every few seconds. It also asks for a short break while reveal 4 would have to do without a live search:
+   * otherwise the player only learns that from the finished Heart, and the next one fares the same (26 Dec 2026). How many searches are left is not shown: that only puts pressure on the player. Knows the area from the game's log, not from the screen. */
   async notice(atWell: boolean): Promise<void> {
-    let lockedUntil: number | undefined, text: string | undefined, rest = false;
+    let lockedUntil: number | undefined, rest = false;
     if (atWell) {
-      const { retryAfterSecondsByEndpoint: wait, requestsLeft, blockedUntil, searchesToBreak = Infinity } = await this.service.status(), seconds = Math.max(wait?.search ?? 0, wait?.fetch ?? 0);
-      const left = Math.min(requestsLeft.search, requestsLeft.fetch, searchesToBreak);
+      const { retryAfterSecondsByEndpoint: wait, blockedUntil, searchesToBreak = Infinity, searchesFreeAt = [] } = await this.service.status();
+      const enough = searchesToBreak < LEAST_LEFT ? searchesFreeAt[LEAST_LEFT - searchesToBreak - 1] ?? 0 : 0;
+      const seconds = Math.max(wait?.search ?? 0, wait?.fetch ?? 0, Math.ceil((enough - this.now()) / 1000));
       if (seconds * 1000 >= LOCK_MS || (seconds > 0 && this.noticed.startsWith('lock'))) [lockedUntil, rest] = [this.now() + seconds * 1000, !blockedUntil];
-      else if (left < HEART_SEARCHES) text = `Only ${left} live ${left === 1 ? 'search' : 'searches'} left`;
     }
     // The end is rounded to seconds and wobbles: only a real change is a new message.
-    const key = lockedUntil ? `lock ${rest} ${Math.round(lockedUntil / 5000)}` : text ?? '';
+    const key = lockedUntil ? `lock ${rest} ${Math.round(lockedUntil / 5000)}` : '';
     const away = this.atWell && !atWell;
     this.atWell = atWell;
     if (key === this.noticed && !away && !(atWell && this.toldAway)) return;
     [this.noticed, this.toldAway] = [key, away];
-    this.send({ type: 'notice', ...(lockedUntil ? { lockedUntil } : {}), ...(rest ? { rest } : {}), ...(text ? { text } : {}), ...(away ? { away } : {}) });
+    this.send({ type: 'notice', ...(lockedUntil ? { lockedUntil } : {}), ...(rest ? { rest } : {}), ...(away ? { away } : {}) });
   }
   /** Live searches and the user's own price checks in the game can both have caused the pause. */
   private async checkLock(): Promise<void> {
@@ -560,7 +563,7 @@ export class OverlayService {
     for (const mods of sets) if (this.table.needs(mods, divine)) missed(mods);
   }
 
-  /** Never destroy a Heart on a table estimate or close to the selling threshold. */
+  /** Up to the user's limit a Heart is reforged, unless something says that it may be worth more. Without a live price it has to be clearly cheap. */
   private ask(values: Value[], taken: PoolMod[], divine: number, settled: boolean, complete: boolean, shown: (m: PoolMod) => Found): Advice | undefined {
     const choice = this.pick(values, taken, 4, divine), value = choice && values[choice.index]!;
     if (!value) return undefined;
@@ -571,25 +574,23 @@ export class OverlayService {
     const own = live?.own ?? [], offers = live?.rivals ?? [];
     const listing = listingPrice(chaos, divine, own, offers, threshold, false);
     if (listing.reforge) {
-      const limit = threshold * divine;
-      if (!live) return keep('no live price');
-      if (!settled || !complete) return keep('not all checked');
-      const mods = [...taken, value.mod!], heart = mods.map(shown);
+      // What reads like the limit counts as the limit, for the quotes that speak against a reforge as well.
+      const limit = reforgeLimit(threshold, divine), floor = threshold * divine * CLEARLY_CHEAP, mods = [...taken, value.mod!], heart = mods.map(shown);
+      const strong = heart.filter(o => (quality(o) ?? 0) >= 0.75).map(o => o.mod), highRolls = strong.length >= 3 && strong.some(m => m.tier >= 2);
+      if (!live && (highRolls || !this.clearlyCheap(mods, chaos, floor, divine, shown))) return keep('no live price');
+      if (live && (!settled || !complete)) return keep('not all checked');
       if (heart.some(({ mod, value }) => value == null || (mod.range && (Math.abs(value) < mod.range[0] || Math.abs(value) > mod.range[1])))) return keep('check rolls');
-      if (chaos >= limit * CLEAR.material) return keep('near limit');
       const upside = this.upside(mods, limit, shown);
       if (upside) return keep(upside);
       // The market quote can include slightly worse rolls. Two independent comparable
       // asks above the limit deserve review even if too far apart to set a price.
       const matches = asGoodAs(own, offers).filter(o => o.seller);
       if (matches[0] && matches[0].chaos > limit && matches.some(o => o.seller !== matches[0]!.seller)) return keep('premium rolls');
-      const strong = heart.filter(o => (quality(o) ?? 0) >= 0.75).map(o => o.mod);
-      if (strong.length >= 3 && strong.some(m => m.tier >= 2) && own.length < 4) {
+      if (live && highRolls && own.length < 4) {
         // Only relax the old three-roll veto for a deep, consistently cheap market.
         // Offer count is supply. Prices for combinations on this Heart indicate demand.
         if (live.offers < OFFERS_FOR_CLOSER) return keep('few matches');
         if (strong.some(m => fit(m, mods.filter(other => other !== m)).good)) return keep('mod synergy');
-        const floor = limit * 0.6;
         if (chaos >= floor || this.upside(mods, floor, shown)) return keep('price potential');
       }
       return { note: 'Reforge', reforge: true };
@@ -602,6 +603,12 @@ export class OverlayService {
     return result;
   }
 
+  /** By the table alone: far below the limit, every pair that matters has a recent price, no modifier is expensive and nothing hints at more. */
+  private clearlyCheap(mods: PoolMod[], chaos: number, floor: number, divine: number, shown: (m: PoolMod) => Found): boolean {
+    const recent = (a: PoolMod, b: PoolMod) => this.now() - (this.table.get(a, b)?.at ?? 0) < CHEAP_AGE_MS;
+    return chaos < floor && mods.every((a, i) => this.table.reach(a) < EXPENSIVE_DIVINES * divine && mods.slice(i + 1).every(b => !this.table.isWanted(a, b) || recent(a, b)))
+      && !this.upside(mods, floor, shown);
+  }
   /** A recent sample can warn us about premium rolls. A sample is never itself a firm listing price. */
   private upside(mods: PoolMod[], limit: number, shown: (m: PoolMod) => Found): string | undefined {
     const heart = mods.map(mod => ({ mod, value: shown(mod).value }));

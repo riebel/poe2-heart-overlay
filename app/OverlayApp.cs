@@ -333,7 +333,10 @@ internal sealed partial class OverlayApp : ApplicationContext
             if (message is not null) _window.Message(new(client), line); else _window.Display(new(client), "", [], false, line);
         _noticeLine = line;
         var visible = active && (_shown || line is not null);
-        _ = _hover.Tick(_settings.HoverPrices && active && !visible && !Reading && _settingsWindow is null);
+        // At the Well too, as the Hearts to compare with are in the inventory.
+        var atWell = _shown || _wellOpen || Reading;
+        var well = atWell && Native.GameInFront() is { } game ? new Layout(game, _place) : null;
+        _ = _hover.Tick(_settings.HoverPrices && active && _settingsWindow is null, well is null ? [] : [well.Titles, OverlayWindow.Area(well)], well is not null && !well.Uses(Cursor.Position));
         // Over another program it must be gone at once.
         if (_window.Visible != visible && !(active && _window.EndMessage())) _window.Visible = visible;
         if (active && !_keys)

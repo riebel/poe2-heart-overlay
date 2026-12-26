@@ -56,7 +56,7 @@ internal sealed class SavedPrices
 }
 
 /// <summary>Opt-in. One crop after the mouse settles over inventory/stash, recheck while visible.
-/// Never write pixels, tooltip text or OCR output to disk. Stay out of the way of the Well.</summary>
+/// Never write pixels, tooltip text or OCR output to disk. Works at the open Well too, but never covers its title, its options or their prices.</summary>
 internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
 {
     private readonly OverlayWindow _badge = new();
@@ -88,7 +88,20 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
 
     private static bool Moved(Point a, Point b) => Math.Abs(a.X - b.X) > 3 || Math.Abs(a.Y - b.Y) > 3;
 
-    public async Task Tick(bool enabled)
+    /// <summary>Beside the tooltip, or above it where that would cover something of the Well: its title and options are read from the screen. With no room there either at the top edge.</summary>
+    internal static Point Place(Rectangle client, Point title, Size size, IReadOnlyList<Rectangle> keepClear)
+    {
+        int gap = (int)(client.Height * .32), above = (int)(client.Height * .03);
+        Point Fit(int x, int y) => new(Math.Clamp(x, client.Left, client.Right - size.Width), Math.Clamp(y, client.Top, client.Bottom - size.Height));
+        var beside = Fit(title.X < client.Left + client.Width / 2 ? title.X + gap : title.X - gap - size.Width, title.Y);
+        bool Free(Point at) => !keepClear.Any(new Rectangle(at, size).IntersectsWith);
+        if (Free(beside)) return beside;
+        var over = Fit(title.X - size.Width / 2, title.Y - above - size.Height);
+        return Free(over) ? over : Fit(title.X - size.Width / 2, client.Top);
+    }
+
+    /// <summary>keepClear: what the label must not cover. middle: also in the middle of the game, where the Well holds a Heart.</summary>
+    public async Task Tick(bool enabled, IReadOnlyList<Rectangle> keepClear, bool middle = false)
     {
         if (!enabled || _disposed)
         {
@@ -97,7 +110,7 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
         }
         var point = Cursor.Position;
         if (Native.GameInFront() is not { } client || !client.Contains(point)
-            || Math.Abs(point.X - client.Left - client.Width / 2) < client.Width * 0.12
+            || (!middle && Math.Abs(point.X - client.Left - client.Width / 2) < client.Width * 0.12)
             || Native.WindowFromPoint(point) != Native.GetForegroundWindow())
         {
             if (_point.HasValue) Invalidate();
@@ -112,6 +125,8 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
             return;
         }
         if (_reading || Environment.TickCount64 < _next || (_attempt >= 2 && !_badge.Visible)) return;
+        // The options of the Well come first; the next tick tries again.
+        if (reader.Busy) return;
         _reading = true;
         var generation = _generation;
         try
@@ -136,13 +151,13 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
             }
             // Keep the successful scale for as long as this tooltip stays open.
             var title = new Point(area.X + (int)(match.Title.X / scale), area.Y + (int)(match.Title.Y / scale));
-            Show(client, title, match.Heart);
+            Show(client, title, match.Heart, keepClear);
         }
         catch (Exception) { if (!_disposed) { _badge.Hide(); _attempt = 2; } }
         finally { _reading = false; if (generation == _generation) _next = Environment.TickCount64 + (_badge.Visible ? 950 : 400); }
     }
 
-    private void Show(Rectangle client, Point title, HeartHistory.Heart heart)
+    private void Show(Rectangle client, Point title, HeartHistory.Heart heart, IReadOnlyList<Rectangle> keepClear)
     {
         float size = Math.Clamp(client.Height / 65f, 14f, 32f);
         using var font = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -159,9 +174,7 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
         g.DrawRectangle(border, 0, 0, width - 1, height - 1);
         g.DrawString(price, font, gold, size * .7f, size * .4f);
         g.DrawString(date, small, Brushes.Gainsboro, size * .7f, size * 1.95f);
-        int gap = (int)(client.Height * .32);
-        var x = title.X < client.Left + client.Width / 2 ? title.X + gap : title.X - gap - width;
-        var pos = new Point(Math.Clamp(x, client.Left, client.Right - width), Math.Clamp(title.Y, client.Top, client.Bottom - height));
+        var pos = Place(client, title, image.Size, keepClear);
         _badge.Bounds = new Rectangle(pos, image.Size);
         Native.Present(_badge.Handle, image, pos);
         if (!_badge.Visible) _badge.Show();

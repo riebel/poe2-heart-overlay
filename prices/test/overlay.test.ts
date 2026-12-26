@@ -15,7 +15,7 @@ import { parseRates } from '../src/rates.js';
 import { CAREFUL_PACE_MS, PACE_MS, sellerSample, TableFiller } from '../src/table-filler.js';
 import { reportSchema, TableRequests } from '../src/table-requests.js';
 import { TableWork } from '../src/table-work.js';
-import { CLOUDFLARE, CLOUDFLARE_SERVER } from '../src/rate-limit.js';
+import { CLOUDFLARE, CLOUDFLARE_SERVER, RateLimiter } from '../src/rate-limit.js';
 
 const entries = JSON.parse(await readFile(new URL('../../app/data/desecrated-mods.json', import.meta.url), 'utf8')) as { id: string; text: string }[];
 const { pool, missing } = buildPool(entries);
@@ -179,7 +179,7 @@ test('reveal 4: when the Heart itself turns out cheaper, the option that leads t
     options: ['Fire', 'Cold', 'Lightning'].map(e => `Gain 9% of Damage as Extra ${e} Damage`) });
   assert.ok(searches.some(s => s.length === 2 && s.includes('Extra Cold') && s.includes('Crit Damage')), JSON.stringify(searches));
   const framed = last(sent).tags.find(t => t.best)!;
-  assert.deepEqual([framed.title, framed.note], ['20c', 'Keep · near limit']);
+  assert.deepEqual([framed.title, framed.note], ['20c', 'Keep · higher quotes']);
   await done();
 });
 test('reveal 4: no advice for a table price in front that was never searched', async () => {
@@ -393,8 +393,9 @@ test('the limit for reforging is the one the user chose', async () => {
   const { service, sent, done } = await setup(() => ({ total: 84, divine: 8, mods: ['Gain 12% of Damage as Extra [Cold] Damage', '11% increased [Cooldown] Recovery Rate', 'Gain 1 [Rage] on [Melee] Hit'] }), 20, 0, { reforgeUpTo: () => limit });
   const note = async (id: number) => { await service.handle({ type: 'options', id, slot: 4, taken: heart17, options: fourth }); return last(sent).tags.find(t => t.best)?.note ?? ''; };
   assert.match(await note(1), /^List for \d+ div$/);
+  // Up to the limit, not only well below it.
   limit = 8;
-  assert.match(await note(2), /^Keep/);
+  assert.match(await note(2), /^Reforge/);
   limit = 12;
   assert.match(await note(3), /^Reforge/);
   await done();
@@ -601,7 +602,7 @@ test('after a pause the reveal still on the screen is priced again by itself, a 
   assert.deepEqual([searches.length, last(sent).resumes], [before + 4, false]);
   await done();
 });
-test('at the Well a pause or too few searches are announced before the first reveal', async () => {
+test('at the Well a pause is announced before the first reveal, but not how many searches are left', async () => {
   const { service, sent, clock, searches, done } = await setup(() => ({ total: 100, divine: 1 }));
   const state = { requestsLeft: { search: 20, fetch: 40 }, retryAfterSecondsByEndpoint: { search: 0, fetch: 0 }, blockedUntil: null as string | null };
   (service as any).service.status = async () => state;
@@ -629,7 +630,28 @@ test('at the Well a pause or too few searches are announced before the first rev
   await service.notice(true);
   state.requestsLeft.search = 20;
   await service.notice(true);
-  assert.deepEqual([notices().slice(2), searches.length], [[{ text: 'Only 3 live searches left' }, {}], 0]);
+  assert.deepEqual([notices().slice(2), searches.length], [[{}], 0]);
+  await done();
+});
+test('a Heart that would get no live search is announced as a short break before the first reveal', async () => {
+  const { service, sent, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  const limiter = new RateLimiter(undefined, undefined, 0, { now: () => clock.now, sleep: async () => {} });
+  (service as any).service.status = async () => limiter.status();
+  const notices = () => sent.filter(m => m.type === 'notice').map(({ type: _, ...rest }: any) => rest), start = clock.now;
+  // 26 Dec 2026, 04:48: ten searches in eight and a half minutes, three were left and reveal 4 did without.
+  limiter.state.searches = [0, 8, 82, 90, 98, 218, 226, 300, 373, 377].map(s => start + s * 1000);
+  clock.now = start + 509000;
+  await service.notice(true);
+  // Two have to go for five.
+  assert.deepEqual(notices(), [{ lockedUntil: start + 608000, rest: true }]);
+  // It counts down to the end, then it goes away.
+  clock.now = start + 600000; await service.notice(true);
+  assert.equal(notices().length, 1);
+  clock.now = start + 608000; await service.notice(true);
+  assert.deepEqual([notices().at(-1), limiter.status().searchesToBreak], [{}, 5]);
+  // Enough for the next Heart: no word.
+  sent.length = 0; clock.now += 30000; await service.notice(true);
+  assert.deepEqual(notices(), []);
   await done();
 });
 test('an older answer never overwrites a newer reveal', async () => {
@@ -926,8 +948,9 @@ test('a Heart that is worth most as it is gets advice from offers like it', asyn
     assert.equal(final, true);
     return { note: framed.note, title: framed.title, detail: framed.detail, source: framed.source, searches: all.searches };
   };
+  // 26 Dec 2026, 04:41: 1 div with a limit of 1 div is a reforge.
   const cheap = await run(1);
-  assert.deepEqual([cheap.note, cheap.title, cheap.source, cheap.detail], ['Keep · near limit', '1 div', 'even without this mod', '300 offers']);
+  assert.deepEqual([cheap.note, cheap.title, cheap.source, cheap.detail], ['Reforge', '1 div', 'even without this mod', '300 offers']);
   // All three of its own modifiers first, the best two only when there are too few offers. No second look at an option that stays behind.
   assert.deepEqual([cheap.searches.length, cheap.searches.slice(-2)], [4, [['Extra Chaos', 'Crit Damage', 'Spell Crit'], ['Extra Chaos', 'Crit Damage']]]);
   // 04:43: the three together are worth 2 divines with 180 offers.
@@ -1288,11 +1311,13 @@ test('a warning that is over does not mean that the Well was left, and a promise
   let refuse = true;
   const { service, sent, clock, fill, done } = await setup(() => refuse ? new TradeError('UPSTREAM_RATE_LIMIT', 'paused', 300) : { total: 60, divine: 3 }, 3);
   const notices = () => sent.filter(m => m.type === 'notice') as any[], trade = (service as any).service, status = trade.status;
-  await service.notice(true);
+  const paused = async () => ({ ...await status(), retryAfterSecondsByEndpoint: { search: 60 } });
+  trade.status = paused; await service.notice(true);
+  assert.ok(notices().at(-1).lockedUntil);
   trade.status = async () => ({ ...await status(), requestsLeft: { search: 20, fetch: 40 } });
   await service.notice(true);
   assert.equal(notices().pop().away, undefined);
-  trade.status = status; await service.notice(true); await service.notice(false);
+  trade.status = paused; await service.notice(true); await service.notice(false);
   assert.equal(notices().pop().away, true);
   await fill('Extra Chaos', 'Extra Cold', 2.8);
   trade.status = async () => ({ ...await status(), requestsLeft: { search: 20, fetch: 40 } });
@@ -1387,9 +1412,9 @@ test('three high rolls still allow a well supported reforge, but keep the reason
   assert.equal((await run({ total: 200 })).note, 'Reforge');
   assert.equal((await run({ synergy: true })).note, 'Keep · mod synergy');
   assert.equal((await run({ chaos: 15 })).note, 'Keep · price potential');
-  assert.equal((await run({ chaos: 20 })).note, 'Keep · near limit');
+  assert.equal((await run({ chaos: 20 })).note, 'Keep · price potential');
   assert.equal((await run({ sample: true })).note, 'Keep · premium rolls');
-  assert.equal((await run({ limit: 0.5 })).note, 'Keep · near limit');
+  assert.equal((await run({ limit: 0.5 })).note, 'Keep · price potential');
   const limited = await run({ room: 0 });
   assert.equal(limited.searches, 0);
   assert.equal(limited.keep, true);
@@ -1512,15 +1537,22 @@ test('reveal 4 searches less the fewer searches are left, and never into the bre
   assert.deepEqual([one.count, none.count, none.header, none.best.title, none.best.note], [1, 0, 'Reveal 4/4 · final price 10 div', '10 div', 'List for 10 div']);
   assert.match(none.best.detail, /old$/);
 });
-test('a table estimate alone cannot recommend destroying the Heart', async () => {
-  const run = async (divine: number, suffix = 'Life Recoup') => {
+test('a table estimate alone says Reforge only when the Heart is clearly cheap', async () => {
+  const run = async (divine: number, suffix = 'Life Recoup', { days = 0, expensive = 0, history = 0 } = {}) => {
     const all = await setup(() => ({ total: 100, divine: 1 }), 0), { service, table, sent, clock, done } = all;
-    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: divine * 25 });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - days * 24 * HOUR, offers: 100, chaos: divine * 25,
+      ...(history ? { history: [{ at: clock.now - HOUR, offers: 100, chaos: history * 25 }] } : {}) });
+    // With a modifier this Heart does not have.
+    if (expensive) await all.fill('Stun Threshold', 'Extra Fire', expensive);
     await service.handle({ type: 'options', id: 1, slot: 4, taken: [heart17[0]!, heart17[1]!, { slot: 3, text: suffix === 'Life Recoup' ? '2% of Damage taken Recouped as Life' : heart17[2]!.text }], options: fourth });
     await done();
     return last(sent).tags.find(t => t.best)!.note ?? '';
   };
-  for (const divine of [0.5, 0.8, 1]) assert.match(await run(divine), /^Keep/);
+  assert.equal(await run(0.5), 'Reforge');
+  for (const divine of [0.6, 0.8, 1]) assert.equal(await run(divine), 'Keep · no live price');
+  // Old prices, an expensive modifier or a higher quote not long ago: not clear enough.
+  for (const doubt of [{ days: 5 }, { expensive: 5 }, { history: 0.7 }]) assert.equal(await run(0.5, undefined, doubt), 'Keep · no live price');
+  assert.equal(await run(0.5, undefined, { expensive: 4 }), 'Reforge');
   assert.match(await run(0.8, 'Rage on Hit'), /^Keep/);
   assert.match(await run(1.2), /^List for/);
 });
@@ -1593,7 +1625,7 @@ test('three taken modifiers whose table price is high are never reforged for wan
   const { service, table, sent, clock, done } = await setup(() => ({ total: 100, divine: 1 }), 0, 0, { reforgeUpTo: () => 4, omen: async () => 60 });
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - 14 * HOUR, offers: 100, chaos: 30 });
   const taken = [heart17[0]!, heart17[1]!, { slot: 3, text: '2% of Damage taken Recouped as Life' }], ask = async () => { await service.handle({ type: 'options', id: 1, slot: 4, taken, options: fourth }); return last(sent).tags.find(t => t.best)!; };
-  assert.match((await ask()).note!, /^Keep/);
+  assert.equal((await ask()).note, 'Reforge');
   await table.store(['Exposure', 'Stun Threshold', 'Life Recoup'].map(by), { at: clock.now - 14 * HOUR, offers: 100, chaos: 200 });
   const best = await ask();
   assert.deepEqual([best.title, best.source, best.detail], ['8 div', 'even without this mod', 'price 14 h old']);

@@ -19,7 +19,27 @@ internal static class HoverChecks
         var game = new Rectangle(0, 0, 3840, 2160);
         return HoverPrices.Capture(game, new(3713, 1596)).Contains(new Rectangle(2473, 913, 1351, 644))
             && HoverPrices.Capture(game, new(127, 1596)).Contains(new Rectangle(16, 913, 1351, 644))
-            && HoverPrices.Scale(2160, 0) == 1;
+            && HoverPrices.Scale(2160, 0) == 1 && AtWell();
+    }
+
+    // Wherever the tooltip opens, the label must not cover the title, the options or their prices.
+    private static bool AtWell()
+    {
+        foreach (var game in new Rectangle[] { new(0, 0, 3840, 2160), new(-1920, 40, 1920, 1080), new(0, 0, 3440, 1440) })
+            for (var place = 0; place < Layout.Places; place++)
+                for (var (x, y) = (0, 0); y < 2100; (x, y) = x < game.Width ? (x + 60, y) : (0, y + 30))
+                {
+                    double s = game.Height / 2160.0;
+                    var well = new Layout(game, place);
+                    Rectangle[] clear = [well.Titles, OverlayWindow.Area(well)];
+                    var size = new Size((int)(438 * s), (int)(120 * s));
+                    var title = new Point(game.Left + x, game.Top + (int)(y * s));
+                    var label = new Rectangle(HoverPrices.Place(game, title, size, clear), size);
+                    if (!game.Contains(label) || clear.Any(label.IntersectsWith)) return false;
+                    // Away from the Well it stays beside the tooltip.
+                    if (HoverPrices.Place(game, title, size, []).Y != Math.Min(title.Y, game.Bottom - size.Height)) return false;
+                }
+        return true;
     }
 
     internal static bool Match()

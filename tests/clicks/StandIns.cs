@@ -53,7 +53,7 @@ internal static class Native
 internal sealed class HoverPrices
 {
     public HoverPrices(OptionReader reader, string log) { }
-    public Task Tick(bool enabled) => Task.CompletedTask;
+    public Task Tick(bool enabled, IReadOnlyList<Rectangle> keepClear, bool middle = false) => Task.CompletedTask;
     public void Invalidate() { }
     public void Changed() { }
     public void Dispose() { }
@@ -104,6 +104,7 @@ internal sealed class Pricer : IDisposable
 
 internal sealed class OverlayWindow
 {
+    public static Rectangle Area(Layout layout) => layout.Options;
     public bool Visible { get; set; }
     /// <summary>Where the last prices were drawn.</summary>
     public static Layout? At;

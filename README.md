@@ -59,13 +59,13 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 
 **List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
 
-**Keep** shows why the overlay recommends another look. For example, **near limit** means the estimate is close to your reforge threshold, **premium rolls** means comparable offers are higher, and **no live price** means the table is the only guide. Keep the Heart for a closer look. **Reforge** requires a live comparison well below your limit. Neither a table price alone nor a quick sale discount can trigger it.
+**Keep** shows why the overlay recommends another look. For example, **premium rolls** means comparable offers are higher, and **no live price** means there is only a saved price and it is not clearly low enough. Keep the Heart for a closer look. **Reforge** means the Heart is worth no more than your limit and nothing points to a higher price. Without a live price it appears only for clearly cheap Hearts: below 60% of your limit, with recent prices and no expensive modifier. A quick sale discount never triggers it.
 
 The overlay checks all four modifiers on offers it has already loaded. A higher price requires at least two independent sellers with comparable rolls and similar asking prices. The overlay checks whether strong rolls work together or command a premium. Three high rolls alone can still lead to **Reforge** when the market has plenty of low-priced offers.
 
 ### Saved prices on hover (beta)
 
-Enable **Show saved Heart prices on hover** in **Settings**. Pause the pointer over a completed Heart in your inventory or stash. A small label beside the English tooltip shows your saved price and the time you finished the Heart. It stays while the Heart is recognized. Older estimates can be out of date.
+Enable **Show saved Heart prices on hover** in **Settings**. Pause the pointer over a completed Heart in your inventory or stash, also while the Well is open. A small label at the English tooltip shows your saved price and the time you finished the Heart. It stays while the Heart is recognized. Older estimates can be out of date.
 
 The overlay matches all four modifiers and their rolls against your local overlay log, in any order. If two Hearts are identical, the most recent record wins. A partial, unclear or ambiguous match shows nothing. Try moving the pointer away and back. This feature uses local Windows text recognition and makes no trade requests. Hover images are discarded.
 
@@ -83,7 +83,7 @@ Right-click the icon next to the clock and choose **Settings**.
 ![The settings](docs/images/settings.png)
 
 - **Keys:** click a field, press the key you like, save.
-- **Reforge up to (divines):** the upper limit for considering a reforge. The overlay recommends keeping a Heart from 80% of this threshold up to the limit. Decimals work too, such as 0.5. With 0 nearly every Heart gets a price.
+- **Reforge up to (divines):** Hearts worth up to this much get **Reforge**, unless something points to a higher price. Decimals work too, such as 0.5. With 0 nearly every Heart gets a price.
 - **Folder of Path of Exile 2:** found by itself, for the standalone version and for Steam. Only choose it yourself if it says "Not found".
 - **Tell the price server which mod combinations have no price yet:** the server then looks up the price, and everybody needs fewer searches. Only the names of three mods are sent, never your prices, your Hearts or who you are. Untick it and nothing is sent.
 - **Updates:** new versions install themselves and the overlay restarts. It waits until you are done at the Well. Turn it off and you will only see a short line in the game. To check or install yourself, right-click the icon next to the clock and choose **Check for updates**.
@@ -91,7 +91,7 @@ Right-click the icon next to the clock and choose **Settings**.
 ## Questions
 
 **It says "Short break" or "Live search locked". Is it broken?**
-No. The trade site only allows a certain number of searches. The overlay waits and carries on by itself, and the timer shows how long.
+No. The trade site only allows a certain number of searches. The overlay waits and carries on by itself, and the timer shows how long. If a short break shows up before you start a Heart, waiting for it means that Heart can get a live price.
 
 **The overlay doesn't show up.**
 Check the three game settings above. Then press `F7` while the three options are visible.
@@ -100,7 +100,7 @@ Check the three game settings above. Then press `F7` while the three options are
 Prices come from what other players are asking, not from finished sales. Treat them as a good guide, not a promise.
 
 **Does it play for me?**
-No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it, open or close a window such as your inventory, or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. With saved prices on hover enabled, it also reads a region around the resting pointer near the sides of the game window. It also reads in the game's log file which area you enter, and in its settings file which keys open those windows. Your chat is not saved or sent anywhere, and it never asks for your account.
+No. It never clicks or types anything and doesn't change the game's files or read its memory. It looks at the screen when you click at the Well, walk away from it, open or close a window such as your inventory, or press `F7`. If it still has a tip for you, it checks for up to four seconds after a click whether the Well has opened. With saved prices on hover enabled, it also reads a region around the resting pointer near the sides of the game window, and at the open Well also in the middle. It also reads in the game's log file which area you enter, and in its settings file which keys open those windows. Your chat is not saved or sent anywhere, and it never asks for your account.
 
 **Can I close my inventory while revealing?**
 Yes. The Well moves when you open or close your inventory or character window, and the prices move along with it.

@@ -159,6 +159,9 @@ internal sealed partial class OverlayWindow : Form
         }
     }
 
+    /// <summary>The options with the boxes beside them, at whichever side these are.</summary>
+    public static Rectangle Area(Layout layout) => Rectangle.Inflate(layout.Options, (int)((TagGap + TagWidth + 8) * layout.Scale), (int)(112 * layout.Scale));
+
     public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false)
     {
         var s = (float)layout.Scale;

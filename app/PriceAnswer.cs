@@ -16,8 +16,8 @@ internal sealed record PriceAnswer(int Id, string Header, Tag[] Tags, bool Final
     }
 }
 
-/// <summary>A warning at the Well before a reveal: live searches are paused or nearly used up. Empty: nothing to say.</summary>
-internal sealed record Notice(double? LockedUntil = null, string? Text = null, bool Rest = false, bool Away = false)
+/// <summary>A warning at the Well before a reveal: live searches are paused. Empty: nothing to say.</summary>
+internal sealed record Notice(double? LockedUntil = null, bool Rest = false, bool Away = false)
 {
-    public string? Line(DateTimeOffset now) => PriceAnswer.Countdown(LockedUntil, now, Rest) ?? Text;
+    public string? Line(DateTimeOffset now) => PriceAnswer.Countdown(LockedUntil, now, Rest);
 }

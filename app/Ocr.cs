@@ -52,6 +52,7 @@ internal sealed class OptionReader(ModCatalog catalog)
 
     /// <summary>Windows reads one picture at a time and fails on a second one meanwhile: two clicks in a row can ask for both.</summary>
     private readonly SemaphoreSlim _one = new(1);
+    public bool Busy => _one.CurrentCount == 0;
     private async Task<OcrResult> RecognizeAsync(Bitmap picture)
     {
         await _one.WaitAsync();

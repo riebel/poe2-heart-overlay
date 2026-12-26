@@ -277,7 +277,7 @@ internal static class ClickTest
                 Game.Move(step.Which * 90);
                 break;
             case Kind.Warning:
-                _overlay.Prices.Say(step.Which == 0 ? new Notice(Text: "Only 3 live searches left") : new Notice());
+                _overlay.Prices.Say(step.Which == 0 ? new Notice(new DateTimeOffset(Clock.Now.AddDays(1)).ToUnixTimeMilliseconds()) : new Notice());
                 break;
         }
     }

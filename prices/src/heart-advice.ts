@@ -157,7 +157,7 @@ export function livePairs(table: Pairs, taken: PoolMod[], options: PoolMod[], ma
 /** Up to this price in divines a Heart is only reforging material. The user can choose another limit. */
 const REFORGE_UP_TO = 1;
 /** The limit in chaos. From one divine on the player reads one decimal: whatever reads like the limit counts as the limit. Below that prices are shown in chaos. */
-const reforgeLimit = (divines: number, divine: number) => (divines < 0.95 ? divines : divines + 0.049) * divine;
+export const reforgeLimit = (divines: number, divine: number) => (divines < 0.95 ? divines : divines + 0.049) * divine;
 /** From here on one divine more or less is a small step; cheaper Hearts are listed in chaos. */
 const WHOLE_DIVINES_FROM = 5;
 export type Rival = { chaos: number; rolls: (number | null)[]; seller?: string | undefined };
