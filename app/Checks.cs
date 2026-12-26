@@ -70,6 +70,7 @@ internal static class Checks
         Expect(session.Confirm() && session.Slot == 3, "an unread option still counts as a reveal");
 
         var reader = new OptionReader(catalog);
+        Expect(Task.Run(() => HoverChecks.InventoryAsync(reader)).Result, "inventory hover reads the exact roll and rejects corrupted Hearts");
         using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => !o.Likely), "nothing to read");
         foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
             Expect(!catalog.Match(text).Likely, "text of the empty Well");

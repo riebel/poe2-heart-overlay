@@ -81,6 +81,38 @@ internal sealed class OptionReader(ModCatalog catalog)
             .OrderBy(l => l.Words[0].BoundingRect.Top)
             .Select(l => string.Join(" ", l.Words.Where(w => Math.Abs(w.BoundingRect.Left + w.BoundingRect.Width / 2 - x) <= 30 * h).Select(w => w.Text)))
             .Where(s => s.Length > 0).ToArray();
+        // The colour pass hides the red status line. Check it on the original first.
+        if (body.Any(line => SavedPrices.Excluded(SavedPrices.Clean(line)))) return null;
+
+        var area = Rectangle.Intersect(new(Point.Empty, image.Size), Rectangle.FromLTRB(
+            (int)(x - 30 * h), (int)(y + h), (int)(x + 30 * h), (int)(y + 32 * h)));
+        if (area.Width <= 0 || area.Height <= 0) return null;
+        var mods = await ReadModifiersAsync(image, area);
+        // Other text colours can leave only short fragments of antialiased edges.
+        // Use one complete reading, never stitch rolls from the two passes together.
+        var heart = MatchTooltip(mods.Count(line => SavedPrices.Clean(line).Length >= 6) >= 4 ? mods : body, prices);
+        return heart is null ? null : (new Point((int)x, (int)y), heart);
+    }
+
+    // On the translucent inventory background Windows can read 7% as 90/0 at
+    // both scales. Render blue-purple text as dark ink on white using B - G.
+    private async Task<string[]> ReadModifiersAsync(Bitmap image, Rectangle area)
+    {
+        using var filtered = new Bitmap(area.Width, area.Height);
+        using (var attributes = new ImageAttributes())
+        using (var g = Graphics.FromImage(filtered))
+        {
+            attributes.SetColorMatrix(new ColorMatrix([
+                [0, 0, 0, 0, 0], [3, 3, 3, 0, 0], [-3, -3, -3, 0, 0],
+                [0, 0, 0, 1, 0], [1.35f, 1.35f, 1.35f, 0, 1]
+            ]));
+            g.DrawImage(image, new Rectangle(Point.Empty, area.Size), area.X, area.Y, area.Width, area.Height, GraphicsUnit.Pixel, attributes);
+        }
+        return (await RecognizeAsync(filtered)).Lines.OrderBy(l => l.Words[0].BoundingRect.Top).Select(l => l.Text).ToArray();
+    }
+
+    private HeartHistory.Heart? MatchTooltip(string[] body, SavedPrices prices)
+    {
         var heart = prices.Find(string.Join("\n", body));
         if (heart is null)
         {
@@ -94,7 +126,7 @@ internal sealed class OptionReader(ModCatalog catalog)
             });
             heart = prices.Find(string.Join("\n", normalized));
         }
-        return heart is null ? null : (new Point((int)x, (int)y), heart);
+        return heart;
     }
 
     private async Task<ModMatch[]> ReadOnceAsync(Bitmap picture)

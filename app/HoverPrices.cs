@@ -12,6 +12,7 @@ internal sealed class SavedPrices
         Regex.Replace(text.ToUpperInvariant().Replace(',', '.'), @"(?<=\d)0/0", "%"),
         @"[^\p{L}\d.]", "");
     internal static bool Title(string text) => Clean(text) is "HEARTOFTHEWELL" or "HEARTOFTHEWELLDIAMOND";
+    internal static bool Excluded(string clean) => clean.Contains("CORRUPTED") || clean.Contains("UNREVEALED");
 
     public SavedPrices(IEnumerable<HeartHistory.Heart> history)
     {
@@ -26,7 +27,7 @@ internal sealed class SavedPrices
     public HeartHistory.Heart? Find(string body)
     {
         var lines = body.Split('\n').Select(Clean).Where(l => l.Length > 0).ToArray();
-        if (lines.Any(l => l.Contains("CORRUPTED") || l.Contains("UNREVEALED"))) return null;
+        if (lines.Any(Excluded)) return null;
         // A modifier may wrap. Keep line boundaries so "Limited to: 1" cannot change
         // the first roll, and a short modifier cannot match the start of a longer one.
         var candidates = new HashSet<string>(StringComparer.Ordinal);
