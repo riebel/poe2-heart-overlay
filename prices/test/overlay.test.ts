@@ -1698,6 +1698,35 @@ test('few but dear offers for three wanted modifiers forbid a reforge and a low 
   assert.deepEqual([kept.reroll, kept.index, kept.note], [undefined, 1, 'List for 18 div']);
   assert.equal((await run({ omen: true, asks: [] })).reroll, true);
 });
+test('a reroll has to beat the best option clearly, by an average that knows the live prices', async () => {
+  // The Heart of 26 Dec 2026: 14 divine live, "reroll now" for an average of 14.5 from the table. The mods taken stood there at 5.9, live they were 4.
+  const taken = ['Gain 7% of Damage as Extra Chaos Damage', '2% increased Attack Speed', 'Recover 1% of maximum Mana on Kill'].map((text, i) => ({ slot: i + 1, text }));
+  const options = ['Gain 12% of Damage as Extra Cold Damage', 'Gain 13% of Damage as Extra Fire Damage', '7% chance to Aggravate Bleeding on targets you Hit with Attacks'];
+  const run = async ({ own = 4, cold = 14, fire = 13, limit = 1, scale = 1 } = {}) => {
+    const { service, table, sent, clock, done } = await setup(shorts => {
+      const has = (short: string) => shorts.includes(short);
+      return { total: 200, divine: scale * (shorts.length < 3 ? 0.4 : has('Extra Cold') ? cold : has('Extra Fire') ? fire : own) };
+    }, 20, 0, { omen: async () => 1, reforgeUpTo: () => limit });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 600, chaos: 10 });
+    const three = (mods: string[], divine: number) => table.store(mods.map(by), { at: clock.now, offers: 200, chaos: scale * divine * 25 });
+    await three(['Extra Chaos', 'Attack Speed', 'Mana on Kill'], 5.9);
+    await three(['Skill Speed', 'Extra Chaos', 'Attack Speed'], 35.5);
+    for (const [prefix, divine] of [['Energy Shield', 29.8], ['Extra Lightning', 28], ['Extra Cold', 14.8], ['Extra Fire', 13.9], ['Evasion', 12.9], ['Life on Poison Kill', 10.9], ['Armour', 7.9]] as const) await three([prefix, 'Extra Chaos', 'Mana on Kill'], divine);
+    await service.handle({ type: 'omen', id: 1, taken });
+    await service.handle({ type: 'options', id: 2, slot: 4, taken, options, reroll: true });
+    await done();
+    const { header, reroll, tags } = last(sent);
+    return [header, reroll, tags.findIndex(t => t.best)];
+  };
+  assert.deepEqual(await run(), ['Reveal 4/4 · final price 14 div', undefined, 0]);
+  // 12.5 divine: a clear reroll while the mods taken are worth 5.9, no longer when they are worth 4.
+  assert.deepEqual(await run({ own: 5.9, cold: 12.5, fire: 12 }), ['Final price 13 div · reroll now', true, -1]);
+  assert.deepEqual(await run({ cold: 12.5, fire: 12 }), ['Reveal 4/4 · final price 13 div', undefined, 0]);
+  // Clearly below the average, and what would be reforged anyway needs no lead.
+  assert.equal((await run({ cold: 8, fire: 8 }))[1], true);
+  assert.equal((await run({ own: 5, cold: 13, fire: 12, scale: 0.08 }))[1], true);
+  assert.equal((await run({ own: 5, cold: 13, fire: 12, scale: 0.08, limit: 0.5 }))[1], undefined);
+});
 test('the reroll is advised from the table while the search still runs', async () => {
   const run = async ({ live = 0.4, gap = false, omen = true } = {}) => {
     let locked = false;

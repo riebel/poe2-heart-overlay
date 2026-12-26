@@ -71,6 +71,8 @@ const CHEAP_AGE_MS = 4 * 24 * 60 * 60000;
  * A third modifier can triple a price the table knows for two only: Lightning + Armour 1 divine, with Movement Speed 3 (25 Dec 2026, limit 1 divine).
  */
 const CLEAR = { material: 0.8, reroll: 0.5, afterSearch: 0.8 };
+/** A sure price is given up only for clearly more: up to a tenth the average is no better, and most tries end below it. */
+const REROLL_BELOW = 0.9;
 /** Up to this share of the limit the table alone may spare every search. */
 const CLEARLY_CHEAP = 0.6;
 /** A sample of the table counts for rolls this long. */
@@ -300,9 +302,18 @@ export class OverlayService {
     };
     // Rereading one option differently still counts as the first draw. Never discard an unread option.
     const rerolls = (now: Value[], share = 1) => {
-      const { average = 0, first = [] } = omen ?? {};
-      return !unread && found.every(o => o) && Math.max(...now.map(v => v.chaos)) + 1e-8 < average * share && options.filter((o, i) => o === first[i]).length >= 2;
+      const { first = [] } = omen ?? {};
+      if (!omen || unread || !found.every(o => o) || options.filter((o, i) => o === first[i]).length < 2) return false;
+      const best = Math.max(...now.map(v => v.chaos));
+      // What would be reforged anyway has nothing to lose.
+      return best + 1e-8 < freshDraw() * Math.min(share, slot === 4 && this.isMaterial(best, divine) ? 1 : REROLL_BELOW);
     };
+    /**
+     * What another try brings on average. Live prices of this Heart count there as well as for the options:
+     * the table still had 5.9 divines for the three mods taken, live they were 4, and a sure 14 lost to an average of 14.5 instead of 13.7 (26 Dec 2026).
+     */
+    let freshDraw = () => omen?.average ?? 0;
+    const forecasts = () => forecast(this.table, own, divine, this.now());
     if (slot < 4) {
       const outlooks = () => found.map(option => option ? this.outlook(option, own, slot, divine, 0, lastCost) : unknown);
       let values = outlooks();
@@ -314,6 +325,8 @@ export class OverlayService {
       const worth = mods.length === 2 ? bestPartner(this.table, mods[0]!, [mods[1]!])?.chaos ?? 0 : 0;
       const open = slot === 3 && mods.length === 2 ? found.flatMap((option, i) => option && mods.every(m => m.statId !== option.mod.statId)
         && Math.max(worth, bestPartner(this.table, option.mod, mods)?.chaos ?? 0) >= VALUABLE_DIVINES * divine ? [{ option, i }] : []) : [];
+      const worths = new Map<PoolMod, number>();
+      if (omen && slot === 3) freshDraw = () => worths.size ? thirdOmenValue(forecasts(), mods, divine, omen.cost, worths).plain : omen.average;
       const { left } = await this.budget();
       let problem = '';
       if (!open.length) {
@@ -343,6 +356,7 @@ export class OverlayService {
           // What a later look finds replaces the price from before, also when too few offers are left for one.
           if (live.chaos === null) this.triples.delete(textKey([...taken, { text: options[i]! }]));
           if (live.chaos != null) this.triples.set(textKey([...taken, { text: options[i]! }]), { mods: [option.mod, ...mods], offers: live.offers, live: { ...live, chaos: live.chaos } });
+          if (live.chaos != null) worths.set(option.mod, live.chaos);
           // Too few offers are no price: the pairs still count.
           values[i] = live.chaos == null ? { ...values[i]!, detail: live.chaos === null ? `three mods: only ${live.offers} offers` : 'three mods: no clear price' }
             // What the fourth reveal can add comes on top of the live price, so the average is worked out anew.
@@ -361,6 +375,11 @@ export class OverlayService {
       // A taken modifier that was not read may be worth more than all the others.
       .map(value => unread ? { ...value, reliable: false } : value);
     let base = this.base(taken, mods);
+    if (omen) freshDraw = () => {
+      if (!base?.live && !live.size) return omen.average;
+      const now = values(), finals = new Map(found.flatMap((o, i) => o && live.has(o.mod) ? [[o.mod, now[i]!.chaos] as const] : []));
+      return omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, undefined, finals).plain;
+    };
     const optionPairs = livePairs(this.table, mods, found.flatMap(o => o?.mod ?? []), MAX_LIVE_PAIRS);
     // Is the Heart already worth more than any option makes it? Then the question is what each one adds to that.
     const settled = base !== null && base.chaos >= VALUABLE_DIVINES * divine && optionPairs.every(p => (this.table.get(p.option, p.partner)?.chaos ?? 0) < base!.chaos * 0.9);
