@@ -91,7 +91,7 @@ const OMEN_CLEAR = 2;
 const OMEN_MARGIN = 0.2;
 
 /** live: what the search behind the price showed, for the price to ask. */
-type Live = { chaos: number; offers: number; detail: string; source: string; partner: PoolMod; own: (number | null)[]; rivals: Rival[] };
+type Live = { chaos: number; mods: PoolMod[]; offers: number; detail: string; source: string; partner: PoolMod; own: (number | null)[]; rivals: Rival[] };
 /** What the modifiers already taken are worth without the fourth one. */
 type Base = { mods: PoolMod[]; chaos: number; detail: string; live?: Live };
 const WITHOUT = 'even without this mod';
@@ -542,7 +542,7 @@ export class OverlayService {
       const chaos = priceForRolls(v.chaos, rolls, rivals, true);
       if (chaos <= v.chaos) return v;
       const detail = `${rivals.length} sellers · 4 mods`, source = 'all four mods';
-      return { ...v, chaos, detail, source, live: { chaos, offers: rivals.length, detail, source, partner: mods[0]!, own: rolls, rivals } };
+      return { ...v, chaos, detail, source, live: { chaos, mods: heart.map(r => r.mod), offers: rivals.length, detail, source, partner: mods[0]!, own: rolls, rivals } };
     });
     const best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4, divine)?.index ?? -1]?.chaos ?? best;
     const settledPrice = problem === '' && !unasked;
@@ -576,7 +576,10 @@ export class OverlayService {
     if (listing.reforge) {
       // What reads like the limit counts as the limit, for the quotes that speak against a reforge as well.
       const limit = reforgeLimit(threshold, divine), floor = threshold * divine * CLEARLY_CHEAP, mods = [...taken, value.mod!], heart = mods.map(shown);
-      const strong = heart.filter(o => (quality(o) ?? 0) >= 0.75).map(o => o.mod), highRolls = strong.length >= 3 && strong.some(m => m.tier >= 2);
+      // 3% of 2 to 3% is every second roll. And the live price was asked with the rolls of its modifiers: with one high roll at most missing there it says enough
+      // (26 Dec 2026: 30 offers for three modifiers at 1 div, Keep for Attack Speed 3%, Cooldown 3% and Skill Speed 7%).
+      const strong = heart.filter(o => strongRoll(o)).map(o => o.mod);
+      const highRolls = strong.length >= 3 && strong.some(m => m.tier >= 2) && strong.filter(m => !live?.mods.includes(m)).length >= 2;
       if (!live && (highRolls || !this.clearlyCheap(mods, chaos, floor, divine, shown))) return keep('no live price');
       if (live && (!settled || !complete)) return keep('not all checked');
       if (heart.some(({ mod, value }) => value == null || (mod.range && (Math.abs(value) < mod.range[0] || Math.abs(value) > mod.range[1])))) return keep('check rolls');
@@ -586,7 +589,7 @@ export class OverlayService {
       // asks above the limit deserve review even if too far apart to set a price.
       const matches = asGoodAs(own, offers).filter(o => o.seller);
       if (matches[0] && matches[0].chaos > limit && matches.some(o => o.seller !== matches[0]!.seller)) return keep('premium rolls');
-      if (live && highRolls && own.length < 4) {
+      if (live && highRolls) {
         // Only relax the old three-roll veto for a deep, consistently cheap market.
         // Offer count is supply. Prices for combinations on this Heart indicate demand.
         if (live.offers < OFFERS_FOR_CLOSER) return keep('few matches');
@@ -666,7 +669,7 @@ export class OverlayService {
   /** One live search for modifiers of this Heart with their real rolls. The first one is named only by the others. */
   private async together(searched: Found[], rates: Rates): Promise<Omit<Live, 'chaos'> & { chaos: number | null | undefined }> {
     const { offers, chaos, rivals } = await this.lookUp(searched.map(s => s.filter), rates, searched.map(s => s.value)), partners = searched.slice(1).map(s => s.mod), own = searched.map(s => s.value);
-    return { chaos: chaos == null ? chaos : priceForRolls(chaos, own, rivals, searched.some(o => o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.9)), offers, rivals, partner: partners[0]!, own, detail: offersText(offers), source: `with ${partners.map(plainName).join(' + ')}` };
+    return { chaos: chaos == null ? chaos : priceForRolls(chaos, own, rivals, searched.some(o => o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.9)), offers, rivals, mods: searched.map(s => s.mod), partner: partners[0]!, own, detail: offersText(offers), source: `with ${partners.map(plainName).join(' + ')}` };
   }
   private pick(values: Value[], taken: PoolMod[], slot: number, divine: number): Choice | null {
     const goal = sharedGoal(values, divine);
@@ -764,6 +767,8 @@ export class OverlayService {
 
 /** Reveal 3 names the same modifiers in another order than reveal 4. */
 const answerKey = (stats: StatFilter[]) => JSON.stringify([...stats].sort((a, b) => a.id < b.id ? -1 : 1));
+/** In the top quarter of a range with more than two values. */
+const strongRoll = (o: Found) => o.mod.range !== undefined && o.mod.range[1] - o.mod.range[0] > 1 && (quality(o) ?? 0) >= 0.75;
 const plainName = (mod: PoolMod) => mod.short.replace(/ \((?:Prefix|Suffix)\)$/, '');
 const offersText = (offers: number) => `${offers} ${offers === 1 ? 'offer' : 'offers'}`;
 const textKey = (mods: { text: string }[]) => mods.map(m => m.text).join('|');

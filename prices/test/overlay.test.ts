@@ -689,6 +689,19 @@ test('the server slows down near the six-hour limit and only probes beyond that'
   assert.equal(all.searches.length, 2);
   await all.done();
 });
+test('a small price difference decides between equal options, but is not called the best price', async () => {
+  // 26 Dec 2026, 05:19: Stun Buildup 19 chaos with the top prefixes, ES to Ailment 16, Minion Resistances does not fit Skill Speed.
+  const run = async (stun: number) => {
+    const { table, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+    for (const m of pool.filter(m => m.tier === 3 && m.short !== 'Skill Speed')) for (const [short, chaos] of [['ES to Ailment', 16], ['Minion Res', 17], ['Stun Buildup', stun]] as const) await table.set(by(short), m, { at: clock.now, offers: 100, chaos });
+    const options = [by('ES to Ailment'), by('Minion Res'), by('Stun Buildup')].map(mod => ({ mod, chaos: 23, shown: '23c', chance: 33 }));
+    const choice = choose(table, options, [by('Skill Speed'), by('Rage when Hit')], 3, null);
+    await done();
+    return choice;
+  };
+  assert.deepEqual(await run(19), { index: 2, reason: 'none' });
+  assert.deepEqual(await run(60), { index: 2, reason: 'price' });
+});
 test('with prices missing, the modifier in most demand is marked as a tendency', async () => {
   const { service, fill, sent, done } = await setup(() => ({ total: 0, divine: 0 }));
   await fill('Energy Shield', 'Extra Chaos', 5);
@@ -1391,17 +1404,17 @@ test('a valuable Heart: an option is searched with the two modifiers the table p
   await done();
 });
 test('three high rolls still allow a well supported reforge, but keep the reasons for caution', async () => {
-  const run = async ({ total = 841, chaos = 10, limit = 1, synergy = false, sample = false, room = 20 } = {}) => {
+  const run = async ({ total = 841, chaos = 10, limit = 1, synergy = false, sample = false, room = 20, evasion = 56, third = '10% increased Slowing Potency of Debuffs on You' } = {}) => {
     const { service, table, sent, clock, done, searches } = await setup(() => ({ total, divine: chaos / 25 }), room, 0, { reforgeUpTo: () => limit });
     try {
       const pair = [by('Evasion'), by('Cooldown (Suffix)')];
-      const rolls = pair.slice().sort((a, b) => a.key < b.key ? -1 : 1).map(m => m === pair[0] ? 47 : 3);
+      const rolls = pair.slice().sort((a, b) => a.key < b.key ? -1 : 1).map(m => m === pair[0] ? evasion : 3);
       await table.store(pair, { at: clock.now, offers: 806, chaos: 11.8,
         ...(sample ? { sample: [{ chaos: 32, rolls }, { chaos: 34, rolls }] } : {}) });
-      await table.set(by('Evasion'), by('Minion Speed'), { at: clock.now, offers: 155, chaos: 10 });
+      await table.set(by('Evasion'), by('Slowing Potency'), { at: clock.now, offers: 155, chaos: 10 });
       const taken = [synergy ? 'Minions Revive 10% faster' : '15% chance when a Charm is used to use another Charm without consuming Charges',
-        '3% increased Cooldown Recovery Rate', 'Minions have 3% increased Attack and Cast Speed'].map((text, i) => ({ slot: i + 1, text }));
-      const options = ['47% increased Evasion Rating from Equipped Body Armour', '2.25% to Thorns Critical Hit Chance', '6% chance to Aggravate Bleeding on targets you Hit with Attacks'];
+        '3% increased Cooldown Recovery Rate', synergy ? 'Minions have 12% increased Critical Hit Chance' : third].map((text, i) => ({ slot: i + 1, text }));
+      const options = [`${evasion}% increased Evasion Rating from Equipped Body Armour`, '2.25% to Thorns Critical Hit Chance', '6% chance to Aggravate Bleeding on targets you Hit with Attacks'];
       await service.handle({ type: 'options', slot: 4, id: 1, taken, options });
       const winner = last(sent).tags.find(tag => tag.best)!;
       return { note: winner.note, title: winner.title, detail: winner.detail, reforge: !!winner.reforge, keep: !!winner.keep, searches: searches.length };
@@ -1410,6 +1423,8 @@ test('three high rolls still allow a well supported reforge, but keep the reason
   assert.deepEqual(await run(), { note: 'Reforge', title: '10c', detail: '841 offers', reforge: true, keep: false, searches: 1 });
   assert.equal((await run({ total: 199 })).note, 'Keep · few matches');
   assert.equal((await run({ total: 200 })).note, 'Reforge');
+  // Not three high rolls: an ordinary one, or 3% where only 2 and 3% exist.
+  for (const less of [{ evasion: 47 }, { third: 'Minions have 3% increased Attack and Cast Speed' }]) assert.equal((await run({ total: 30, ...less })).note, 'Reforge');
   assert.equal((await run({ synergy: true })).note, 'Keep · mod synergy');
   assert.equal((await run({ chaos: 15 })).note, 'Keep · price potential');
   assert.equal((await run({ chaos: 20 })).note, 'Keep · price potential');
@@ -1421,6 +1436,20 @@ test('three high rolls still allow a well supported reforge, but keep the reason
   assert.equal(limited.reforge, false);
 });
 
+test('high rolls that the live price was asked with need no second look', async () => {
+  // Three of the four in the comparison: 30 offers say enough. One pair leaves two high rolls out.
+  const run = async (three: boolean) => {
+    const { service, table, sent, clock, searches, done } = await setup((_, stats) => stats.length === 3 ? { total: three ? 30 : 3, divine: 1 } : { total: 100, divine: 1 });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 1000, chaos: 12 });
+    await table.store(['Skill Speed', 'Slowing Potency', 'Spell Crit'].map(by), { at: clock.now, offers: 30, chaos: 20 });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['8% increased Skill Speed', '10% increased Slowing Potency of Debuffs on You', '8% increased Critical Hit Chance for Spells'].map((text, i) => ({ slot: i + 1, text })),
+      options: ['15% increased Skill Effect Duration', '19% increased Damage while your Companion is in your Presence', '8% increased speed of Recoup Effects'] });
+    await done();
+    return [last(sent).tags.find(t => t.best)!.note, Math.max(...searches.map(s => s.length))];
+  };
+  assert.deepEqual(await run(true), ['Reforge', 3]);
+  assert.match(String((await run(false))[0]), /^Keep/);
+});
 test('one search is enough for a Heart that is reforging material by every price', async () => {
   // divines: what the live search brings. table: what the table knows of all pairs with the taken modifiers.
   const run = async ({ divines = 0.6, table: known = 0.6, missing = false, days = 0, limit = 1, unread = false, three = divines, offers = 84 } = {}) => {

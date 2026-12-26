@@ -102,7 +102,8 @@ const HOPE = 2;
 /** The option to take: value first. Before reveal 4 only the same number on the screen counts as equal, or the frame would contradict it,
  * except that a bad fit loses to an option that is no bad fit, nearly as high and has no lower chance;
  * final prices are equal when they are near each other. Then what fits the taken modifiers, then the higher chance on the screen, then a clearly higher price of the modifier itself, then how widely it is used,
- * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. */
+ * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. A small price difference still decides, but reads "all equal":
+ * "best price" for 19 against 16 chaos looked like a dearer Heart (26 Dec 2026). */
 export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidate[], taken: PoolMod[], slot: number, meta: Meta | null): Choice {
   const rows = options.map((o, index) => ({ ...o, index, fit: fit(o.mod, taken).score })), top = rows.reduce((a, b) => b.chaos > a.chaos ? b : a);
   let left = rows.filter(r => slot < 4 ? r.shown === top.shown : r.chaos >= top.chaos * NEAR);
@@ -115,7 +116,7 @@ export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidat
   if (left.length === 1) return { index: left[0]!.index, reason: '' };
   const hope = slot < 4 ? hopedFor(table, taken, top.chaos * HOPE) : null;
   const stages: [Choice['reason'], (r: typeof rows[number]) => number, number][] = [['fit', r => r.fit, 1], ['chance', r => r.chance ?? 0, 1], ['price', r => ownPrice(table, r.mod), CLEARLY_CHEAPER],
-    ['tier', r => r.mod.tier, 1], ['hope', r => hope ? fit(r.mod, [hope]).score : 0, 1], ['price', r => ownPrice(table, r.mod), NEAR]];
+    ['tier', r => r.mod.tier, 1], ['hope', r => hope ? fit(r.mod, [hope]).score : 0, 1], ['none', r => ownPrice(table, r.mod), NEAR]];
   if (meta) stages.push(['meta', r => played(r.mod, meta), NEAR]);
   for (const [reason, score, near] of stages) {
     const scores = left.map(score), best = Math.max(...scores);
