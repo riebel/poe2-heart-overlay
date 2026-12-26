@@ -561,7 +561,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             await Clock.Delay(Math.Max(delayMs, 60));
             if (await InFront(request) is not { } now) return;
             layout = now;
-            var (titles, picture) = (Native.Photo(layout.Titles), Native.Photo(layout.Options));
+            var (titles, picture, corner) = (Native.Photo(layout.Titles), Native.Photo(layout.Options), Native.Photo(layout.Reroll));
             _lookAhead = false;
             // Clicks that counted only if this was the Well.
             var asks = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 || OmenDue;
@@ -574,12 +574,13 @@ internal sealed partial class OverlayApp : ApplicationContext
                 if (_place == layout.Place) break;
                 // A window at the edge has moved the Well: the options from where it stands now.
                 layout = new(layout.Client, _place);
-                titles.Dispose(); picture.Dispose();
-                (titles, picture) = (Native.Photo(layout.Titles), Native.Photo(layout.Options));
+                titles.Dispose(); picture.Dispose(); corner.Dispose();
+                (titles, picture, corner) = (Native.Photo(layout.Titles), Native.Photo(layout.Options), Native.Photo(layout.Reroll));
                 seenAt = await _reader.WellAsync(titles) ?? seenAt;
             }
             using var first = titles;
             using var second = picture;
+            using var third = corner;
             if (request != _request) return;
             // Other windows show texts like the options too, such as an item in a trade. Without the name of the Well nothing is shown or counted, not even after the key.
             if (seenAt is null)
@@ -614,7 +615,9 @@ internal sealed partial class OverlayApp : ApplicationContext
             }
             // Nothing else that may lie over the options, such as the chat, is kept.
             if (options.All(o => o.Likely)) Quietly(() => picture.Save(Path.Combine(_folder, "last-read.png")));
-            Log(new { type = "read", trigger, delayMs, ocrMs = timer.ElapsedMilliseconds, options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }) });
+            // There only with an active omen, and gone once it was used.
+            var reroll = _reader.Rerolls(corner);
+            Log(new { type = "read", trigger, delayMs, reroll, ocrMs = timer.ElapsedMilliseconds, options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }) });
             // Nothing recognised: what was read before must not be taken for what is on the screen now.
             if (seen) for (; unproven > 0; unproven--) ConfirmUnread();
             // Others without a reroll: the last ones were confirmed and the next reveal is open.
@@ -625,12 +628,12 @@ internal sealed partial class OverlayApp : ApplicationContext
             (_shown, _shownFor) = (true, layout);
             Draw(new(request, read == 3 ? $"Reveal {_session.Slot}/4" : $"Not all read: press {Settings.Name(_settings.ReadAgain)}",
                 options.Select(o => !o.Ok ? new Tag("?", "not recognized", false) : new Tag("…", _pricer.Running ? "loading price" : "prices unavailable", false)).ToArray(), read == 0 || !_pricer.Running));
-            var asked = string.Join('|', [$"{_session.Slot}", .. _session.Taken.Select(t => t.Text), .. options.Select(o => o.Text)]);
+            var asked = string.Join('|', [$"{_session.Slot}", .. _session.Taken.Select(t => t.Text), .. options.Select(o => o.Text), $"{reroll}"]);
             // The same options again: no second live search.
             if (trigger == "reroll" && _answered is { } known && known.Options == asked && known.Answer.LockedUntil is null) { Draw(known.Answer); _pricer.Busy(); return; }
             _asked = asked;
             // An option that was not read must not hold back the prices of the others.
-            if (read > 0) _pricer.Ask(request, _session.Slot, _session.Taken, options.Select(o => o.Text));
+            if (read > 0) _pricer.Ask(request, _session.Slot, _session.Taken, options.Select(o => o.Text), reroll);
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
         finally { if (_readingFor == request) _readingFor = -1; }

@@ -14,7 +14,9 @@ import type { Rates, RateSource } from './rates.js';
 export const requestSchema = z.discriminatedUnion('type', [
   /** The user clicked Reveal: the last one no longer counts. */
   z.object({ type: z.literal('busy') }),
-  z.object({ type: z.literal('options'), id: z.number().int(), slot: z.number().int().min(1).max(4), taken: z.array(z.object({ slot: z.number().int().min(1).max(4), text: z.string() })).max(3), options: z.array(z.string()).length(3) }),
+  z.object({ type: z.literal('options'), id: z.number().int(), slot: z.number().int().min(1).max(4), taken: z.array(z.object({ slot: z.number().int().min(1).max(4), text: z.string() })).max(3), options: z.array(z.string()).length(3),
+    /** The omen's button is on the screen: only then can the player reroll. */
+    reroll: z.boolean().optional() }),
   /** Confirm was clicked with a choice: everything taken so far, this one last. */
   z.object({ type: z.literal('taken'), taken: z.array(z.object({ slot: z.number().int().min(1).max(4), text: z.string() })).min(1).max(4) }),
   /** The Heart is finished or was reset. */
@@ -235,7 +237,8 @@ export class OverlayService {
     const gaps = missing > (clear ? OMEN_MANY_GAPS : OMEN_GAPS) || !rates
       // What a fourth modifier adds to an already valuable Heart shows only in prices for three together: a single one can turn a clear result.
       || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS);
-    if (yes) this.omen = { average: plain };
+    // Whoever uses it against the advice can reroll as well. Whether it was used shows the button.
+    if (rates && !unread) this.omen = { average: plain };
     this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(), header: OMEN, tags: [{ best: yes, title: cost === null ? 'Worth it?' : yes ? 'Worth it' : 'Not worth it',
       detail: unread ? 'one of your mods was not read' : `adds about ${show(gain)}, costs ${cost === null ? '?' : show(cost)}`, note: unread ? '' : [...(close ? ['close'] : []), ...(gaps ? ['some prices missing'] : [])].join(' · ') }] });
   }
@@ -259,6 +262,7 @@ export class OverlayService {
     if (slot === 1) { this.triples.clear(); this.extended = false; }
     // At once: the player may reroll before the answer is complete, and the omen works only once.
     if (slot === 4 && this.omen) this.omen.first ??= options;
+    const omen = message.reroll ? this.omen : null;
     // Neither a guess nor searches for single prices: the last reveals need them. Reveal 4 is searched live.
     const missingTable = slot < 4 ? this.market.tableMissing?.() : null;
     if (missingTable) {
@@ -344,7 +348,7 @@ export class OverlayService {
     // The omen allows one more set: advise it for the first options only, also when they are read twice and one of them differently.
     // An option that was not read may be the best one.
     const rerolls = (now: Value[], share = 1) => {
-      const { average = 0, first = [] } = this.omen ?? {};
+      const { average = 0, first = [] } = omen ?? {};
       return !unread && found.every(o => o) && Math.max(...now.map(v => v.chaos)) < average * share && options.filter((o, i) => o === first[i]).length >= 2;
     };
     // The table answers that at once, unless it lacks a price that could turn it.
@@ -475,7 +479,7 @@ export class OverlayService {
         if (enough()) break;
         // Once the first two comparisons agree on a cheap Heart, save the third
         // pair check for a plausible upgrade or an incomplete table.
-        if (i >= 2 && known && live.size && !lead && !settled && !this.omen && table.every(v => this.isMaterial(v.chaos, divine))
+        if (i >= 2 && known && live.size && !lead && !settled && !omen && table.every(v => this.isMaterial(v.chaos, divine))
           && values().every(v => this.isMaterial(v.chaos, divine)) && fit(option, mods).score <= 0
           && this.table.reach(option) < EXPENSIVE_DIVINES * divine) break;
         // A live triple is stronger evidence than a second weak pair for the same option.

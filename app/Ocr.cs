@@ -50,6 +50,45 @@ internal sealed class OptionReader(ModCatalog catalog)
     public static bool Names(string text) => string.Concat(text.Where(char.IsLetter)).ToUpperInvariant() is var letters
         && (letters.Contains("SOULS") || (letters.Contains("WELL") && !letters.Contains("HEART") && !letters.Contains("OFTHEWELL")));
 
+    /// <summary>Whether a picture of the place for the omen's reroll button shows it: its two arrows, compared in shades alone.
+    /// Measured on 41 pictures of the Well: 0.93 or more with the button, also at 720p, darker or a little beside its place, and less than 0.4 without.</summary>
+    public bool Rerolls(Bitmap place)
+    {
+        const int Beside = 3, Inner = Cells - 2 * RerollEdge;
+        var shades = Shades(place);
+        for (var dy = -Beside; dy <= Beside; dy++)
+            for (var dx = -Beside; dx <= Beside; dx++)
+            {
+                double Sum(Func<double, double, double> of) { var sum = 0.0; for (var y = RerollEdge; y < RerollEdge + Inner; y++) for (var x = RerollEdge; x < RerollEdge + Inner; x++) sum += of(shades[y + dy, x + dx], Arrows[y, x]); return sum; }
+                var (seen, known) = (Sum((s, _) => s) / (Inner * Inner), Sum((_, a) => a) / (Inner * Inner));
+                var (spread, wanted) = (Sum((s, _) => (s - seen) * (s - seen)), Sum((_, a) => (a - known) * (a - known)));
+                // Next to no difference in it is an empty place, whatever pattern the rest forms.
+                if (spread < 36 * Inner * Inner) continue;
+                if (Sum((s, a) => (s - seen) * (a - known)) / Math.Sqrt(spread * wanted) >= 0.65) return true;
+            }
+        return false;
+    }
+    private const int Cells = 24, RerollEdge = 4;
+    private static readonly double[,] Arrows = KnownArrows();
+    private static double[,] KnownArrows()
+    {
+        using var stream = typeof(OptionReader).Assembly.GetManifestResourceStream("reroll.png")!;
+        using var picture = new Bitmap(stream);
+        return Shades(picture);
+    }
+    /// <summary>The brightness of a picture in squares, the same number at every size of the game.</summary>
+    private static double[,] Shades(Bitmap picture)
+    {
+        var shades = new double[Cells, Cells];
+        for (var y = 0; y < Cells; y++)
+            for (var x = 0; x < Cells; x++)
+            {
+                int left = x * picture.Width / Cells, top = y * picture.Height / Cells, right = Math.Max(left + 1, (x + 1) * picture.Width / Cells), bottom = Math.Max(top + 1, (y + 1) * picture.Height / Cells);
+                for (var py = top; py < bottom; py++) for (var px = left; px < right; px++) { var c = picture.GetPixel(px, py); shades[y, x] += (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / ((right - left) * (bottom - top)); }
+            }
+        return shades;
+    }
+
     /// <summary>Windows reads one picture at a time and fails on a second one meanwhile: two clicks in a row can ask for both.</summary>
     private readonly SemaphoreSlim _one = new(1);
     public bool Busy => _one.CurrentCount == 0;

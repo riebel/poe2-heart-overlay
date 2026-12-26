@@ -297,7 +297,7 @@ internal static class ClickTest
         if (heart.Picked != Game.Selected) return $"the overlay takes option {heart.Picked + 1} for the marked one, the game {Game.Selected + 1}";
         if (!options.Any(o => o.Ok)) return null;
         // The answer, or while it is on its way the question.
-        var question = Pricer.Question(Game.Slot, heart.Taken, options.Select(o => o.Text));
+        var question = Pricer.Question(Game.Slot, heart.Taken, options.Select(o => o.Text), Game.HasReroll);
         var shown = _overlay.Answer is { Final: true } answer ? answer.Header : Pricer.Asked;
         return shown == question ? null : $"prices of {shown ?? "nothing"} for {question}";
     }

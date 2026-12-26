@@ -53,6 +53,8 @@ The overlay compares what an Omen of Abyssal Echoes adds to your Heart with what
 
 Need to buy one first? Just walk away from the Well: the advice disappears and comes back when you open the Well again.
 
+With the omen active, the overlay frames the reroll button at the last reveal when the three options are worth less than another try.
+
 ### When the Heart is done
 
 ![The final price of the Heart](docs/images/final-price.png)

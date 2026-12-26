@@ -72,6 +72,7 @@ internal static class Checks
         var reader = new OptionReader(catalog);
         Expect(Task.Run(() => HoverChecks.InventoryAsync(reader)).Result, "inventory hover reads the exact roll and rejects corrupted Hearts");
         using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => !o.Likely), "nothing to read");
+        using (var known = new Bitmap(typeof(OptionReader).Assembly.GetManifestResourceStream("reroll.png")!)) using (var empty = new Bitmap(94, 94)) Expect(reader.Rerolls(known) && !reader.Rerolls(empty), "the reroll button");
         foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
             Expect(!catalog.Match(text).Likely, "text of the empty Well");
         Expect(new[] { "THE WELL OF SOULS", "THE WELL OF", "WELL", "SOULS" }.All(OptionReader.Names), "the name of the Well");
@@ -84,6 +85,13 @@ internal static class Checks
             var (name, well) = (Path.GetFileName(file), Task.Run(() => reader.WellAsync(title)).Result);
             Expect(well is not null == name.StartsWith("open"), $"title of the Well: {name}");
             if (name.StartsWith("open-p") && well is { } middle) Expect(Layout.PlaceAt(middle) == name[6] - '0', $"place of the Well: {name}, at {middle:0.00}");
+        }
+        // Optional pictures of the place for the reroll button, named button-… with it and anything else without.
+        var corners = Path.Combine(folder, "reroll");
+        foreach (var file in Directory.Exists(corners) ? Directory.GetFiles(corners, "*.png") : [])
+        {
+            using var corner = new Bitmap(file);
+            Expect(reader.Rerolls(corner) == Path.GetFileName(file).StartsWith("button"), $"reroll button: {Path.GetFileName(file)}");
         }
         var files = Directory.GetFiles(folder, "*.png").Order().Select(file =>
         {

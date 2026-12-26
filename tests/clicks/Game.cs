@@ -6,7 +6,7 @@ namespace HeartOverlay;
 /// </summary>
 internal static class Game
 {
-    public sealed record Picture(bool Well, string?[] Rows, int Place);
+    public sealed record Picture(bool Well, string?[] Rows, int Place, bool Reroll);
     /// <summary>The player may move the window.</summary>
     public static Rectangle Client { get; private set; }
     public static void Move(int by) => Client = new(by, by / 2, 3840, 2160);
@@ -49,7 +49,7 @@ internal static class Game
     private static void Settle() { if (_applied > 0 && Clock.Ms >= _applied) (Rows, Selected, _applied) = (null, -1, 0); }
     private static bool Visible(int row) => Rows is not null && Clock.Ms >= _revealed + FirstRowMs + row * NextRowMs;
     public static bool AllVisible { get { Settle(); return Visible(2); } }
-    public static Picture Look() { Settle(); return new(Well, [.. Enumerable.Range(0, 3).Select(i => Well ? Visible(i) ? Rows![i] : null : Trade ? $"item{i}" : null)], Place); }
+    public static Picture Look() { Settle(); return new(Well, [.. Enumerable.Range(0, 3).Select(i => Well ? Visible(i) ? Rows![i] : null : Trade ? $"item{i}" : null)], Place, HasReroll); }
 
     private static void Roll() { Rows = [.. Enumerable.Range(0, 3).Select(_ => $"mod{++_names}")]; (Selected, _revealed) = (-1, Clock.Ms); }
 
@@ -68,7 +68,9 @@ internal static class Game
     /// <summary>Nobody clicks an option that is not there yet.</summary>
     public static bool CanMark(int row) => Well && !Applying && Visible(row);
     public static void Mark(int row) => Selected = row;
-    public static bool CanReroll => Well && !Applying && _omen && AllVisible;
+    /// <summary>The button with the two arrows is on the screen.</summary>
+    public static bool HasReroll => Well && _omen && AllVisible;
+    public static bool CanReroll => !Applying && HasReroll;
     public static void Reroll() { Roll(); _omen = false; Rerolls++; }
     public static bool CanLeave => Well && !Applying;
     /// <summary>The Heart keeps its options, but none stays marked (seen in the game on 24 Dec 2026).</summary>

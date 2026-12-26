@@ -73,8 +73,9 @@ internal sealed class Pricer : IDisposable
     public void Busy() => Send(new { type = "busy" });
     public void Done() => Send(new { type = "done" });
     public void Taken(IEnumerable<(int Slot, string Text)> taken) => Send(new { type = "taken", taken = taken.Select(t => new { slot = t.Slot, text = t.Text }) });
-    public void Ask(int id, int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options) =>
-        Send(new { type = "options", id, slot, taken = taken.Select(t => new { slot = t.Slot, text = t.Text }), options });
+    /// <summary>reroll: the omen's button is on the screen.</summary>
+    public void Ask(int id, int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options, bool reroll = false) =>
+        Send(new { type = "options", id, slot, taken = taken.Select(t => new { slot = t.Slot, text = t.Text }), options, reroll });
 
     public void AskOmen(int id, IEnumerable<(int Slot, string Text)> taken) => Send(new { type = "omen", id, taken = taken.Select(t => new { slot = t.Slot, text = t.Text }) });
 

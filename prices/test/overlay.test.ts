@@ -766,7 +766,7 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
   answer = await ask();
   assert.deepEqual([answer.tags[0]!.title, answer.tags[0]!.best, searches.length], ['Worth it', true, 0]);
   await service.handle({ type: 'done' });
-  const reveal = async (options: string[]) => { await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options }); return last(sent).header; };
+  const reveal = async (options: string[]) => { await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options, reroll: true }); return last(sent).header; };
   const poor = ['12% increased speed of Recoup Effects', '20% increased Culling Strike Threshold', 'Minions Revive 10% faster'];
   assert.equal(await reveal(poor), 'Final price 10c · reroll now');
   assert.equal(await reveal(poor), 'Final price 10c · reroll now');
@@ -777,6 +777,24 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
   cost = null;
   assert.equal((await ask()).tags[0]!.title, 'Worth it?');
   await done();
+});
+test('a reroll is advised only while its button is on the screen', async () => {
+  const run = async (cost: number, reroll?: boolean) => {
+    const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 0.4 }), 20, 0, { omen: async () => cost });
+    await fill('Extra Chaos', 'Rage on Hit', 10);
+    await service.handle({ type: 'omen', id: 1, taken: heart17 });
+    const advice = last(sent).tags[0]!.title;
+    await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: ['12% increased speed of Recoup Effects', '20% increased Culling Strike Threshold', 'Minions Revive 10% faster'], ...(reroll === undefined ? {} : { reroll }) });
+    const { header, tags, reroll: again } = last(sent);
+    assert.ok(sent.every(m => m.type !== 'prices' || m.reroll === again || again), 'no reroll on the way either');
+    await done();
+    return [advice, header, again, tags.some(t => t.best), tags.some(t => /^Reforge/.test(t.note ?? ''))];
+  };
+  // Worth it, but not used (26 Dec 2026): the usual answer instead of a frame around nothing.
+  for (const none of [false, undefined]) assert.deepEqual(await run(10, none), ['Worth it', 'Reveal 4/4 · final price 10c', undefined, true, true]);
+  assert.deepEqual(await run(10, true), ['Worth it', 'Final price 10c · reroll now', true, false, false]);
+  // Used against the advice: it is paid for, so the reroll is right all the same.
+  assert.deepEqual(await run(58, true), ['Not worth it', 'Final price 10c · reroll now', true, false, false]);
 });
 test('the omen advice names missing prices only when they can matter', async () => {
   let cost = 58;
@@ -1106,7 +1124,8 @@ test('a reroll while the prices are still loading uses the omen up', async () =>
   for (const [option, divines] of [['Extra Chaos', 60], ['Extra Lightning', 60], ['Extra Fire', 40]] as const) await fill(option, 'Rage on Hit', divines);
   const set = (roll: number) => ['Minions Revive 10% faster', `${roll}% increased Mana Cost Efficiency`, `${roll + 13}% increased Exposure Effect`];
   const advise = async () => { await service.handle({ type: 'omen', id: 1, taken: heart17 }); assert.equal(last(sent).tags[0]!.title, 'Worth it'); };
-  const read = (options: string[]) => service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options });
+  // The button is still taken for seen: the options alone have to tell.
+  const read = (options: string[]) => service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options, reroll: true });
   await advise();
   const first = read(set(12));
   await service.handle({ type: 'busy' }); await first;
@@ -1156,7 +1175,7 @@ test('no reroll while an option could not be read', async () => {
   const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 0.4 }), 20, 0, { omen: async () => 25 });
   for (const [option, divines] of [['Extra Chaos', 60], ['Extra Lightning', 60], ['Extra Fire', 40]] as const) await fill(option, 'Rage on Hit', divines);
   await service.handle({ type: 'omen', id: 1, taken: heart17 });
-  const read = (third: string) => service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', third] });
+  const read = (third: string) => service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', third], reroll: true });
   await read('Gxin 12 of Dmg as Extr Chxos');
   assert.equal(last(sent).reroll, undefined);
   // Read again and worth little after all: now the reroll is right.
@@ -1525,7 +1544,7 @@ test('the reroll is advised from the table while the search still runs', async (
     for (const [i, a] of all.entries()) for (const b of [...all.slice(i + 1), ...options]) if (table.isWanted(a, b) && !(skip && options.includes(b) && !(skip = false))) await table.set(a, b, { at: clock.now, offers: 100, chaos: 15 });
     for (const option of ['Extra Chaos', 'Extra Lightning', 'Extra Fire']) await fill(option, 'Rage on Hit', 60);
     if (omen) { await service.handle({ type: 'omen', id: 1, taken: heart17 }); assert.equal(last(sent).tags[0]!.title, 'Worth it'); }
-    const read = async () => { const before = sent.length; await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: poor }); return sent.slice(before) as Extract<OverlayMessage, { type: 'prices' }>[]; };
+    const read = async () => { const before = sent.length; await service.handle({ type: 'options', id: 2, slot: 4, taken: heart17, options: poor, reroll: omen }); return sent.slice(before) as Extract<OverlayMessage, { type: 'prices' }>[]; };
     const paid = searches.length, answers = await read(), cost = searches.length - paid;
     // The same again with every search refused.
     locked = true; clock.now += HOUR;

@@ -45,7 +45,7 @@ internal static class Native
     public static Bitmap Photo(Rectangle area)
     {
         var (look, here) = (Game.Look(), new Layout(Game.Client, Game.Place));
-        return new(1, 1) { Tag = area == here.Options || area == here.Titles ? look : look with { Rows = [null, null, null] } };
+        return new(1, 1) { Tag = area == here.Options || area == here.Titles || area == here.Reroll ? look : look with { Rows = [null, null, null], Reroll = false } };
     }
 }
 
@@ -68,6 +68,7 @@ internal sealed class OptionReader
         await Clock.Delay(Game.OcrMs);
         return [.. seen.Rows.Select((text, i) => text is null ? new ModMatch("", null, "", [], 0) : (Game.Unread >> i & 1) != 0 ? new(text + "?", null, text + "?", [], 0.7) : Certain(text, (Game.Misread >> i & 1) != 0 ? 2 : 52))];
     }
+    public bool Rerolls(Bitmap place) => ((Game.Picture)place.Tag!).Reroll;
     private static ModMatch Certain(string name, int roll) => new($"{name} {roll}%", name, $"{name} {roll}%", [roll], 1);
     public async Task<double?> WellAsync(Bitmap titles) { var seen = (Game.Picture)titles.Tag!; await Clock.Delay(30); return seen.Well ? Layout.Middle(seen.Place) : null; }
 }
@@ -82,7 +83,7 @@ internal sealed class Pricer : IDisposable
     public event Action<string>? Logged { add { } remove { } }
     public bool Running => true;
     public static string? Asked;
-    public static string Question(int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options) => $"reveal {slot}: {string.Join(", ", taken.Select(t => t.Text))} with {string.Join(", ", options)}";
+    public static string Question(int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options, bool reroll) => $"reveal {slot}: {string.Join(", ", taken.Select(t => t.Text))} with {string.Join(", ", options)}{(reroll ? " or a reroll" : "")}";
     /// <summary>Questions about the omen.</summary>
     public static int Omens;
     public void Say(Notice notice) => Noticed?.Invoke(notice);
@@ -92,9 +93,9 @@ internal sealed class Pricer : IDisposable
     public void Busy() { }
     public void Done() { }
     public void Taken(IEnumerable<(int Slot, string Text)> taken) { }
-    public async void Ask(int id, int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options)
+    public async void Ask(int id, int slot, IEnumerable<(int Slot, string Text)> taken, IEnumerable<string> options, bool reroll = false)
     {
-        var question = Asked = Question(slot, taken, options);
+        var question = Asked = Question(slot, taken, options, reroll);
         await Clock.Delay(700);
         Answered?.Invoke(new(id, question, [new("1c", "", true), new("1c", "", false), new("1c", "", false)], true));
     }
