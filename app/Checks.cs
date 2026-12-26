@@ -203,7 +203,7 @@ internal static class Checks
         var both = new Need(2, "6–25 div", ["Extra Chaos", "Rage on Hit"], true);
         (overlay, position) = OverlayWindow.Render(layout, "Reveal 1/4", [new("10c", "", true, Chip: "Ø 22c · best chance", Most: new("25 div", 2), Bar: Bar(0.63, 0.35, 0.02), Needs: Needs(new(1, "1 div", ["Extra Fire", "Extra Cold", "Extra Chaos", "Skill Speed"]), both)),
             new("10c", "", false, Chip: "Ø 21c", Most: new("25 div", 2), Bar: Bar(0.77, 0.21, 0.02), Needs: Needs(new(1, "1.6 div", ["Extra Fire", "Life on Kill"], true, true), both)),
-            new("1.1+ div", "", false, Warn: true, Chip: "Ø 10.4+ div · bad fit", Most: new("38 div", 2), Bar: Bar(0, 0.97, 0.03), Needs: Needs(new(1, "1–1.9 div", ["Extra Chaos", "Ice Crystal", "Minion Phys Reduction", "Life on Poison Kill"]), new(2, "8.5–38 div", ["Extra Fire", "Extra Lightning", "Extra Cold", "Cooldown"])))]);
+            new("1.1+ div", "", false, Warn: true, Chip: "Ø 10.4+ div · bad fit", Most: new("38 div", 2), Bar: Bar(0.6, 0.37, 0.03), Needs: Needs(new(1, "1.3–1.9 div", ["Extra Chaos", "Ice Crystal", "Minion Phys Reduction", "Life on Poison Kill"]), new(2, "8.5–38 div", ["Extra Fire", "Extra Lightning", "Extra Cold", "Cooldown"])))]);
         using (overlay) g.DrawImage(overlay, position);
         using var average = screen.Clone(new(700, 820, 1600, 780), screen.PixelFormat);
         average.Save(Path.ChangeExtension(target, ".average.png"));

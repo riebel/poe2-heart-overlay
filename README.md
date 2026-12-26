@@ -36,8 +36,8 @@ The green frame is the option to take. Next to every option, from top to bottom:
 
 - **Ø** on the frame is what such a Heart ends up at on average. The highest one gets the green frame, but a **bad fit** loses it to an option that is nearly as good and has the same chance. If two show the same, the reason for the choice stands next to it, for example **best fit** (goes well with your other modifiers) or **best chance**.
 - **10 chaos → 43 divine** is what your Heart is worth right now with this option, and the most it can still become.
-- **The bar** shows how likely each outcome is: brown is little value, white is good, gold is great. All three options use the same limits, usually 1 and 5 divine, so you can compare them.
-- **The small squares** tell you what is still missing for white and gold, and what the Heart would be worth then. With **/** or a comma, one of the modifiers is enough. With **+** you need all of them. **…** means there are more.
+- **The bar** shows how likely each outcome is: brown is little value, white is good, gold is great. All three options use the same limits, usually 1 and 5 divine, so you can compare them. If one of the options is already worth 1 divine or more, brown means it brings nothing beyond that: with **1 divine** and 45% brown, 45 of 100 such Hearts stay at 1 divine or less.
+- **The small squares** tell you what is still missing for white and gold, and what the Heart would be worth with it. That is no minimum: without one of them it ends up in brown. With **/** or a comma, one of the modifiers is enough. With **+** you need all of them. **…** means there are more.
 
 A high price behind the arrow alone is no reason to take an option: it is usually a rare hit, and **Ø** already includes it. **bad fit** warns you that an option works against a modifier you already have.
 

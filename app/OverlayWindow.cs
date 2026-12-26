@@ -220,7 +220,8 @@ internal sealed partial class OverlayWindow : Form
             float x = box.X + 16 * s, end = box.Right - 16 * s, first = box.Y + 33 * s;
             if (tag.Bar is { Length: > 0 } bar)
             {
-                var at = Line(tag.Title, middle, white, x, first, end);
+                // In the colour of the part that brings nothing more: the player sees what the Heart stays at.
+                var at = Line(tag.Title, middle, Zones[0].Text, x, first, end);
                 if (tag.Most is { } most) at = Line(most.Text, middle, Zones[most.Zone].Text, Arrow(at + 7 * s, first), first, end);
                 // The bars of all three options stand below each other, unless a long price needs the room.
                 Bar(bar, new(Math.Max(box.X + 196 * s, at + 10 * s), first - 13 * s, 0, 26 * s), end);
