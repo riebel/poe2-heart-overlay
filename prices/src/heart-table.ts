@@ -122,6 +122,15 @@ export class PairTable {
     const entry = this.pairs.get(keyOf(mods));
     return entry && mods.length === 3 && this.now() - entry.at > FORGOTTEN_MS ? undefined : entry;
   }
+  /** Three modifiers without an answer that counts, which nobody is searching right now. */
+  isOpen(mods: PoolMod[]): boolean { return !this.getTriple(mods) && !this.isReserved(mods) && (this.unclear.get(keyOf(mods)) ?? 0) <= this.now(); }
+  /** Every three that were looked up and still count, also without a price. */
+  answers(): { mods: PoolMod[]; chaos: number | null }[] {
+    return [...this.pairs].flatMap(([key, { chaos }]) => {
+      const mods = key.split('+').flatMap(part => this.byKey.get(part) ?? []);
+      return mods.length === 3 && this.getTriple(mods) ? [{ mods, chaos }] : [];
+    });
+  }
   /** A thin market or a recent fall deserves another look, never an invented sale price. */
   hasUpside(mods: PoolMod[], limit: number): boolean {
     const entry = this.getTriple(mods);
@@ -226,11 +235,22 @@ export class PairTable {
   private valuableTriples(chaosPerDivine: number): PoolMod[][] {
     return this.pricedTriples().filter(t => t.chaos >= VALUABLE_DIVINES * chaosPerDivine).map(t => t.mods);
   }
+  /** Everything that is looked up again and again. The same three may come more than once. */
+  private kept(chaosPerDivine: number, triples = this.triples(chaosPerDivine)): PoolMod[][] {
+    return [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.lifted(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)];
+  }
+  /** How many of those are missing or reach their age limit within this time. */
+  dueWithin(ms: number, chaosPerDivine: number): number {
+    return [...new Map(this.kept(chaosPerDivine).map(mods => [keyOf(mods), mods]))].filter(([key, mods]) => {
+      const entry = this.pairs.get(key);
+      return !entry || this.now() + ms - entry.at >= maxAge(entry, chaosPerDivine, mods.length);
+    }).length;
+  }
   /** The next pair or three modifiers to look up, or null while everything is recent. always: then the one closest to its age limit. */
   next(chaosPerDivine: number, always = false): PoolMod[] | null {
     let best: PoolMod[] | null = null, top = 0;
     const carried = new Set(this.carried(chaosPerDivine).map(keyOf)), triples = this.triples(chaosPerDivine), first = new Set(triples.map(keyOf));
-    for (const mods of [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.lifted(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)]) {
+    for (const mods of this.kept(chaosPerDivine, triples)) {
       const key = keyOf(mods), entry = this.pairs.get(key);
       if ((this.unclear.get(key) ?? 0) > this.now() || (this.reserved.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.

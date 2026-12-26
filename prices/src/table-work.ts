@@ -1,6 +1,7 @@
 /** Who searches which combination next. The server hands them out one by one, to itself and to the helper, so that both never search the same. */
 import type { PoolMod } from './heart-pool.js';
 import type { PairTable } from './heart-table.js';
+import { TableScout } from './table-scout.js';
 import { REQUEST_SHARE, type TableRequests } from './table-requests.js';
 import type { StatFilter } from './trade.js';
 
@@ -21,12 +22,13 @@ export const RESERVED_MS = 5 * 60000;
 export class TableWork implements Work {
   /** Searches since the last one that was asked for. */
   private own = 0;
-  constructor(private readonly table: PairTable, private readonly requests?: TableRequests) {}
+  constructor(private readonly table: PairTable, private readonly requests?: TableRequests, private readonly scout = new TableScout(table)) {}
 
   async next(chaosPerDivine: number): Promise<Job | null> {
     // What players miss goes in between, and first while nothing of the table is due.
     const due = this.table.next(chaosPerDivine), asked = !due || this.own >= REQUEST_SHARE - 1 ? this.requests?.next(chaosPerDivine) : null;
-    const mods = asked ?? due ?? this.table.next(chaosPerDivine, true);
+    // Nothing due and nobody asks: rather find something new than look up again what is recent.
+    const mods = asked ?? due ?? this.scout.next(chaosPerDivine) ?? this.table.next(chaosPerDivine, true);
     if (!mods) return null;
     this.own = asked ? 0 : this.own + 1;
     this.table.reserve(mods, RESERVED_MS);
@@ -53,7 +55,7 @@ export class TableWork implements Work {
 
   /** For the server's log. */
   progress(chaosPerDivine?: number): string {
-    const { known, wanted } = this.table.progress(), three = chaosPerDivine === undefined ? null : this.table.tripleProgress(chaosPerDivine);
-    return `Price table ${known}/${wanted}${three?.wanted ? ` · three mods ${three.known}/${three.wanted}` : ''}${this.requests?.size ? ` · asked for ${this.requests.size}` : ''}`;
+    const { known, wanted } = this.table.progress(), three = chaosPerDivine === undefined ? null : this.table.tripleProgress(chaosPerDivine), open = chaosPerDivine === undefined ? 0 : this.scout.open(chaosPerDivine).length;
+    return `Price table ${known}/${wanted}${three?.wanted ? ` · three mods ${three.known}/${three.wanted}` : ''}${open ? ` · to explore ${open}` : ''}${this.requests?.size ? ` · asked for ${this.requests.size}` : ''}`;
   }
 }
