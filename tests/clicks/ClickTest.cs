@@ -30,7 +30,7 @@ internal sealed partial class OverlayApp
 /// </summary>
 internal static class ClickTest
 {
-    private enum Kind { Button, Row, ReadAgain, Reroll, Beside, Leave, NewHeart, Away, Move, Warning, Type, Window }
+    private enum Kind { Button, Row, ReadAgain, Reroll, Beside, Leave, NewHeart, Away, Move, Warning, Type, Window, Swap }
     /// <summary>Apply: how long the game takes for a confirmation. Ocr, Unread, Misread: how the reads from here on go. Omen: it is active.</summary>
     private sealed record Step(Kind Kind, int Which, int WaitMs, int ApplyMs, int OcrMs, int Unread, int Misread, bool Omen)
     {
@@ -92,14 +92,14 @@ internal static class ClickTest
         }
         foreach (var (seed, text, times) in found.Values.OrderByDescending(f => f.Times).Take(12)) Console.WriteLine($"{times} times, first with seed {seed}: {text}");
         foreach (var error in errors) Console.WriteLine(error);
-        Console.WriteLine($"{count} sequences with {steps} steps in {watch.Elapsed.TotalSeconds:0} s: {found.Values.Sum(f => f.Times)} with a difference, {found.Count} kinds, {errors.Count} errors. Played: {Game.Choices} choices, {Game.Hearts} whole Hearts, {Game.Rerolls} rerolls, {Game.Returns} times left and back");
+        Console.WriteLine($"{count} sequences with {steps} steps in {watch.Elapsed.TotalSeconds:0} s: {found.Values.Sum(f => f.Times)} with a difference, {found.Count} kinds, {errors.Count} errors. Played: {Game.Choices} choices, {Game.Hearts} whole Hearts, {Game.Rerolls} rerolls, {Game.Returns} times left and back, {Game.Others} choices on other items");
         _overlay.Dispose();
         Directory.Delete(Folders.Data, true);
         return found.Count + errors.Count > 0 ? 1 : 0;
     }
 
     private static readonly int[] Waits = [150, 200, 300, 500, 800, 1200, 1700, 2200, 2800, 3600, 5000];
-    private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Beside, Kind.Leave, Kind.Away, Kind.Away, Kind.Move, Kind.Warning, Kind.Type, Kind.Window, Kind.Window, Kind.NewHeart];
+    private static readonly Kind[] Any = [Kind.Button, Kind.Button, Kind.Button, Kind.Row, Kind.Row, Kind.Row, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.ReadAgain, Kind.Reroll, Kind.Beside, Kind.Leave, Kind.Away, Kind.Away, Kind.Move, Kind.Warning, Kind.Type, Kind.Window, Kind.Window, Kind.Swap, Kind.NewHeart];
     private static Step Make(Random random, Kind kind) => new(kind, kind is Kind.Away ? random.Next(300, 6000) : random.Next(kind is Kind.Leave or Kind.Window ? 6 : 3), Waits[random.Next(Waits.Length)] + random.Next(100),
         random.Next(100, 900), random.Next(30, 400), random.Next(kind is Kind.Reroll ? 4 : 12) == 0 ? random.Next(1, 8) : 0, random.Next(8) == 0 ? random.Next(1, 8) : 0, random.Next(2) == 0);
 
@@ -120,6 +120,15 @@ internal static class ClickTest
             if (reveal % 4 is not (1 or 2) || random.Next(2) == 0) continue;
             steps.Add(Make(random, Kind.Beside) with { WaitMs = 3000 });
             steps.Add(Make(random, Kind.Leave));
+        }
+        // Another item in between: put into the Well, revealed, and the Heart back again. Often faster than the options are read.
+        if (random.Next(3) == 0)
+        {
+            var other = new List<Step> { Make(random, Kind.Swap) };
+            for (var i = random.Next(1, 4); i > 0; i--) other.AddRange(new[] { Kind.Button, Kind.Row, Kind.Button }.Select(k => Make(random, k)));
+            // A break before it: whoever leaves the last click on the Heart unread loses that one.
+            steps.Insert(0, Make(random, Kind.Beside) with { WaitMs = 5000 });
+            steps.InsertRange(random.Next(2) == 0 ? 0 : random.Next(steps.Count), [.. other, Make(random, Kind.Swap)]);
         }
         // Straight on after coming back to the Well: rare by chance.
         for (var i = steps.Count - 1; i >= 0; i--)
@@ -188,7 +197,7 @@ internal static class ClickTest
             case Kind.Button when Game.Well && !(_idle == 1 && Clock.Ms - _lastButton < 3000):
                 if (Game.Rows is not null && Game.Selected < 0) _idle++;
                 var slot = Game.Slot;
-                _expected |= Game.Button(step.ApplyMs, step.Omen);
+                _expected |= Game.Button(step.ApplyMs, step.Omen) && !Game.Other;
                 _omenDue = slot is 2 or 3 && Game.Slot == slot + 1 || _omenDue && Game.Applying;
                 _omenByKey = false;
                 if (slot != Game.Slot) Pricer.Omens = 0;
@@ -201,7 +210,7 @@ internal static class ClickTest
                 Click(Middle(Places.Row(step.Which)));
                 break;
             case Kind.ReadAgain when Game.Well:
-                _expected |= Game.AllVisible;
+                _expected |= Game.AllVisible && !Game.Other;
                 _omenByKey |= _omenDue;
                 _unseen = false;
                 _overlay.Press(false);
@@ -248,7 +257,13 @@ internal static class ClickTest
                 Pass(1500);
                 if (OmenFault() is { } missing) _fault = $"{missing}, after coming back";
                 // The manual: F7 shows the options of a Heart that was put back.
-                if (Game.AllVisible) { _expected = true; _unseen = false; _overlay.Press(false); }
+                if (Game.AllVisible) { _expected = !Game.Other; _unseen = false; _overlay.Press(false); }
+                break;
+            // From and to the inventory. Known and accepted: who swaps before the last click was read loses that one.
+            case Kind.Swap when Game.CanSwap && Clock.Ms - Math.Max(_lastButton, _lastReroll) >= 3000:
+                Game.Swap();
+                (_expected, _omenDue, _omenByKey, _idle) = (false, false, false, 2);
+                Click(At(new(3000, 1500)));
                 break;
             case Kind.NewHeart when Game.CanLeave:
                 Game.NewHeart();
@@ -304,6 +319,7 @@ internal static class ClickTest
         var truth = Game.Look();
         if (heart.Slot != Game.Slot) return $"the overlay is at reveal {heart.Slot}, the game at {Game.Slot}";
         if (heart.Taken.Where((t, i) => t.Text is not "" && Name(t.Text) != Game.Taken[i]).Any()) return $"taken: {string.Join(", ", heart.Taken.Select(t => t.Text))} instead of {string.Join(", ", Game.Taken)}";
+        if (Game.Other && Game.Rows is not null) return _overlay.Shown ? "shown for another item" : null;
         var options = _overlay.Shown ? heart.Options : null;
         if (OmenFault() is { } omen) return omen;
         if (_overlay.Shown && !_unseen && OverlayWindow.At!.Button != Places.Button) return "the prices are not where the game is";

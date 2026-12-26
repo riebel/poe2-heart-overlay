@@ -84,7 +84,7 @@ internal sealed partial class OverlayApp : ApplicationContext
     private bool _rereading;
     /// <summary>The key was pressed and its answer is still to come, perhaps from the look for the click before it. A later click on the button takes that back.</summary>
     private bool _keyAsked;
-    /// <summary>Choices confirmed unread before the Well was recognised: they count as soon as it is.</summary>
+    /// <summary>Choices confirmed unread: they count as soon as a look finds a Heart in the Well.</summary>
     private int _unproven;
     /// <summary>Clicks on the button over options that had been read, without a choice known for certain. If the options are gone at the next look, one was taken.</summary>
     private int _over;
@@ -390,7 +390,8 @@ internal sealed partial class OverlayApp : ApplicationContext
             if (!open && Reading && _early >= 0)
             {
                 if (!_earlyConfirm) { _ = ReadOnce(layout, _delayMs, "click", _early, unproven); return; }
-                if (_wellOpen) ConfirmUnread(); else unproven++;
+                // Counted by the look: only that one tells whether it was a Heart.
+                unproven++;
                 over = 0;
             }
             // Without a noticed choice this may still be a reveal, so look once instead of guessing. The same after the Well was left.
@@ -593,7 +594,7 @@ internal sealed partial class OverlayApp : ApplicationContext
             await Clock.Delay(Math.Max(delayMs, 60));
             if (await InFront(request) is not { } now) return;
             layout = now;
-            var (titles, picture, corner) = (Native.Photo(layout.Titles), Native.Photo(layout.Options), Native.Photo(layout.Reroll));
+            var (titles, picture, corner, item) = (Native.Photo(layout.Titles), Native.Photo(layout.Options), Native.Photo(layout.Reroll), Native.Photo(layout.Item));
             _lookAhead = false;
             // Clicks that counted only if this was the Well.
             var asks = ((_earlyConfirm || unproven > 0) && !open) || _over > 0 || OmenDue;
@@ -606,13 +607,14 @@ internal sealed partial class OverlayApp : ApplicationContext
                 if (_place == layout.Place) break;
                 // A window at the edge has moved the Well: the options from where it stands now.
                 layout = new(layout.Client, _place);
-                titles.Dispose(); picture.Dispose(); corner.Dispose();
-                (titles, picture, corner) = (Native.Photo(layout.Titles), Native.Photo(layout.Options), Native.Photo(layout.Reroll));
+                titles.Dispose(); picture.Dispose(); corner.Dispose(); item.Dispose();
+                (titles, picture, corner, item) = (Native.Photo(layout.Titles), Native.Photo(layout.Options), Native.Photo(layout.Reroll), Native.Photo(layout.Item));
                 seenAt = await _reader.WellAsync(titles) ?? seenAt;
             }
             using var first = titles;
             using var second = picture;
             using var third = corner;
+            using var fourth = item;
             if (request != _request) return;
             // Other windows show texts like the options too, such as an item in a trade. Without the name of the Well nothing is shown or counted, not even after the key.
             if (seenAt is null)
@@ -629,10 +631,15 @@ internal sealed partial class OverlayApp : ApplicationContext
             var read = options.Count(o => o.Ok);
             // Options, even if none of them could be read for certain.
             var seen = options.Any(o => o.Likely);
+            // Other items have modifiers to reveal too, some of them the same ones.
+            var likeness = _reader.HeartLikeness(item);
+            var heart = OptionReader.IsHeart(likeness);
             // The empty Well: nothing to show. After a key press the user expects an answer.
             if (!seen)
             {
                 if (asks) open = true;
+                // Confirmed before they were read, on another item. It stays in the Well, so the look still finds it.
+                if (!heart) (unproven, _early, _earlyConfirm) = (0, -1, false);
                 var (well, waiting) = (open, unproven + (_earlyConfirm ? 1 : 0));
                 if (open && waiting + _over > 0)
                 {
@@ -642,14 +649,24 @@ internal sealed partial class OverlayApp : ApplicationContext
                     (_early, _earlyConfirm, _over, open) = (-1, false, 0, false);
                 }
                 // As after a Confirm noticed at once.
-                if (OmenDue && well) { AskOmen(layout); return; }
+                if (OmenDue && well && (heart || trigger == "key")) { AskOmen(layout); return; }
                 if (trigger != "key") { _pricer.Done(); Log(new { type = "read-nothing" }); return; }
+            }
+            // Another item: nothing is shown or counted. The Heart taken out before goes on where it was.
+            if (!heart)
+            {
+                Log(new { type = "no-heart", trigger, seen, likeness = Math.Round(likeness, 2) });
+                _session.Drop();
+                _wellOpen = true;
+                _pricer.Done();
+                if (trigger == "key") _messages.Enqueue(new("No Heart in the Well", 3));
+                return;
             }
             // Nothing else that may lie over the options, such as the chat, is kept.
             if (options.All(o => o.Likely)) Quietly(() => picture.Save(Path.Combine(_folder, "last-read.png")));
             // There only with an active omen, and gone once it was used.
             var reroll = _reader.Rerolls(corner);
-            Log(new { type = "read", trigger, delayMs, reroll, ocrMs = timer.ElapsedMilliseconds, options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }) });
+            Log(new { type = "read", trigger, delayMs, reroll, heart = Math.Round(likeness, 2), ocrMs = timer.ElapsedMilliseconds, options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }) });
             // Nothing recognised: what was read before must not be taken for what is on the screen now.
             if (seen) for (; unproven > 0; unproven--) ConfirmUnread();
             // Others without a reroll: the last ones were confirmed and the next reveal is open.

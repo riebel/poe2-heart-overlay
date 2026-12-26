@@ -74,6 +74,9 @@ internal static class Checks
         Expect(Task.Run(() => HoverChecks.InventoryAsync(reader)).Result, "inventory hover reads the exact roll and rejects corrupted Hearts");
         using (var empty = new Bitmap(1051, 510)) Expect(Task.Run(() => reader.ReadAsync(empty)).Result.All(o => !o.Likely), "nothing to read");
         using (var known = new Bitmap(typeof(OptionReader).Assembly.GetManifestResourceStream("reroll.png")!)) using (var empty = new Bitmap(94, 94)) Expect(reader.Rerolls(known) && !reader.Rerolls(empty), "the reroll button");
+        using (var known = new Bitmap(typeof(OptionReader).Assembly.GetManifestResourceStream("well-heart.png")!)) using (var arrows = new Bitmap(typeof(OptionReader).Assembly.GetManifestResourceStream("reroll.png")!)) using (var empty = new Bitmap(106, 106))
+            Expect(OptionReader.IsHeart(reader.HeartLikeness(known)) && !OptionReader.IsHeart(reader.HeartLikeness(arrows)) && !OptionReader.IsHeart(reader.HeartLikeness(empty)), "the Heart in the Well");
+        Expect(layout.Item.Contains(1257, 732) && middlePlace.Item.Contains(1920, 732) && rightPlace.Item.Contains(2583, 732), "the place for the item");
         foreach (var text in new[] { "Place an item with an Unrevealed Desecrated Modifier into the slot to reveal its options, then select one to be placed on the item.", "This item does not have a Desecrated Modifier." })
             Expect(!catalog.Match(text).Likely, "text of the empty Well");
         Expect(new[] { "THE WELL OF SOULS", "THE WELL OF", "WELL", "SOULS" }.All(OptionReader.Names), "the name of the Well");
@@ -94,13 +97,22 @@ internal static class Checks
             using var corner = new Bitmap(file);
             Expect(reader.Rerolls(corner) == Path.GetFileName(file).StartsWith("button"), $"reroll button: {Path.GetFileName(file)}");
         }
+        // Optional pictures of the place for the item, named heart-… with a Heart and anything else with another item or none.
+        var items = Path.Combine(folder, "item");
+        var likeness = (Directory.Exists(items) ? Directory.GetFiles(items, "*.png") : []).Order().ToDictionary(file => Path.GetFileName(file), file =>
+        {
+            using var item = new Bitmap(file);
+            var alike = reader.HeartLikeness(item);
+            Expect(OptionReader.IsHeart(alike) == Path.GetFileName(file).StartsWith("heart"), $"item in the Well: {Path.GetFileName(file)}, {alike:0.00}");
+            return Math.Round(alike, 2);
+        });
         var files = Directory.GetFiles(folder, "*.png").Order().Select(file =>
         {
             using var picture = new Bitmap(file);
             var options = Task.Run(() => reader.ReadAsync(picture)).Result;
             return new { file = Path.GetFileName(file), options = options.Select(o => new { o.Raw, o.Text, ok = o.Ok, score = Math.Round(o.Score, 2) }).ToArray() };
         }).ToArray();
-        File.WriteAllText(output, JsonSerializer.Serialize(new { ocr = reader.Language, failures, files }, Program.Json));
+        File.WriteAllText(output, JsonSerializer.Serialize(new { ocr = reader.Language, failures, likeness, files }, Program.Json));
         return failures.Count;
     }
 

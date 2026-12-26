@@ -14,6 +14,7 @@ internal sealed class Layout(Rectangle client, int place = 0)
     private static readonly Rectangle OptionsRef = new(730, 971, 1051, 510);
     private static readonly Rectangle ButtonRef = new(1075, 1470, 366, 106);
     private static readonly Rectangle RerollRef = new(1692, 1478, 94, 94);
+    private static readonly Rectangle ItemRef = new(1204, 679, 106, 106);
     private static readonly Rectangle TitleRef = new(1080, 410, 355, 68);
     private static readonly Rectangle CloseRef = new(1465, 414, 60, 60);
     /// <summary>The whole window with its frame, and how far from the right edge the game world is surely visible (the inventory starts further right).</summary>
@@ -34,6 +35,8 @@ internal sealed class Layout(Rectangle client, int place = 0)
     public Rectangle Button => ToScreen(ButtonRef);
     /// <summary>Around the button with the two arrows, there only with an active Omen of Abyssal Echoes.</summary>
     public Rectangle Reroll => ToScreen(RerollRef);
+    /// <summary>The middle of the place for the item: where a Heart lies.</summary>
+    public Rectangle Item => ToScreen(ItemRef);
     /// <summary>The words "The Well of Souls", there as long as the window is open.</summary>
     public Rectangle Title => ToScreen(TitleRef);
     /// <summary>The strip with all places where the title can stand.</summary>

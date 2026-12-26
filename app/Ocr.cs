@@ -52,27 +52,33 @@ internal sealed class OptionReader(ModCatalog catalog)
 
     /// <summary>Whether a picture of the place for the omen's reroll button shows it: its two arrows, compared in shades alone.
     /// Measured on 41 pictures of the Well: 0.93 or more with the button, also at 720p, darker or a little beside its place, and less than 0.4 without.</summary>
-    public bool Rerolls(Bitmap place)
+    public bool Rerolls(Bitmap place) => Likeness(place, Arrows) >= 0.65;
+    /// <summary>Whether a picture of the place for the item shows a Heart of the Well, and how much it looks like one: its icon is always the same, whatever it carries.</summary>
+    public static bool IsHeart(double likeness) => likeness >= 0.8;
+    public double HeartLikeness(Bitmap item) => Likeness(item, Heart);
+
+    /// <summary>1: the same picture, also a little beside its place. 0: nothing in common, or an empty place.</summary>
+    private static double Likeness(Bitmap place, double[,] wantedShades)
     {
-        const int Beside = 3, Inner = Cells - 2 * RerollEdge;
-        var shades = Shades(place);
+        const int Beside = 3, Inner = Cells - 2 * Edge;
+        var (shades, best) = (Shades(place), 0.0);
         for (var dy = -Beside; dy <= Beside; dy++)
             for (var dx = -Beside; dx <= Beside; dx++)
             {
-                double Sum(Func<double, double, double> of) { var sum = 0.0; for (var y = RerollEdge; y < RerollEdge + Inner; y++) for (var x = RerollEdge; x < RerollEdge + Inner; x++) sum += of(shades[y + dy, x + dx], Arrows[y, x]); return sum; }
+                double Sum(Func<double, double, double> of) { var sum = 0.0; for (var y = Edge; y < Edge + Inner; y++) for (var x = Edge; x < Edge + Inner; x++) sum += of(shades[y + dy, x + dx], wantedShades[y, x]); return sum; }
                 var (seen, known) = (Sum((s, _) => s) / (Inner * Inner), Sum((_, a) => a) / (Inner * Inner));
                 var (spread, wanted) = (Sum((s, _) => (s - seen) * (s - seen)), Sum((_, a) => (a - known) * (a - known)));
                 // Next to no difference in it is an empty place, whatever pattern the rest forms.
                 if (spread < 36 * Inner * Inner) continue;
-                if (Sum((s, a) => (s - seen) * (a - known)) / Math.Sqrt(spread * wanted) >= 0.65) return true;
+                best = Math.Max(best, Sum((s, a) => (s - seen) * (a - known)) / Math.Sqrt(spread * wanted));
             }
-        return false;
+        return best;
     }
-    private const int Cells = 24, RerollEdge = 4;
-    private static readonly double[,] Arrows = KnownArrows();
-    private static double[,] KnownArrows()
+    private const int Cells = 24, Edge = 4;
+    private static readonly double[,] Arrows = Known("reroll.png"), Heart = Known("well-heart.png");
+    private static double[,] Known(string name)
     {
-        using var stream = typeof(OptionReader).Assembly.GetManifestResourceStream("reroll.png")!;
+        using var stream = typeof(OptionReader).Assembly.GetManifestResourceStream(name)!;
         using var picture = new Bitmap(stream);
         return Shades(picture);
     }

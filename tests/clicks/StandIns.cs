@@ -45,7 +45,7 @@ internal static class Native
     public static Bitmap Photo(Rectangle area)
     {
         var (look, here) = (Game.Look(), new Layout(Game.Client, Game.Place));
-        return new(1, 1) { Tag = area == here.Options || area == here.Titles || area == here.Reroll ? look : look with { Rows = [null, null, null], Reroll = false } };
+        return new(1, 1) { Tag = area == here.Options || area == here.Titles || area == here.Reroll || area == here.Item ? look : look with { Rows = [null, null, null], Reroll = false, Heart = false } };
     }
 }
 
@@ -68,6 +68,8 @@ internal sealed class OptionReader
         await Clock.Delay(Game.OcrMs);
         return [.. seen.Rows.Select((text, i) => text is null ? new ModMatch("", null, "", [], 0) : (Game.Unread >> i & 1) != 0 ? new(text + "?", null, text + "?", [], 0.7) : Certain(text, (Game.Misread >> i & 1) != 0 ? 2 : 52))];
     }
+    public static bool IsHeart(double likeness) => likeness > 0.5;
+    public double HeartLikeness(Bitmap item) => ((Game.Picture)item.Tag!).Heart ? 1 : 0;
     public bool Rerolls(Bitmap place) => ((Game.Picture)place.Tag!).Reroll;
     private static ModMatch Certain(string name, int roll) => new($"{name} {roll}%", name, $"{name} {roll}%", [roll], 1);
     public async Task<double?> WellAsync(Bitmap titles) { var seen = (Game.Picture)titles.Tag!; await Clock.Delay(30); return seen.Well ? Layout.Middle(seen.Place) : null; }

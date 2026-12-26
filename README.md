@@ -16,7 +16,7 @@
    - **Setup** (`...-setup.exe`): installs the overlay and can put an icon on your desktop. Best for most people.
    - **Portable** (`...-portable.zip`): unpack it anywhere and start `HeartOverlay.exe`. Nothing gets installed.
 2. **Start** Heart Overlay. You will find its icon next to the Windows clock, and a short line in the game tells you that it is running.
-3. **Play.** Put a Heart into the Well and click Reveal. The rest happens by itself.
+3. **Play.** Put a Heart into the Well and click Reveal. The rest happens by itself. With any other item in the Well the overlay stays quiet.
 
 > Windows may say it doesn't know this program, because it isn't signed. Click **More info**, then **Run anyway**.
 
