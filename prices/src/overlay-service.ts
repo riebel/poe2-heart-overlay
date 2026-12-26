@@ -930,7 +930,7 @@ function advice(listing: Extract<Listing, { reforge: false }>, divine: number, s
 }
 
 /** Why the option won, on its chip. */
-const REASONS: Record<Choice['reason'], string> = { '': '', fit: 'best fit', chance: 'best chance', hope: 'best fit', price: 'best price', tier: 'best demand', meta: 'most played', none: 'all equal' };
+const REASONS: Record<Choice['reason'], string> = { '': '', fit: 'best fit', chance: 'best chance', hope: 'best fit', price: 'best price', tier: 'best demand', meta: 'most played', none: 'close call' };
 /**
  * What divides the bars of all three options: two neighbours of GOALS. When one of the options is worth the lower one already, the limit moves just above the dearest of them:
  * everything below it is no gain over that. "1 div, 82% good" hid that half of these Hearts stay at 1 div (26 Dec 2026).

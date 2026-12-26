@@ -102,7 +102,7 @@ const HOPE = 2;
 /** The option to take: value first. Before reveal 4 only the same number on the screen counts as equal, or the frame would contradict it,
  * except that a bad fit loses to an option that is no bad fit, nearly as high and has no lower chance;
  * final prices are equal when they are near each other. Then what fits the taken modifiers, then the higher chance on the screen, then a clearly higher price of the modifier itself, then how widely it is used,
- * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. A small price difference still decides, but reads "all equal":
+ * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. A small price difference still decides, but reads "close call" (not "all equal": a bad fit may be out already):
  * "best price" for 19 against 16 chaos looked like a dearer Heart (26 Dec 2026). */
 export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidate[], taken: PoolMod[], slot: number, meta: Meta | null): Choice {
   const rows = options.map((o, index) => ({ ...o, index, fit: fit(o.mod, taken).score })), top = rows.reduce((a, b) => b.chaos > a.chaos ? b : a);
