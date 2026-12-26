@@ -762,6 +762,12 @@ test('modifiers fit or clash by build and theme', () => {
   assert.deepEqual(chances(['Thorns Crit', 'Attack Speed (Rare)'], [42, 31]), { index: 0, reason: 'chance' });
   assert.deepEqual(chances(['Thorns Crit', 'Attack Speed (Rare)'], [31, 31]), { index: 1, reason: 'tier' });
   assert.deepEqual(chances(['Flask Duration', 'Spell Crit'], [42, 31], ['Crit Damage']), { index: 1, reason: 'fit' });
+  // "best chance" promises the best of all three. Heart of 26 Dec 2026: 32% against 31%, and 32% on an option that only its average had ruled out.
+  const claim = (percents: number[], shown = ['1 div', '1.1 div', '1.1 div']) => choose(close, ['Mana on Charm', 'Thorns Armour', 'Life on Poison Kill'].map((n, i) => ({ mod: by(n), chaos: [26, 27, 28][i]!, shown: shown[i]!, chance: percents[i]! })), [], 1, null);
+  assert.deepEqual(claim([32, 32, 31]), { index: 1, reason: 'none' });
+  assert.deepEqual(claim([48, 40, 31]), { index: 1, reason: 'none' });
+  assert.deepEqual(claim([20, 33, 31]), { index: 1, reason: 'none' });
+  assert.deepEqual(claim([30, 33, 30]), { index: 1, reason: 'chance' });
   // The higher number on the screen always gets the frame, even when it is close, unless the modifier clashes. Extra Chaos 4.9 and Extra Cold 4.4 divine, 25 Dec 2026.
   assert.deepEqual(pick(['Extra Chaos', 'Extra Cold', 'Culling'], [122, 110, 20], [], 1), { index: 0, reason: '' });
   assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [21, 20, 10], ['Crit Damage']), { index: 1, reason: 'fit' });

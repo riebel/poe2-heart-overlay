@@ -94,6 +94,8 @@ function ownPrice(table: Pick<PairTable, 'get' | 'pool'>, mod: PoolMod): number 
 const NEAR = 0.9;
 /** Almost every pair costs about a divine, so small differences are noise: only below this share does the price beat how widely a modifier is used. */
 const CLEARLY_CHEAPER = 0.6;
+/** "best chance" is read as the best of all three options: so many percentage points ahead of each of them, or it reads "close call". */
+const CLEARLY_LIKELIER = 3;
 export type Choice = { index: number; reason: '' | 'fit' | 'chance' | 'hope' | 'price' | 'tier' | 'meta' | 'none'; hope?: PoolMod };
 /** shown: the value as the player reads it. chance: the percentage beside it, before reveal 4. */
 export type Candidate = { mod: PoolMod; chaos: number; shown: string; chance?: number };
@@ -103,7 +105,8 @@ const HOPE = 2;
  * except that a bad fit loses to an option that is no bad fit, nearly as high and has no lower chance;
  * final prices are equal when they are near each other. Then what fits the taken modifiers, then the higher chance on the screen, then a clearly higher price of the modifier itself, then how widely it is used,
  * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. A small price difference still decides, but reads "close call" (not "all equal": a bad fit may be out already):
- * "best price" for 19 against 16 chaos looked like a dearer Heart (26 Dec 2026). */
+ * "best price" for 19 against 16 chaos looked like a dearer Heart (26 Dec 2026). So does a small lead in the chance, also over an option that is out by its average:
+ * "best chance" stood on 32.1% next to 32.2% (26 Dec 2026). */
 export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidate[], taken: PoolMod[], slot: number, meta: Meta | null): Choice {
   const rows = options.map((o, index) => ({ ...o, index, fit: fit(o.mod, taken).score })), top = rows.reduce((a, b) => b.chaos > a.chaos ? b : a);
   let left = rows.filter(r => slot < 4 ? r.shown === top.shown : r.chaos >= top.chaos * NEAR);
@@ -121,7 +124,10 @@ export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidat
   for (const [reason, score, near] of stages) {
     const scores = left.map(score), best = Math.max(...scores);
     left = left.filter((_, i) => scores[i]! >= (best > 0 ? best * near : best));
-    if (left.length === 1) return { index: left[0]!.index, reason, ...(reason === 'hope' ? { hope: hope! } : {}) };
+    if (left.length !== 1) continue;
+    const { index, chance = 0 } = left[0]!;
+    if (reason === 'chance' && rows.some(r => r.index !== index && chance - (r.chance ?? 0) < CLEARLY_LIKELIER)) return { index, reason: 'none' };
+    return { index, reason, ...(reason === 'hope' ? { hope: hope! } : {}) };
   }
   return { index: left.reduce((a, b) => b.chaos > a.chaos ? b : a).index, reason: 'none' };
 }
