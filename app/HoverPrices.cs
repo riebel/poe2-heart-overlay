@@ -9,7 +9,7 @@ internal sealed class SavedPrices
     private readonly Dictionary<string, (string[] Mods, HeartHistory.Heart Heart)> _items = [];
     // Preserve number boundaries. Otherwise 9% could match the end of 59%, or 1.5 become 15.
     internal static string Clean(string text) => Regex.Replace(
-        Regex.Replace(text.ToUpperInvariant().Replace(',', '.'), @"(?<=\d)0/0", "%"),
+        Regex.Replace(text.ToUpperInvariant().Replace(',', '.'), @"(?<=\d)0/[06]", "%"),
         @"[^\p{L}\d.]", "");
     internal static bool Title(string text) => Clean(text) is "HEARTOFTHEWELL" or "HEARTOFTHEWELLDIAMOND";
     internal static bool Excluded(string clean) => clean.Contains("CORRUPTED") || clean.Contains("UNREVEALED");
@@ -74,11 +74,12 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
     public void Changed() { _cache = null; Invalidate(); }
     public void Dispose() { Invalidate(); _disposed = true; _badge.Dispose(); }
 
-    // At the last inventory column a tooltip can extend over 60% of the screen
-    // height towards the centre. Leave room both above and below the cursor.
+    // A long modifier makes the tooltip wider: from the last inventory column the one for
+    // charms starts 76% of the screen height away, and there are longer ones. A crop that
+    // cuts off its roll finds nothing. Leave room both above and below the cursor.
     internal static Rectangle Capture(Rectangle client, Point point)
     {
-        int inward = (int)(client.Height * .70), outward = (int)(client.Height * .41), half = client.Height / 2;
+        int inward = client.Height, outward = (int)(client.Height * .50), half = client.Height / 2;
         int left = point.X < client.Left + client.Width / 2 ? outward : inward;
         return Rectangle.Intersect(client, new(point.X - left, point.Y - half, inward + outward, half * 2));
     }
@@ -139,6 +140,14 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
             var area = Capture(client, point);
             if (area.Width < 120 || area.Height < 100) return;
             using var crop = Native.Photo(area);
+            // The label itself is in the picture. Windows could read it as part of the title's line.
+            if (_badge.Visible)
+            {
+                using var g = Graphics.FromImage(crop);
+                var label = _badge.Bounds;
+                label.Offset(-area.X, -area.Y);
+                g.FillRectangle(Brushes.Black, label);
+            }
             double scale = Scale(client.Height, _attempt % 2);
             using var image = scale == 1 ? null : new Bitmap(crop, (int)(crop.Width * scale), (int)(crop.Height * scale));
             var hit = await reader.TooltipAsync(image ?? crop, _cache);

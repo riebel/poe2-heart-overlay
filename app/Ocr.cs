@@ -108,6 +108,9 @@ internal sealed class OptionReader(ModCatalog catalog)
         return await _engine.RecognizeAsync(bitmap);
     }
 
+    /// <summary>How far the longest modifier may reach to each side of the title's middle, in heights of the title.</summary>
+    private const int TooltipReach = 36;
+
     internal async Task<(Point Title, HeartHistory.Heart Heart)?> TooltipAsync(Bitmap image, SavedPrices prices)
     {
         var lines = (await RecognizeAsync(image)).Lines;
@@ -119,13 +122,13 @@ internal sealed class OptionReader(ModCatalog catalog)
         var h = words.Max(w => w.BoundingRect.Height);
         var body = lines.Where(l => l.Words[0].BoundingRect.Top > y + h * .5 && l.Words[0].BoundingRect.Top < y + 32 * h)
             .OrderBy(l => l.Words[0].BoundingRect.Top)
-            .Select(l => string.Join(" ", l.Words.Where(w => Math.Abs(w.BoundingRect.Left + w.BoundingRect.Width / 2 - x) <= 30 * h).Select(w => w.Text)))
+            .Select(l => string.Join(" ", l.Words.Where(w => Math.Abs(w.BoundingRect.Left + w.BoundingRect.Width / 2 - x) <= TooltipReach * h).Select(w => w.Text)))
             .Where(s => s.Length > 0).ToArray();
         // The colour pass hides the red status line. Check it on the original first.
         if (body.Any(line => SavedPrices.Excluded(SavedPrices.Clean(line)))) return null;
 
         var area = Rectangle.Intersect(new(Point.Empty, image.Size), Rectangle.FromLTRB(
-            (int)(x - 30 * h), (int)(y + h), (int)(x + 30 * h), (int)(y + 32 * h)));
+            (int)(x - TooltipReach * h), (int)(y + h), (int)(x + TooltipReach * h), (int)(y + 32 * h)));
         if (area.Width <= 0 || area.Height <= 0) return null;
         var mods = await ReadModifiersAsync(image, area);
         // Other text colours can leave only short fragments of antialiased edges.

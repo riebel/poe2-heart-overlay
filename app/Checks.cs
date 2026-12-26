@@ -14,7 +14,8 @@ internal static class Checks
         ModMatch minions = catalog.Match("MIN10Ns HAVE 3% INCREASED ATTACK AND CAST SPEED"), mana = catalog.Match("Recover 1% of maximum Mana on Kill");
         Expect(minions.Ok && minions.Values is [3], "Minions roll");
         Expect(mana.Ok, "Mana on Kill");
-        Expect(catalog.Match("90/0 INCREASED CRITICAL DAMAGE BONUS").Values is [9] && catalog.Match("100/0 INCREASED CRITICAL DAMAGE BONUS").Values is [10], "split percent sign");
+        Expect(catalog.Match("90/0 INCREASED CRITICAL DAMAGE BONUS").Values is [9] && catalog.Match("100/0 INCREASED CRITICAL DAMAGE BONUS").Values is [10]
+            && catalog.Match("90/6 INCREASED CRITICAL DAMAGE BONUS").Values is [9], "split percent sign");
         Expect(catalog.Match("10% reduced Slowing Potency of Debuffs on You").Text.StartsWith("10% reduced"), "reduced direction");
         Expect(!catalog.Match("% increased Skill Speed").Ok, "missing roll must not match");
         Expect(!catalog.Match("Place an item with an Unrevealed Desecrated Modifier").Ok, "help text must not match");

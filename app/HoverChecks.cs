@@ -19,6 +19,10 @@ internal static class HoverChecks
         var game = new Rectangle(0, 0, 3840, 2160);
         return HoverPrices.Capture(game, new(3713, 1596)).Contains(new Rectangle(2473, 913, 1351, 644))
             && HoverPrices.Capture(game, new(127, 1596)).Contains(new Rectangle(16, 913, 1351, 644))
+            // Room for the longest modifier, about 1820 pixels wide.
+            && HoverPrices.Capture(game, new(3713, 1596)).Contains(new Rectangle(1830, 913, 1820, 644))
+            && HoverPrices.Capture(game, new(127, 1596)).Contains(new Rectangle(190, 913, 1820, 644))
+            && HoverPrices.Capture(game, new(2555, 1596)).Contains(new Rectangle(1645, 913, 1820, 644))
             && HoverPrices.Scale(2160, 0) == 1 && AtWell();
     }
 
@@ -53,7 +57,7 @@ internal static class HoverChecks
         if (saved.Advice != newer.Advice || !saved.Mods.SequenceEqual(mods) || saved.Estimate != newer.Estimate) return false;
         var book = new SavedPrices([h, newer]);
         string text = string.Join("\n", mods.Reverse());
-        return book.Find("Limited to: 1\n" + text) == newer && book.Find(text.Replace("Skill Speed", "Skill\nSpeed")) == newer &&
+        return book.Find("Limited to: 1\n" + text) == newer && book.Find(text.Replace("Skill Speed", "Skill\nSpeed")) == newer && book.Find(text.Replace("9%", "90/6")) == newer &&
             book.Find(text.Replace("Skill Speed", "Skill Speed while moving")) is null && book.Find(text) == newer && book.Find(text.Replace("9%", "19%")) is null &&
             book.Find(text.Replace("8%", "18%")) is null && book.Find(text.Replace("3%", "2%")) is null && book.Find(text + "\nCorrupted") is null &&
             book.Find(string.Join("\n", mods.Skip(1))) is null && SavedPrices.Price(h) == "10c  ·  check price" &&

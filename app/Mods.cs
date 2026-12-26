@@ -26,8 +26,8 @@ internal sealed partial class ModCatalog
     [GeneratedRegex(@"\[(?:[^\][|]*\|)?([^\][|]*)\]")] private static partial Regex Markup();
     [GeneratedRegex(@"\s*\((?:Local|Jewel)\)$")] private static partial Regex Suffix();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
-    // OCR reads the percent sign of the game font as "0/0" at times: "9%" becomes "90/0". No modifier contains a slash.
-    [GeneratedRegex(@"[0Oo]/[0Oo]")] private static partial Regex SplitPercent();
+    // OCR reads the percent sign of the game font as "0/0" or "0/6" at times: "9%" becomes "90/0". No modifier contains a slash.
+    [GeneratedRegex(@"[0Oo]/[0Oo6]")] private static partial Regex SplitPercent();
 
     public ModCatalog(string path)
     {
