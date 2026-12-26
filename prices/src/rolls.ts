@@ -77,15 +77,25 @@ export function narrow(from: StatFilter[], to: StatFilter[], offers: number, row
   }));
 }
 
-/** Only an exact set may transfer from a differently filtered search. Collapse duplicate sellers
- * across pages and searches. Anonymous server samples can veto a reforge, never set a live price. */
-export function fourOffers(heart: Rolled[], pages: Iterable<SeenOffer[]>): Rival[] {
-  if (heart.length !== 4 || new Set(heart.map(o => o.mod.statId)).size !== 4) return [];
+export function validHeart(heart: Rolled[]) {
+  return heart.length === 4 && new Set(heart.map(o => o.mod.statId)).size === 4 && heart.every(({ mod, value }) =>
+    value != null && (!mod.range || (Math.abs(value) >= mod.range[0] && Math.abs(value) <= mod.range[1])));
+}
+
+/** Match all four stats, either at least our rolls or within the same bounds as a live
+ * search. Deduplicate after filtering so a seller's weaker item cannot hide their better one. */
+export function fourOffers(heart: Rolled[], pages: Iterable<SeenOffer[]>, filters?: StatFilter[]): Rival[] {
+  if (!validHeart(heart)) return [];
   const sellers = new Map<string, Rival>();
   for (const page of pages) for (const { seller, chaos, rolls } of page) {
     if (!seller || !complete(heart, rolls)) continue;
     const values = heart.map(o => rolls.get(o.mod.statId)!);
-    if (!values.every((v, i) => heart[i]!.value! < 0 ? v <= heart[i]!.value! : v >= heart[i]!.value!)) continue;
+    if (!values.every((v, i) => {
+      const { value, mod } = heart[i]!, bound = filters?.[i];
+      if (Math.sign(v) !== Math.sign(value!)) return false;
+      return bound ? bound.id === mod.statId && v >= (bound.min ?? -Infinity) && v <= (bound.max ?? Infinity)
+        : value! < 0 ? v <= value! : v >= value!;
+    })) continue;
     if ((sellers.get(seller)?.chaos ?? Infinity) > chaos) sellers.set(seller, { seller, chaos, rolls: values });
   }
   return [...sellers.values()].sort((a, b) => a.chaos - b.chaos);

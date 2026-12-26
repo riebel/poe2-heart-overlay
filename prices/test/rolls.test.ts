@@ -134,3 +134,69 @@ test('exact four-mod competition increases the final ask without spending any ad
   assert.match(full.tag?.note ?? '', /^List for 12 div/);
   assert.notEqual(partial.tag?.source, 'all four mods');
 });
+
+// 26 Dec 2026: the leading triple was worth 10 div. The two Hearts with Rage
+// as well had either 2% attack speed or 13% charm, so neither beat every roll.
+const fire = 'Gain 9% of Damage as Extra Fire Damage', rage = 'Gain 1 Rage on Melee Hit';
+const speed = '3% increased Attack Speed', charm = '15% chance when a Charm is used to use another Charm without consuming Charges';
+const taken = [fire, rage, speed].map((text, i) => ({ slot: i + 1, text }));
+const options = ['Gain Physical Thorns damage equal to 4.18% of Item Armour on Equipped Body Armour', charm,
+  '23% increased Damage while your Companion is in your Presence'];
+const lowerSpeed = [fire.replace('9%', '13%'), rage, speed.replace('3%', '2%'), charm];
+const lowerCharm = [charm.replace('15%', '13%'), speed, fire, rage];
+
+async function checkCharm(offers: ReturnType<typeof listing>[], left = 20, omen = false) {
+  const t = table(), sent: OverlayMessage[] = [], searches: { id: string; min?: number }[][] = [];
+  (t as any).save = async () => {};
+  await t.set(by('Extra Fire'), by('Free Charm'), { chaos: 175, offers: 203, at: now });
+  await t.store([by('Extra Fire'), by('Free Charm'), by('Attack Speed')], { chaos: 250, offers: 29, at: now });
+  if (omen) await t.set(by('Extra Fire'), by('Extra Lightning'), { chaos: 4000, offers: 500, at: now });
+  const site = {
+    status: async () => ({ requestsLeft: { search: left, fetch: 40 } }),
+    search: async (_league: string, stats: { id: string }[], _signal: unknown, _enough: unknown, minimum: number) => {
+      searches.push(stats);
+      if (stats.length === 4) return { totalMatches: offers.length, listings: offers.length >= minimum ? offers : [] };
+      if (stats.length === 3) return { totalMatches: 16, listings: [] };
+      return { totalMatches: 111, listings: Array.from({ length: 10 }, (_, i) => listing(8, 'pair' + i, [fire, charm])) };
+    },
+  };
+  const service = new OverlayService(site as never, async () => rates, t, 'season', entries, m => sent.push(m), () => now);
+  if (omen) await service.handle({ type: 'omen', id: 0, taken });
+  for (const id of [1, 2]) await service.handle({ type: 'options', slot: 4, id, taken, options, reroll: omen });
+  const answer = sent.at(-1)!;
+  assert.equal(answer.type, 'prices');
+  return { answer, tag: answer.tags[1]!, checks: searches.filter(s => s.length === 4) };
+}
+
+test('a thin four-mod market protects the Charm Heart and a reread uses the cached answer', async () => {
+  const { answer, tag, checks } = await checkCharm([listing(65, 'b', lowerCharm), listing(35, 'a', lowerSpeed)]);
+  assert.deepEqual(checks, [[fire, rage, speed, charm].map(text => resolveMod(text, entries).filter)]);
+  assert.equal(answer.header, 'Reveal 4/4 · 4-mod offers 35–65 div');
+  assert.deepEqual([tag.title, tag.detail], ['10 div', 'price 1 min old']);
+  assert.deepEqual([tag.best, tag.keep, tag.note, answer.reroll], [true, true, 'Keep · 4 mods from 35 div', undefined]);
+  assert.equal((await checkCharm([], 20, true)).answer.reroll, true);
+  const saved = await checkCharm([listing(65, 'b', lowerCharm), listing(35, 'a', lowerSpeed)], 20, true);
+  assert.equal(saved.answer.reroll, undefined);
+  assert.equal(saved.tag.keep, true);
+});
+
+test('independent similar rolls raise the listing only with enough price agreement', async () => {
+  const { tag } = await checkCharm([listing(23, 'b', lowerCharm), listing(20, 'a', lowerSpeed)]);
+  assert.deepEqual([tag.title, tag.source, tag.note], ['20 div', 'all four mods', 'List for 20 div']);
+  const high = await checkCharm([listing(35, 'a', lowerSpeed), listing(37, 'b', lowerCharm)]);
+  assert.equal(high.tag.keep, true);
+  const supported = await checkCharm([listing(35, 'a', lowerSpeed), listing(37, 'b', lowerCharm), listing(38, 'c', lowerCharm)]);
+  assert.equal(supported.tag.title, '35 div');
+});
+
+test('missing, duplicate, poorly rolled or unaffordable comparisons leave the 10 div fallback intact', async () => {
+  const a = listing(35, 'a', lowerSpeed);
+  for (const b of [listing(65, 'a', lowerCharm), listing(65, 'b', lowerCharm.slice(1)),
+    listing(65, 'b', [fire, speed, rage, charm.replace('15%', '12%')]), listing(65, 'b', [...lowerCharm, rage])]) {
+    const { tag } = await checkCharm([a, b]);
+    assert.equal(tag.note, 'List for 10 div');
+  }
+  const limited = await checkCharm([a, listing(65, 'b', lowerCharm)], 5);
+  assert.equal(limited.checks.length, 0);
+  assert.equal(limited.tag.title, '10 div');
+});

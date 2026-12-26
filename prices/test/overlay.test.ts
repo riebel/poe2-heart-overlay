@@ -1760,6 +1760,22 @@ test('a cheap pair with dearer equal rolls prevents a Reforge by the table price
   const tag = last(sent).tags[1]!;
   assert.deepEqual([tag.title, tag.detail, tag.note], ['1 div', 'price 3 h old', 'Keep · equal from 3 div']);
 });
+test('a cheap live price in front does not hide dearer equal rolls of another search', async () => {
+  const run = async (dear: number[]) => {
+    const { service, table, sent, clock, fill, done } = await setup((shorts, stats) => stats.length === 3 && ['Extra Cold', 'Stun Threshold', 'Rage on Hit'].every(s => shorts.includes(s))
+      ? { total: 15, divine: 1, asks: dear, mods: ['Gain 9% of Damage as Extra Cold Damage', 'Gain 1 Rage on Melee Hit', '8% increased Stun Threshold'] } : { total: stats.length === 2 ? 100 : 4, divine: 0.9 });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now - 28 * HOUR, offers: 1000, chaos: 12 });
+    await fill('Extra Cold', 'Extra Chaos', 11);
+    for (const [mod, divine] of [['Rage on Hit', 0.78], ['Stun Threshold', 0.8], ['Lucky Lightning', 0.58]] as const) await table.set(by('Extra Cold'), by(mod), { at: clock.now, offers: 400, chaos: divine * 25 });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['25% chance for Lightning Damage with Hits to be Lucky', '8% increased Stun Threshold', 'Gain 1 Rage on Melee Hit'].map((text, i) => ({ slot: i + 1, text })),
+      options: ['11% increased Mana Cost Efficiency', 'Gain 9% of Damage as Extra Cold Damage', 'Recover 5% of maximum Mana when a Charm is used'] });
+    await done();
+    const tag = last(sent).tags[1]!;
+    return [tag.title, tag.detail, tag.note];
+  };
+  assert.deepEqual(await run([1.5, 2, 2.5]), ['23c', '100 offers', 'Keep · equal from 1.5 div']);
+  assert.deepEqual(await run([0.9, 2, 2.5]), ['23c', '100 offers', 'Reforge']);
+});
 test('Keep names the cheapest offer with equal rolls when two sellers do not agree on a price', async () => {
   // Heart of 26 Dec 2026, 13:49: 1 div by the market, equal ones from 3 and 5 div.
   const { service, sent, clock, table, fill, done } = await setup(() => ({ total: 4, divine: 1 }));

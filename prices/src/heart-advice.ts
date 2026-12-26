@@ -180,8 +180,12 @@ const MOST_FOR_ROLLS = 3;
  * at least as good, the cheaper of them says what these rolls fetch: 59 % Energy Shield, 13 % Lightning, 1 % Mana on Kill was 5 divine by the market, 14 and 17 by rolls (26 Dec 2026).
  */
 export function priceForRolls(market: number, own: (number | null)[], offers: Rival[], premium = false): number {
-  // Offers without a seller's name cannot be told apart.
-  const asGood = asGoodAs(own, offers).filter(o => o.seller), first = asGood[0], second = asGood.find(o => o.seller !== first?.seller);
+  return agreedPrice(market, asGoodAs(own, offers), premium);
+}
+
+/** Comparable offers, cheapest first. Offers without a seller's name cannot be told apart. */
+export function agreedPrice(market: number, sorted: Rival[], premium: boolean): number {
+  const asGood = sorted.filter(o => o.seller), first = asGood[0], second = asGood.find(o => o.seller !== first?.seller);
   if (!first || !second || first.chaos <= market || second.chaos > first.chaos * AGREE) return market;
   if (first.chaos <= market * MOST_FOR_ROLLS) return first.chaos;
   // Above 3x, require a high roll or full Heart and a third independent ask in the same band.
