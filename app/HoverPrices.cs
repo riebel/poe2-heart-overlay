@@ -6,14 +6,14 @@ namespace HeartOverlay;
 /// <summary>Local history only. An old reforge decision is never an instruction to destroy an item.</summary>
 internal sealed class SavedPrices
 {
-    private readonly Dictionary<string, (string[] Mods, SalesJournal.Heart Heart)> _items = [];
+    private readonly Dictionary<string, (string[] Mods, HeartHistory.Heart Heart)> _items = [];
     // Preserve number boundaries. Otherwise 9% could match the end of 59%, or 1.5 become 15.
     internal static string Clean(string text) => Regex.Replace(
         Regex.Replace(text.ToUpperInvariant().Replace(',', '.'), @"(?<=\d)0/0", "%"),
         @"[^\p{L}\d.]", "");
     internal static bool Title(string text) => Clean(text) is "HEARTOFTHEWELL" or "HEARTOFTHEWELLDIAMOND";
 
-    public SavedPrices(IEnumerable<SalesJournal.Heart> history)
+    public SavedPrices(IEnumerable<HeartHistory.Heart> history)
     {
         foreach (var h in history)
         {
@@ -23,7 +23,7 @@ internal sealed class SavedPrices
         }
     }
 
-    public SalesJournal.Heart? Find(string body)
+    public HeartHistory.Heart? Find(string body)
     {
         var lines = body.Split('\n').Select(Clean).Where(l => l.Length > 0).ToArray();
         if (lines.Any(l => l.Contains("CORRUPTED") || l.Contains("UNREVEALED"))) return null;
@@ -35,7 +35,7 @@ internal sealed class SavedPrices
             string joined = "";
             for (var j = i; j < Math.Min(lines.Length, i + 3); j++) candidates.Add(joined += lines[j]);
         }
-        SalesJournal.Heart? found = null;
+        HeartHistory.Heart? found = null;
         foreach (var (mods, heart) in _items.Values)
         {
             if (!mods.All(candidates.Contains)) continue;
@@ -45,11 +45,12 @@ internal sealed class SavedPrices
         return found;
     }
 
-    public static string Price(SalesJournal.Heart heart)
+    public static string Price(HeartHistory.Heart heart)
     {
         var advice = heart.Advice;
         if (advice.StartsWith("List ", StringComparison.Ordinal)) return advice.Split('·')[0].Trim();
-        return Regex.IsMatch(heart.Estimate, @"^\d+(\.\d+)?\+?\s*(div|c)\+?$") ? $"{heart.Estimate}  ·  check price" : "Check price";
+        var hint = advice.StartsWith("Keep · ", StringComparison.Ordinal) ? advice : "check price";
+        return Regex.IsMatch(heart.Estimate, @"^\d+(\.\d+)?\+?\s*(div|c)\+?$") ? $"{heart.Estimate}  ·  {hint}" : "Check price";
     }
 }
 
@@ -117,7 +118,7 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
             if (_cache is null)
             {
                 using var input = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-                _cache = new(SalesJournal.ReadHearts(input));
+                _cache = new(HeartHistory.ReadHearts(input));
             }
             var area = Capture(client, point);
             if (area.Width < 120 || area.Height < 100) return;
@@ -140,7 +141,7 @@ internal sealed class HoverPrices(OptionReader reader, string log) : IDisposable
         finally { _reading = false; if (generation == _generation) _next = Environment.TickCount64 + (_badge.Visible ? 950 : 400); }
     }
 
-    private void Show(Rectangle client, Point title, SalesJournal.Heart heart)
+    private void Show(Rectangle client, Point title, HeartHistory.Heart heart)
     {
         float size = Math.Clamp(client.Height / 65f, 14f, 32f);
         using var font = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);

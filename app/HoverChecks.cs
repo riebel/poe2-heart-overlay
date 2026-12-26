@@ -25,11 +25,11 @@ internal static class HoverChecks
     internal static bool Match()
     {
         string[] mods = ["8% increased Skill Speed", "Gain 1 Rage on Melee Hit", "3% increased Cast Speed", "Gain 9% of Damage as Extra Fire Damage"];
-        var h = new SalesJournal.Heart("2026-01-02T03:04:05", mods, "Reforge", "10c");
+        var h = new HeartHistory.Heart("2026-01-02T03:04:05", mods, "Reforge", "10c");
         var newer = h with { At = "2026-01-02T04:05:06", Advice = "List for 5 div · quick 4 div" };
         using var sample = new StringReader(JsonSerializer.Serialize(new { at = newer.At,
             entry = new { type = "confirm", slot = 4, mods, estimate = newer.Estimate, advice = newer.Advice } }));
-        var saved = SalesJournal.ReadHearts(sample).Single();
+        var saved = HeartHistory.ReadHearts(sample).Single();
         if (saved.Advice != newer.Advice || !saved.Mods.SequenceEqual(mods) || saved.Estimate != newer.Estimate) return false;
         var book = new SavedPrices([h, newer]);
         string text = string.Join("\n", mods.Reverse());
@@ -37,6 +37,7 @@ internal static class HoverChecks
             book.Find(text.Replace("Skill Speed", "Skill Speed while moving")) is null && book.Find(text) == newer && book.Find(text.Replace("9%", "19%")) is null &&
             book.Find(text.Replace("8%", "18%")) is null && book.Find(text.Replace("3%", "2%")) is null && book.Find(text + "\nCorrupted") is null &&
             book.Find(string.Join("\n", mods.Skip(1))) is null && SavedPrices.Price(h) == "10c  ·  check price" &&
+            SavedPrices.Price(h with { Advice = "Keep · near limit" }) == "10c  ·  Keep · near limit" &&
             SavedPrices.Price(newer) == "List for 5 div" && !SavedPrices.Title("The Well of Souls") && SavedPrices.Title("HEART OF THE WELL");
     }
 
@@ -44,7 +45,7 @@ internal static class HoverChecks
     public static int Run(ModCatalog catalog, string log, string output)
     {
         using var input = File.OpenText(log);
-        var all = SalesJournal.ReadHearts(input).ToArray();
+        var all = HeartHistory.ReadHearts(input).ToArray();
         var prices = new SavedPrices(all);
         var reader = new OptionReader(catalog);
         int matched = 0, rejected = 0, recognized = 0, wrong = 0;

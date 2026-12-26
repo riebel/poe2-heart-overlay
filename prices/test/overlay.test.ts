@@ -179,7 +179,7 @@ test('reveal 4: when the Heart itself turns out cheaper, the option that leads t
     options: ['Fire', 'Cold', 'Lightning'].map(e => `Gain 9% of Damage as Extra ${e} Damage`) });
   assert.ok(searches.some(s => s.length === 2 && s.includes('Extra Cold') && s.includes('Crit Damage')), JSON.stringify(searches));
   const framed = last(sent).tags.find(t => t.best)!;
-  assert.deepEqual([framed.title, framed.note], ['20c', 'Keep · check price']);
+  assert.deepEqual([framed.title, framed.note], ['20c', 'Keep · near limit']);
   await done();
 });
 test('reveal 4: no advice for a table price in front that was never searched', async () => {
@@ -927,7 +927,7 @@ test('a Heart that is worth most as it is gets advice from offers like it', asyn
     return { note: framed.note, title: framed.title, detail: framed.detail, source: framed.source, searches: all.searches };
   };
   const cheap = await run(1);
-  assert.deepEqual([cheap.note, cheap.title, cheap.source, cheap.detail], ['Keep · check price', '1 div', 'even without this mod', '300 offers']);
+  assert.deepEqual([cheap.note, cheap.title, cheap.source, cheap.detail], ['Keep · near limit', '1 div', 'even without this mod', '300 offers']);
   // All three of its own modifiers first, the best two only when there are too few offers. No second look at an option that stays behind.
   assert.deepEqual([cheap.searches.length, cheap.searches.slice(-2)], [4, [['Extra Chaos', 'Crit Damage', 'Spell Crit'], ['Extra Chaos', 'Crit Damage']]]);
   // 04:43: the three together are worth 2 divines with 180 offers.
@@ -937,7 +937,7 @@ test('a Heart that is worth most as it is gets advice from offers like it', asyn
   assert.match((await run(2, 1.6)).note!, /^List for 50 c|^List for 2 div/);
   // Too few offers like it: the price table has to do.
   assert.match((await run(null, 1.6)).note!, /^List for 40 c$/);
-  assert.equal((await run(null)).note, 'Keep · check price');
+  assert.equal((await run(null)).note, 'Keep · no live price');
 });
 test('Heart 29: the Cooldown suffix gives up the Cooldown prefix', async () => {
   const { service, table, fill, sent, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
@@ -1365,6 +1365,37 @@ test('a valuable Heart: an option is searched with the two modifiers the table p
   assert.deepEqual([last(sent).tags[0]!.title, last(sent).tags[0]!.best, searches.length], ['20 div', true, 3]);
   await done();
 });
+test('three high rolls still allow a well supported reforge, but keep the reasons for caution', async () => {
+  const run = async ({ total = 841, chaos = 10, limit = 1, synergy = false, sample = false, room = 20 } = {}) => {
+    const { service, table, sent, clock, done, searches } = await setup(() => ({ total, divine: chaos / 25 }), room, 0, { reforgeUpTo: () => limit });
+    try {
+      const pair = [by('Evasion'), by('Cooldown (Suffix)')];
+      const rolls = pair.slice().sort((a, b) => a.key < b.key ? -1 : 1).map(m => m === pair[0] ? 47 : 3);
+      await table.store(pair, { at: clock.now, offers: 806, chaos: 11.8,
+        ...(sample ? { sample: [{ chaos: 32, rolls }, { chaos: 34, rolls }] } : {}) });
+      await table.set(by('Evasion'), by('Minion Speed'), { at: clock.now, offers: 155, chaos: 10 });
+      const taken = [synergy ? 'Minions Revive 10% faster' : '15% chance when a Charm is used to use another Charm without consuming Charges',
+        '3% increased Cooldown Recovery Rate', 'Minions have 3% increased Attack and Cast Speed'].map((text, i) => ({ slot: i + 1, text }));
+      const options = ['47% increased Evasion Rating from Equipped Body Armour', '2.25% to Thorns Critical Hit Chance', '6% chance to Aggravate Bleeding on targets you Hit with Attacks'];
+      await service.handle({ type: 'options', slot: 4, id: 1, taken, options });
+      const winner = last(sent).tags.find(tag => tag.best)!;
+      return { note: winner.note, title: winner.title, detail: winner.detail, reforge: !!winner.reforge, keep: !!winner.keep, searches: searches.length };
+    } finally { await done(); }
+  };
+  assert.deepEqual(await run(), { note: 'Reforge', title: '10c', detail: '841 offers', reforge: true, keep: false, searches: 1 });
+  assert.equal((await run({ total: 199 })).note, 'Keep · few matches');
+  assert.equal((await run({ total: 200 })).note, 'Reforge');
+  assert.equal((await run({ synergy: true })).note, 'Keep · mod synergy');
+  assert.equal((await run({ chaos: 15 })).note, 'Keep · price potential');
+  assert.equal((await run({ chaos: 20 })).note, 'Keep · near limit');
+  assert.equal((await run({ sample: true })).note, 'Keep · premium rolls');
+  assert.equal((await run({ limit: 0.5 })).note, 'Keep · near limit');
+  const limited = await run({ room: 0 });
+  assert.equal(limited.searches, 0);
+  assert.equal(limited.keep, true);
+  assert.equal(limited.reforge, false);
+});
+
 test('one search is enough for a Heart that is reforging material by every price', async () => {
   // divines: what the live search brings. table: what the table knows of all pairs with the taken modifiers.
   const run = async ({ divines = 0.6, table: known = 0.6, missing = false, days = 0, limit = 1, unread = false, three = divines, offers = 84 } = {}) => {
@@ -1597,9 +1628,9 @@ test('a refusal costs no share of the searches, and too few offers for three alw
     const { title, note } = last(sent).tags.find(t => t.best)!;
     return [searches.map(x => x.length).join(), title, note];
   };
-  assert.deepEqual(await thin(5, 0.8), ['3,2', '20c', 'Keep · check price']);
+  assert.deepEqual(await thin(5, 0.8), ['3,2', '20c', 'Keep · no live price']);
   assert.deepEqual(await thin(5, 3), ['3,2', '3 div', 'List for 3 div']);
-  assert.deepEqual(await thin(4, 0.8), ['', '20c', 'Keep · check price']);
+  assert.deepEqual(await thin(4, 0.8), ['', '20c', 'Keep · no live price']);
   // With searches left the two are asked for after the three.
   const two = await setup((_, stats) => ({ total: stats.length === 3 ? 3 : 100, divine: 1.5 }));
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (two.table as any).pairs.set([a.key, b.key].sort().join('+'), { at: two.clock.now, offers: 1000, chaos: 30 });
@@ -1739,10 +1770,10 @@ test('premium roll samples can block a destructive recommendation without a trad
       { chaos: 10, rolls: [4, 4] }, { chaos: 50, rolls: [10, 10] }, { chaos: 55, rolls: [11, 11] }
     ] });
     const check = (value: number) => (service as any).upside(mods, 25, () => ({ value }));
-    assert.equal(check(4), false);
-    assert.equal(check(9), true);
+    assert.equal(check(4), undefined);
+    assert.equal(check(9), 'premium rolls');
     clock.now += 13 * HOUR;
-    assert.equal(check(9), false);
+    assert.equal(check(9), undefined);
     assert.equal(searches.length, 0);
   } finally { await done(); }
 });

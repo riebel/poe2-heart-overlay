@@ -89,7 +89,7 @@ const OMEN_CLEAR = 2;
 const OMEN_MARGIN = 0.2;
 
 /** live: what the search behind the price showed, for the price to ask. */
-type Live = { chaos: number; detail: string; source: string; partner: PoolMod; own: (number | null)[]; rivals: Rival[] };
+type Live = { chaos: number; offers: number; detail: string; source: string; partner: PoolMod; own: (number | null)[]; rivals: Rival[] };
 /** What the modifiers already taken are worth without the fourth one. */
 type Base = { mods: PoolMod[]; chaos: number; detail: string; live?: Live };
 const WITHOUT = 'even without this mod';
@@ -404,7 +404,7 @@ export class OverlayService {
         if (chaos == null) { ownThin ||= chaos === null && searched.length > 2; continue; }
         if (searched.length > 2) threes.push({ mods: searched.map(s => s.mod), chaos });
         lookedAtBase = true;
-        base = { mods: searched.map(s => s.mod), chaos, detail: offersText(offers), live: { ...rest, chaos } };
+        base = { mods: searched.map(s => s.mod), chaos, detail: offersText(offers), live: { ...rest, chaos, offers } };
         return;
       }
     };
@@ -539,7 +539,7 @@ export class OverlayService {
       const chaos = priceForRolls(v.chaos, rolls, rivals, true);
       if (chaos <= v.chaos) return v;
       const detail = `${rivals.length} sellers · 4 mods`, source = 'all four mods';
-      return { ...v, chaos, detail, source, live: { chaos, detail, source, partner: mods[0]!, own: rolls, rivals } };
+      return { ...v, chaos, detail, source, live: { chaos, offers: rivals.length, detail, source, partner: mods[0]!, own: rolls, rivals } };
     });
     const best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4, divine)?.index ?? -1]?.chaos ?? best;
     const settledPrice = problem === '' && !unasked;
@@ -564,19 +564,34 @@ export class OverlayService {
   private ask(values: Value[], taken: PoolMod[], divine: number, settled: boolean, complete: boolean, shown: (m: PoolMod) => Found): Advice | undefined {
     const choice = this.pick(values, taken, 4, divine), value = choice && values[choice.index]!;
     if (!value) return undefined;
-    const keep: Advice = { note: 'Keep · check price', keep: true };
-    if (!value.reliable || (!value.live && !settled)) return keep;
+    const keep = (why: string): Advice => ({ note: `Keep · ${why}`, keep: true });
+    if (!value.reliable) return keep('missing data');
+    if (!value.live && !settled) return keep('not all checked');
     const { live, chaos } = value, threshold = this.market.reforgeUpTo?.() ?? 1;
     const own = live?.own ?? [], offers = live?.rivals ?? [];
     const listing = listingPrice(chaos, divine, own, offers, threshold, false);
     if (listing.reforge) {
-      // A cheap pair cannot settle the value of three high rolls. Also guard against
-      // unreadable or impossible OCR values. Do not assign a made-up premium.
-      const heart = [...taken, value.mod!].map(shown);
-      if (heart.some(({ mod, value }) => value == null || (mod.range && (Math.abs(value) < mod.range[0] || Math.abs(value) > mod.range[1])))) return keep;
-      const strong = heart.filter(o => (quality(o) ?? 0) >= 0.75);
-      if (strong.length >= 3 && strong.some(o => o.mod.tier >= 2) && own.length < 4) return keep;
-      if (!live || !complete || !settled || chaos >= threshold * divine * CLEAR.material || this.upside([...taken, value.mod!], threshold * divine, shown)) return keep;
+      const limit = threshold * divine;
+      if (!live) return keep('no live price');
+      if (!settled || !complete) return keep('not all checked');
+      const mods = [...taken, value.mod!], heart = mods.map(shown);
+      if (heart.some(({ mod, value }) => value == null || (mod.range && (Math.abs(value) < mod.range[0] || Math.abs(value) > mod.range[1])))) return keep('check rolls');
+      if (chaos >= limit * CLEAR.material) return keep('near limit');
+      const upside = this.upside(mods, limit, shown);
+      if (upside) return keep(upside);
+      // The market quote can include slightly worse rolls. Two independent comparable
+      // asks above the limit deserve review even if too far apart to set a price.
+      const matches = asGoodAs(own, offers).filter(o => o.seller);
+      if (matches[0] && matches[0].chaos > limit && matches.some(o => o.seller !== matches[0]!.seller)) return keep('premium rolls');
+      const strong = heart.filter(o => (quality(o) ?? 0) >= 0.75).map(o => o.mod);
+      if (strong.length >= 3 && strong.some(m => m.tier >= 2) && own.length < 4) {
+        // Only relax the old three-roll veto for a deep, consistently cheap market.
+        // Offer count is supply. Prices for combinations on this Heart indicate demand.
+        if (live.offers < OFFERS_FOR_CLOSER) return keep('few matches');
+        if (strong.some(m => fit(m, mods.filter(other => other !== m)).good)) return keep('mod synergy');
+        const floor = limit * 0.6;
+        if (chaos >= floor || this.upside(mods, floor, shown)) return keep('price potential');
+      }
       return { note: 'Reforge', reforge: true };
     }
     const result = advice(listing, divine, !!live && offers.length > 0 && offers.every(o => o.rolls.every(r => r !== null)));
@@ -588,22 +603,22 @@ export class OverlayService {
   }
 
   /** A recent sample can warn us about premium rolls. A sample is never itself a firm listing price. */
-  private upside(mods: PoolMod[], limit: number, shown: (m: PoolMod) => Found): boolean {
+  private upside(mods: PoolMod[], limit: number, shown: (m: PoolMod) => Found): string | undefined {
     const heart = mods.map(mod => ({ mod, value: shown(mod).value }));
-    if (sampleUpside(heart, this.table, this.now(), limit)) return true;
+    if (sampleUpside(heart, this.table, this.now(), limit)) return '4-mod offers';
     const pages = [...this.answers.values()].filter(a => this.now() - a.at < ANSWER_MS).map(a => a.found.rivals);
-    if (fourOffers(heart, pages).some(r => r.chaos > limit)) return true;
+    if (fourOffers(heart, pages).some(r => r.chaos > limit)) return '4-mod offer';
     const sets = mods.map((_, i) => mods.filter((_, j) => i !== j));
     for (const [i, a] of mods.entries()) for (const b of mods.slice(i + 1)) sets.push([a, b]);
-    return sets.some(set => {
-      if (set.length < 2) return false;
-      if (this.table.hasUpside(set, limit)) return true;
+    for (const set of sets) {
+      if (set.length < 2) continue;
+      if (this.table.hasUpside(set, limit)) return 'higher quotes';
       const entry = this.table.getTriple(set);
-      if (!entry?.sample || this.now() - entry.at > 12 * 3600000) return false;
+      if (!entry?.sample || this.now() - entry.at > 12 * 3600000) continue;
       const own = [...set].sort((a, b) => a.key < b.key ? -1 : 1).map(m => shown(m).value);
       const comparable = asGoodAs(own, entry.sample);
-      return comparable.length >= 2 && comparable[0]!.chaos > limit;
-    });
+      if (comparable.length >= 2 && comparable[0]!.chaos > limit) return 'premium rolls';
+    }
   }
   /** Taken modifiers to search together with an option and its partner, the most promising first. */
   private thirds(option: PoolMod, partner: PoolMod, taken: PoolMod[]): PoolMod[] {
@@ -642,7 +657,7 @@ export class OverlayService {
     return 'not all checked live';
   }
   /** One live search for modifiers of this Heart with their real rolls. The first one is named only by the others. */
-  private async together(searched: Found[], rates: Rates): Promise<Omit<Live, 'chaos'> & { chaos: number | null | undefined; offers: number }> {
+  private async together(searched: Found[], rates: Rates): Promise<Omit<Live, 'chaos'> & { chaos: number | null | undefined }> {
     const { offers, chaos, rivals } = await this.lookUp(searched.map(s => s.filter), rates, searched.map(s => s.value)), partners = searched.slice(1).map(s => s.mod), own = searched.map(s => s.value);
     return { chaos: chaos == null ? chaos : priceForRolls(chaos, own, rivals, searched.some(o => o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.9)), offers, rivals, partner: partners[0]!, own, detail: offersText(offers), source: `with ${partners.map(plainName).join(' + ')}` };
   }

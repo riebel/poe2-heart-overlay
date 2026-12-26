@@ -59,19 +59,15 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 
 **List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
 
-**Keep · check price** means the estimate is uncertain or near your reforge limit. Keep the Heart for a closer look. **Reforge** requires a live comparison well below your limit. Neither a table price alone nor a quick sale discount can trigger it.
+**Keep** shows why the overlay recommends another look. For example, **near limit** means the estimate is close to your reforge threshold, **premium rolls** means comparable offers are higher, and **no live price** means the table is the only guide. Keep the Heart for a closer look. **Reforge** requires a live comparison well below your limit. Neither a table price alone nor a quick sale discount can trigger it.
 
-The overlay checks all four modifiers on offers it has already loaded. A higher price requires at least two independent sellers with comparable rolls and similar asking prices. A Heart with three strong rolls can get **Keep** even when its best pair looks cheap.
+The overlay checks all four modifiers on offers it has already loaded. A higher price requires at least two independent sellers with comparable rolls and similar asking prices. The overlay checks whether strong rolls work together or command a premium. Three high rolls alone can still lead to **Reforge** when the market has plenty of low-priced offers.
 
 ### Saved prices on hover (beta)
 
 Enable **Show saved Heart prices on hover** in **Settings**. Pause the pointer over a completed Heart in your inventory or stash. A small label beside the English tooltip shows your saved price and the time you finished the Heart. It stays while the Heart is recognized. Older estimates can be out of date.
 
-The overlay matches all four modifiers and their rolls against the local journal, in any order. If two Hearts are identical, the most recent record wins. A partial, unclear or ambiguous match shows nothing. Try moving the pointer away and back, or open **Sales journal**. This feature uses local Windows text recognition and makes no trade requests. Hover images are discarded.
-
-### Sales journal
-
-Open **Sales journal** from the tray icon. It reads completed Hearts and advice from your local overlay log. Enter the listed price, sale price and total cost in divines, plus the time to sell in hours. Leave unknown fields blank. The summary shows net proceeds for sales with recorded costs. Sales are entered manually and stay in your data folder.
+The overlay matches all four modifiers and their rolls against your local overlay log, in any order. If two Hearts are identical, the most recent record wins. A partial, unclear or ambiguous match shows nothing. Try moving the pointer away and back. This feature uses local Windows text recognition and makes no trade requests. Hover images are discarded.
 
 ## Keys
 
@@ -113,7 +109,7 @@ Yes. The Well moves when you open or close your inventory or character window, a
 It is not an official tool, and Grinding Gear Games has not approved it. Use it at your own risk.
 
 **Something is wrong. How do I report it?**
-Open an issue here and describe what you saw, best with a screenshot. It helps a lot to add the file `overlay-log.jsonl`: right-click the icon next to the clock, choose **Data folder** and open the folder `log`. The file lists the options the overlay read, the prices it showed and where your game is installed. It also supplies the history shown in the sales journal. It contains no chat.
+Open an issue here and describe what you saw, best with a screenshot. It helps a lot to add the file `overlay-log.jsonl`: right-click the icon next to the clock, choose **Data folder** and open the folder `log`. The file lists the options the overlay read, the prices it showed and where your game is installed. It also supplies saved prices on hover. It contains no chat.
 
 **How do I remove it?**
 Setup: uninstall it like any other Windows program. Portable: delete the folder.

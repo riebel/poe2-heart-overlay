@@ -68,7 +68,7 @@ internal sealed class OptionReader(ModCatalog catalog)
         return await _engine.RecognizeAsync(bitmap);
     }
 
-    internal async Task<(Point Title, SalesJournal.Heart Heart)?> TooltipAsync(Bitmap image, SavedPrices prices)
+    internal async Task<(Point Title, HeartHistory.Heart Heart)?> TooltipAsync(Bitmap image, SavedPrices prices)
     {
         var lines = (await RecognizeAsync(image)).Lines;
         var titles = lines.Where(l => SavedPrices.Title(l.Text)).ToArray();
