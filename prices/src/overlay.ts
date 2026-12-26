@@ -32,6 +32,7 @@ const lines = createInterface({ input: process.stdin });
 const gameLogSchema = z.object({ type: z.literal('gamelog'), path: z.string().min(1) });
 let areas: AreaLog | null = null;
 /** Sent at the start and whenever the user saves the settings. */
+/** reforgeUpTo in divines. */
 const settingsSchema = z.object({ type: z.literal('settings'), reforgeUpTo: z.number().nonnegative(), tellMissing: z.boolean().optional() });
 let reforgeUpTo: number | undefined;
 /** Off until the settings say otherwise. */

@@ -7,9 +7,9 @@ internal sealed class SettingsWindow : Form
     private readonly Label _message = new() { AutoSize = true, ForeColor = Color.Firebrick, MaximumSize = new(360, 0), Margin = new(3, 6, 3, 6) };
     private readonly Label _place = new() { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new(360, 0), Margin = new(3, 0, 3, 8) };
     private readonly CheckBox _updates, _tell;
-    private readonly NumericUpDown _reforge = new() { Maximum = Settings.MostChaos, Increment = 5, Width = 170, TextAlign = HorizontalAlignment.Center };
+    private readonly NumericUpDown _reforge = new() { Maximum = Settings.MostDivines, DecimalPlaces = 1, Increment = 0.1m, Width = 170, TextAlign = HorizontalAlignment.Center };
     private string _folder;
-    public Settings Chosen => new(_read.Value, _new.Value, _folder, _updates.Checked, (int)_reforge.Value, _tell.Checked);
+    public Settings Chosen => new(_read.Value, _new.Value, _folder, _updates.Checked, Math.Round(_reforge.Value, 1, MidpointRounding.AwayFromZero), _tell.Checked);
 
     public SettingsWindow(Settings settings, Func<Keys, bool> isFree, Func<string, string?> findLog)
     {
@@ -29,7 +29,7 @@ internal sealed class SettingsWindow : Form
         Wide(new Label { Text = "Click a field and press the key you want. The keys only work while the game is in front.", AutoSize = true, MaximumSize = new(360, 0), Margin = new(3, 0, 3, 10) });
         Row("Read the options again", _read);
         Row("Start a new Heart", _new);
-        Row("Reforge up to (chaos)", _reforge);
+        Row("Reforge up to (divines)", _reforge);
         var choose = new Button { Text = "Choose...", Width = 170, Height = _read.Height + 4 };
         Row("Folder of Path of Exile 2", choose);
         Wide(_place);

@@ -233,15 +233,18 @@ internal static class Checks
         window.DrawToBitmap(picture, new(Point.Empty, window.Size));
         picture.Save(target);
         Keys[] good = [Keys.F7, Keys.Control | Keys.R, Keys.Shift | Keys.F9, Keys.Insert], bad = [Keys.R, Keys.Shift | Keys.R, Keys.Escape, Keys.D1, Keys.Enter, Keys.Alt | Keys.F4];
-        var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false, 40, false);
+        var changed = new Settings(Keys.Control | Keys.R, Keys.Shift | Keys.F9, @"D:\Games\PoE 2", false, 1.5m, false);
         // In a folder of its own: the user's settings stay as they are.
         var own = Directory.CreateTempSubdirectory("heart-overlay-");
         Settings loaded, before;
+        decimal[] converted;
         try { var file = Path.Combine(own.FullName, "settings.json"); new Settings().Save(file); changed.Save(file); loaded = Settings.Load(file);
             // Written by a version that did not know the limit yet.
-            File.WriteAllText(file, "{\"ReadAgain\":\"F7\",\"NewHeart\":\"F8\",\"GameFolder\":\"\",\"AutoUpdate\":false}"); before = Settings.Load(file); }
+            File.WriteAllText(file, "{\"ReadAgain\":\"F7\",\"NewHeart\":\"F8\",\"GameFolder\":\"\",\"AutoUpdate\":false}"); before = Settings.Load(file);
+            // The limit in chaos from before.
+            converted = [.. new[] { 25, 0, 40, 1, 5000 }.Select(chaos => { File.WriteAllText(file, $"{{\"ReforgeUpTo\":{chaos}}}"); return Settings.Load(file).ReforgeUpTo; })]; }
         finally { own.Delete(true); }
-        return good.All(k => Settings.Refusal(k) is null) && bad.All(k => Settings.Refusal(k) is not null) && loaded == changed && before == new Settings(AutoUpdate: false) ? 0 : 1;
+        return good.All(k => Settings.Refusal(k) is null) && bad.All(k => Settings.Refusal(k) is not null) && loaded == changed && before == new Settings(AutoUpdate: false) && converted.SequenceEqual([1, 0, 1.6m, 0.1m, 1]) ? 0 : 1;
     }
 
     /// <summary>Finding the game's log, tried out in an empty folder. The result is written to found.txt there.</summary>

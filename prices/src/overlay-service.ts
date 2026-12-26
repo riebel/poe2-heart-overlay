@@ -68,8 +68,6 @@ const CHEAP_AGE_MS = 4 * 24 * 60 * 60000;
  * A third modifier can triple a price the table knows for two only: Lightning + Armour 1 divine, with Movement Speed 3 (25 Dec 2026, limit 1 divine).
  */
 const CLEAR = { material: 0.8, reroll: 0.5, afterSearch: 0.8 };
-/** Without any search a Heart is called reforging material only with every known price this far below the limit, below DUD_DIVINES, and without Rage on Hit, whose price a third modifier multiplies. */
-const DUD = 0.6, DUD_DIVINES = 1.5;
 /** A shorter wait only spaces the searches. */
 const LOCK_MS = 30000;
 /** How often a reveal is priced again after a pause. */
@@ -78,7 +76,7 @@ const ANSWER_MS = 10 * 60000;
 /** Below this share of known pairs an option's value says more about the table than about the option. */
 const ENOUGH_COVERAGE = 0.5;
 
-/** Facts from poe.ninja, both optional: the price of an Omen of Abyssal Echoes in chaos and what is played. reforgeUpTo: the user's own limit in chaos. tableMissing: why there is no price table yet. missed: told of three modifiers the table should have a price for. */
+/** Facts from poe.ninja, both optional: the price of an Omen of Abyssal Echoes in chaos and what is played. reforgeUpTo: the user's own limit in divines. tableMissing: why there is no price table yet. missed: told of three modifiers the table should have a price for. */
 export type Market = { tableMissing?: () => string | null; omen?: () => Promise<number | null>; meta?: Meta | null; reforgeUpTo?: () => number | undefined; missed?: (mods: PoolMod[]) => void };
 /** From this share of the best option on, the Heart without the fourth modifier counts as just as good: table and live prices differ by the rate of their time. */
 const AS_GOOD = 0.9;
@@ -322,8 +320,8 @@ export class OverlayService {
     // Three modifiers whose table price beats every pair and the Heart as it is are looked up first.
     const dearest = Math.max(base?.chaos ?? 0, ...optionPairs.map(p => this.table.get(p.option, p.partner)?.chaos ?? 0));
     const lead = found.flatMap(o => { const set = o && this.tableBest(o.mod, mods); return set && set.set.length > 1 && set.chaos > dearest ? [{ option: o.mod, ...set }] : []; }).sort((a, b) => b.chaos - a.chaos)[0];
-    /** unasked: a table price that was never searched is still clearly in front, so it is no base for advice. */
-    let problem = '', unasked = false, unchecked = false, short = false;
+    /** unasked: a table price that was never searched is still clearly in front, so it is no base for a price to ask. */
+    let problem = '', unasked = false, short = false;
     const pairsHere = mods.flatMap((a, i) => [...mods.slice(i + 1), ...found.flatMap(o => o?.mod ?? [])].map(b => [a, b] as const));
     const complete = pairsHere.every(([a, b]) => !this.table.isWanted(a, b) || this.table.get(a, b));
     const fresh = pairsHere.every(([a, b]) => !this.table.isWanted(a, b) || this.now() - (this.table.get(a, b)?.at ?? 0) < CHEAP_AGE_MS);
@@ -338,19 +336,24 @@ export class OverlayService {
     // Clear by every known price: when the first search agrees, more of them would only bring the next break closer.
     const table = values(), known = fresh && complete && !unread && found.every(o => o) && table.every(v => v.reliable);
     const poor = known && table.every(v => this.isMaterial(v.chaos / CLEAR.material, divine)), hopeless = known && rerolls(table, CLEAR.reroll);
-    const dud = known && table.every(v => v.chaos < DUD_DIVINES * divine && this.isMaterial(v.chaos / DUD, divine)) && ![...own, ...found].some(o => o?.mod.short === 'Rage on Hit');
     const key = [...taken.map(t => t.text), ...options].join('|');
     if (this.spent.options !== key) this.spent = { options: key, searches: 0 };
-    /** Every search of this reveal goes through here. What is known already costs nothing. */
-    const allow = async (stats: StatFilter[]) => {
-      if (this.known(stats)) return;
-      const { left, paused } = await this.budget();
-      // In a pause the search itself says how long: the player sees the countdown, and the search follows afterwards.
-      if (!current() || (!paused && left < LEAST_LEFT + this.spent.searches * MORE_LEFT)) throw new EnoughSearches();
-      if (!paused) this.spent.searches++;
-    };
     /** Too few offers for the three are no answer: then two of them are searched as well. */
     const answered = () => live.size > 0 || (checked.size > 0 && asked.length > 1);
+    const thin = () => !answered() && checked.size > 0 && asked[0]!.set.length > 1;
+    /** What is known already costs nothing. The two after a thin answer for the three belong to the same look, so no more has to be left for them. */
+    const affords = async (stats: StatFilter[]) => {
+      if (this.known(stats)) return { ok: true, costs: false };
+      const { left, paused } = await this.budget(), { searches } = this.spent;
+      // In a pause the search itself says how long: the player sees the countdown, and the search follows afterwards.
+      return { ok: paused || left >= (thin() && stats.length === 2 ? LEAST_LEFT - searches : LEAST_LEFT + searches * MORE_LEFT), costs: !paused };
+    };
+    /** Every search of this reveal goes through here. */
+    const allow = async (stats: StatFilter[]) => {
+      const { ok, costs } = await affords(stats);
+      if (!current() || !ok) throw new EnoughSearches();
+      if (costs) this.spent.searches++;
+    };
     const material = () => poor && answered() && values().every(v => this.isMaterial(v.chaos, divine));
     const enough = () => material() || (hopeless && answered() && rerolls(values(), CLEAR.afterSearch));
     const searching = (step: string) => {
@@ -424,7 +427,9 @@ export class OverlayService {
       for (const [i, { option, partner }] of pairs.entries()) {
         if (enough()) break;
         searching(`searching live ${i + 1}/${pairs.length}`);
-        const third = this.thirds(option, partner, mods).find(m => [[option, partner], [option, m], [partner, m]].every(([a, b]) => (this.table.get(a!, b!)?.offers ?? 0) >= OFFERS_FOR_THREE));
+        let third = this.thirds(option, partner, mods).find(m => [[option, partner], [option, m], [partner, m]].every(([a, b]) => (this.table.get(a!, b!)?.offers ?? 0) >= OFFERS_FOR_THREE));
+        // Another three only while there is room for more than the two.
+        if (third && thin() && !(await affords([option, partner, third].map(m => shown(m).filter))).ok) third = undefined;
         await price(option, third ? [partner, third] : [partner]);
         if (!current()) return;
         // Hardly anybody sells the three with rolls like these: then the two.
@@ -462,14 +467,13 @@ export class OverlayService {
     } catch (error) {
       if (!current()) return;
       short = true;
+      // Without searches left the table gives the price.
       if (!(error instanceof EnoughSearches)) problem = this.problem(error);
-      // The table gives the price then. That a Heart is worth nothing it may say only when that is clear.
-      else unchecked = !answered() && !dud && values().every(v => this.isMaterial(v.chaos, divine));
     }
     this.tellMissed(found.flatMap(o => o?.mod ?? []), mods, priced, live, short || problem !== '', divine);
     const result = values(), best = Math.max(...result.map(v => v.chaos)), framed = result[this.pick(result, mods, 4, divine)?.index ?? -1]?.chaos ?? best;
     const again = rerolls(result), hint = problem !== '' && likely(result);
-    reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again || unchecked ? undefined : this.ask(result, mods, divine, material() || (problem === '' && !unasked && !unchecked)), problem !== '', hint ? 'likely' : again && !problem);
+    reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : `Reveal 4/4 · final price ${money(framed, divine)}`, result, true, again ? undefined : this.ask(result, mods, divine, material() || (problem === '' && (!unasked || result.every(v => this.isMaterial(v.chaos, divine))))), problem !== '', hint ? 'likely' : again && !problem);
   }
 
   /** Names what the table should know: three modifiers that turned out valuable in a search, and those of the dearest pair when there was no search left for them. */
@@ -484,7 +488,8 @@ export class OverlayService {
     for (const mods of sets) if (this.table.needs(mods, divine)) missed(mods);
   }
 
-  /** What to do with the Heart once the framed option is taken. The table does not know the own rolls, so its prices count only for material or when no search is left open. */
+  /** What to do with the Heart once the framed option is taken. The table does not know the own rolls, so its prices count only for material or when no search is left open.
+   * A final price up to the user's limit always says Reforge, also from the table alone. */
   private ask(values: Value[], taken: PoolMod[], divine: number, settled: boolean): Advice | undefined {
     const choice = this.pick(values, taken, 4, divine), value = choice && values[choice.index]!;
     if (!value?.reliable || (!value.live && value.chaos > MATERIAL_CHAOS && !settled)) return undefined;

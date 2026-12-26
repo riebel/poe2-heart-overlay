@@ -57,7 +57,7 @@ Need to buy one first? Just walk away from the Well: the advice disappears and c
 
 ![The final price of the Heart](docs/images/final-price.png)
 
-**List for** is the price to ask. It is a little lower when others already sell a Heart with rolls as good as yours: **3 equal from 15** tells you how many and from which price. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 25 chaos. You can choose another limit in the settings.
+**List for** is the price to ask. It is a little lower when others already sell a Heart with rolls as good as yours: **3 equal from 15** tells you how many and from which price. If you see **Reforge** instead, selling is hardly worth it: the Heart would bring no more than 1 divine. You can choose another limit in the settings.
 
 ## Keys
 
@@ -73,7 +73,7 @@ Right-click the icon next to the clock and choose **Settings**.
 ![The settings](docs/images/settings.png)
 
 - **Keys:** click a field, press the key you like, save.
-- **Reforge up to (chaos):** if the finished Heart sells for this much or less, you see **Reforge** instead of a price. With 0 nearly every Heart gets a price.
+- **Reforge up to (divines):** if the finished Heart sells for this much or less, you see **Reforge** instead of a price. Decimals work too, such as 0.5. With 0 nearly every Heart gets a price.
 - **Folder of Path of Exile 2:** found by itself, for the standalone version and for Steam. Only choose it yourself if it says "Not found".
 - **Tell the price server which mod combinations have no price yet:** the server then looks up the price, and everybody needs fewer searches. Only the names of three mods are sent, never your prices, your Hearts or who you are. Untick it and nothing is sent.
 - **Updates:** new versions install themselves and the overlay restarts. It waits until you are done at the Well. Turn it off and you will only see a short line in the game. To check or install yourself, right-click the icon next to the clock and choose **Check for updates**.

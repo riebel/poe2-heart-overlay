@@ -138,8 +138,10 @@ export function livePairs(table: Pairs, taken: PoolMod[], options: PoolMod[], ma
   return all.filter(p => p.value > 0 && p.value >= all[0]!.value * 0.4).slice(0, max).map(({ option, partner }) => ({ option, partner }));
 }
 
-/** Up to this price, in chaos or as a divine worth no more, a Heart is only reforging material. The user can choose another limit. */
-const REFORGE_UP_TO_CHAOS = 25;
+/** Up to this price in divines a Heart is only reforging material. The user can choose another limit. */
+const REFORGE_UP_TO = 1;
+/** The limit in chaos. From one divine on the player reads one decimal: whatever reads like the limit counts as the limit. Below that prices are shown in chaos. */
+const reforgeLimit = (divines: number, divine: number) => (divines < 0.95 ? divines : divines + 0.049) * divine;
 /** From here on one divine more or less is a small step; cheaper Hearts are listed in chaos. */
 const WHOLE_DIVINES_FROM = 5;
 export type Rival = { chaos: number; rolls: (number | null)[] };
@@ -150,8 +152,9 @@ export type Listing = { reforge: true; rivals: number; from: number } | { reforg
  * What to ask for a finished Heart. Buyers take the cheapest of equal offers: where rolls at least as good are for sale
  * up to the market value, ask about a tenth less, otherwise the value itself. Trade prices are whole numbers.
  */
-export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[], reforgeUpTo = REFORGE_UP_TO_CHAOS): Listing {
-  if (value <= reforgeUpTo) return { reforge: true, rivals: 0, from: 0 };
+export function listingPrice(value: number, divine: number, own: (number | null)[], offers: Rival[], reforgeUpTo = REFORGE_UP_TO): Listing {
+  const limit = reforgeLimit(reforgeUpTo, divine);
+  if (value <= limit) return { reforge: true, rivals: 0, from: 0 };
   const asGood = offers.filter(o => o.chaos <= value * 1.001 && own.every((roll, i) => {
     const theirs = o.rolls[i];
     return roll === null || (theirs != null && (roll < 0 ? theirs <= roll : theirs >= roll));
@@ -160,6 +163,6 @@ export function listingPrice(value: number, divine: number, own: (number | null)
   const whole = Math.round(target / divine), isWhole = Math.abs(target / divine - whole) < 0.03;
   const inDivines = whole >= 1 && (target >= WHOLE_DIVINES_FROM * divine || isWhole);
   const step = inDivines ? divine : 5, steps = Math.round(target / step), price = rivals && steps * step >= value * 0.99 ? steps - 1 : steps;
-  if (price * step <= reforgeUpTo) return { reforge: true, rivals, from };
+  if (price * step <= limit) return { reforge: true, rivals, from };
   return { reforge: false, amount: inDivines ? price : price * step, currency: inDivines ? 'div' : 'c', rivals, from };
 }
