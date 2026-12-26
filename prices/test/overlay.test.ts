@@ -613,9 +613,10 @@ test('modifiers fit or clash by build and theme', () => {
   assert.deepEqual(chances(['Thorns Crit', 'Attack Speed (Rare)'], [42, 31]), { index: 0, reason: 'chance' });
   assert.deepEqual(chances(['Thorns Crit', 'Attack Speed (Rare)'], [31, 31]), { index: 1, reason: 'tier' });
   assert.deepEqual(chances(['Flask Duration', 'Spell Crit'], [42, 31], ['Crit Damage']), { index: 1, reason: 'fit' });
-  // The higher number on the screen always gets the frame, even when it is close or the modifier clashes. Extra Chaos 4.9 and Extra Cold 4.4 divine, 25 Dec 2026.
+  // The higher number on the screen always gets the frame, even when it is close, unless the modifier clashes. Extra Chaos 4.9 and Extra Cold 4.4 divine, 25 Dec 2026.
   assert.deepEqual(pick(['Extra Chaos', 'Extra Cold', 'Culling'], [122, 110, 20], [], 1), { index: 0, reason: '' });
-  assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [21, 20, 10], ['Crit Damage']), { index: 0, reason: '' });
+  assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [21, 20, 10], ['Crit Damage']), { index: 1, reason: 'fit' });
+  assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [24, 20, 10], ['Crit Damage']), { index: 0, reason: '' });
   // Differences nobody can see do not count: 1.12 and 1.08 divine both read 1.1.
   assert.deepEqual(pick(['Minion Speed', 'Cooldown (Suffix)', 'Flask Charges'], [28, 27, 10], ['Crit Damage']), { index: 1, reason: 'fit' });
   assert.deepEqual(pick(['Minion Revive', 'Culling', 'Recoup Speed'], [30, 25, 10], ['Crit Damage'], 4), { index: 0, reason: '' });
@@ -1066,6 +1067,22 @@ test('offers nobody can convert are no reason to reforge', async () => {
 test('a cheap Heart is offered below an equal one as well', () => {
   const ask = (value: number, rivals: number[]) => (listingPrice(value, 100, [], rivals.map(chaos => ({ chaos, rolls: [] })), 0.25) as { amount: number }).amount;
   assert.deepEqual([ask(30, []), ask(30, [30]), ask(35, [35]), ask(60, [60])], [30, undefined, 30, 55]);
+});
+test('before reveal 4 a bad fit loses to an option that is nearly as good', () => {
+  // 26 Dec 2026, 01:13: Armour and Spell Crit taken, the minions had 20c on average, the others 19c, all three the same chance.
+  const pick = (values: number[], percents = [18, 18, 18], names = ['ES to Ailment', 'Life Recoup', 'Minion Speed'], slot = 3) =>
+    choose({ pool, get: () => undefined }, names.map((n, i) => ({ mod: by(n), chaos: values[i]!, shown: money(values[i]!, 25), chance: percents[i]! })), ['Armour', 'Spell Crit'].map(by), slot, null);
+  const won = pick([19, 19, 20]);
+  assert.ok(won.index < 2);
+  assert.equal(won.reason, 'fit');
+  // The higher one of the others, only within a tenth and only with the same chance.
+  assert.deepEqual([pick([18.4, 19.4, 20]).index, pick([19.4, 18.4, 20]).index], [1, 0]);
+  assert.deepEqual(pick([17, 17, 20]), { index: 2, reason: '' });
+  assert.deepEqual(pick([19, 19, 20], [17, 17, 18]), { index: 2, reason: '' });
+  assert.equal(pick([19, 19, 20], [17, 18, 18]).index, 1);
+  // Nothing better to take, or the best one is no bad fit: the highest number wins as before.
+  assert.deepEqual(pick([19, 19, 20], undefined, ['Minion Res', 'Minion Revive', 'Minion Speed']), { index: 2, reason: '' });
+  assert.deepEqual(pick([20, 19, 19]), { index: 0, reason: '' });
 });
 const rich4 = [{ slot: 1, text: 'Gain 9% of Damage as Extra Chaos Damage' }, { slot: 2, text: 'Gain 1 Rage on Melee Hit' }, { slot: 3, text: '6% increased Stun Threshold' }];
 test('reveal 4 looks first at three modifiers whose table price leads', async () => {
