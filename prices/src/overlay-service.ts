@@ -51,6 +51,13 @@ const MAX_RECHECKS = 3;
 const LEAST_LEFT = 5, MORE_LEFT = 1.5;
 /** With at least this many offers for every two of three modifiers there are usually enough for the three: 2 to 20 % of them (162 prices of 25 Dec 2026), fewer with good rolls. */
 const OFFERS_FOR_THREE = 700;
+/**
+ * A modifier that brings this much with some other one is expensive: a Heart that is worth less than VALUABLE_DIVINES by its pairs is searched with three modifiers first then.
+ * Extra Lightning + Skill Duration was 15 chaos, with Mana on Kill 2 divine (26 Dec 2026).
+ */
+const EXPENSIVE_DIVINES = 5;
+/** Below this many offers for two of them hardly anybody sells the three: 1 of 32 such sets had a price, 105 of 246 above (26 Dec 2026). */
+const OFFERS_FOR_CLOSER = 200;
 /** From this value on a price that the table lacks is worth a search of the server. Not the user's own limit: that is nobody's business. */
 const MISSED_DIVINES = 1;
 /** Ends the searches of a reveal that has used up its share. */
@@ -374,9 +381,9 @@ export class OverlayService {
       if (result.chaos > (live.get(option)?.chaos ?? 0)) live.set(option, { ...result, chaos: result.chaos });
     };
     /** The modifiers taken, with their own rolls. All three first: together they fetch no less than any two, sometimes more (25 Dec 2026: Extra Chaos + Crit Damage 1 div, with Spell Crit 2 div).
-     * Too few offers for them: the best two. */
-    const ownMods = async (pair: PoolMod[]) => {
-      for (const searched of [...(own.length > 2 ? [own] : []), own.filter(o => pair.includes(o.mod))]) {
+     * Too few offers for them: the best two, if asked for. */
+    const ownMods = async (pair?: PoolMod[]) => {
+      for (const searched of [...(own.length > 2 ? [own] : []), ...(pair ? [own.filter(o => pair.includes(o.mod))] : [])]) {
         searching('checking your mods');
         await allow(searched.map(s => s.filter));
         const { chaos, offers, ...rest } = await this.together(searched, rates);
@@ -385,6 +392,17 @@ export class OverlayService {
         base = { mods: searched.map(s => s.mod), chaos, detail: offersText(offers), live: { ...rest, chaos } };
         return;
       }
+    };
+    /** The most promising three with an expensive modifier that nobody priced yet; without an option: those taken. */
+    const closer = () => {
+      const pairsOf = (set: PoolMod[]) => set.flatMap((a, i) => set.slice(i + 1).map(b => [a, b] as const));
+      const sets = [...(base?.live ? [] : [{ option: null, set: mods }]), ...found.flatMap(o => o ? mods.flatMap((a, i) => mods.slice(i + 1).map(b => ({ option: o.mod, set: [a, b] }))) : [])];
+      return sets.flatMap(({ option, set }) => {
+        const all = option ? [option, ...set] : set, expensive = all.filter(m => this.table.reach(m) >= EXPENSIVE_DIVINES * divine).length;
+        if (all.length < 3 || !expensive || new Set(all.map(m => m.statId)).size < 3 || this.table.getTriple(all) || pairsOf(all).some(([a, b]) => (this.table.get(a, b)?.offers ?? Infinity) < OFFERS_FOR_CLOSER)) return [];
+        const prices = pairsOf(all).map(([a, b]) => this.table.get(a, b)?.chaos ?? 0);
+        return [{ option, set, expensive, top: Math.max(...prices), sum: prices.reduce((a, b) => a + b, 0) }];
+      }).sort((a, b) => b.expensive - a.expensive || b.top - a.top || b.sum - a.sum)[0];
     };
     try {
       if (settled) {
@@ -413,8 +431,16 @@ export class OverlayService {
         if (!current()) return;
       }
       const [first] = optionPairs;
-      // Before a reroll three modifiers say most. For material hardly anybody sells the three (none of six Hearts on 25 Dec 2026), so there the pair comes at once.
-      if (hopeless && !poor && first && !lead && !settled) {
+      // Hardly anybody sells three modifiers of material (none of six Hearts on 25 Dec 2026), so there the pair comes at once. With an expensive one in it the three come first:
+      // after two pairs no search may be left for them (26 Dec 2026).
+      const look = complete && !unread && !lead && !settled && dearest < VALUABLE_DIVINES * divine ? closer() : undefined;
+      if (look?.option) {
+        searching('checking three mods');
+        await price(look.option, look.set);
+      } else if (look) await ownMods();
+      if (!current()) return;
+      // Before a reroll three modifiers say most.
+      if (hopeless && !poor && first && !lead && !settled && !look) {
         const [third] = this.thirds(first.option, first.partner, mods);
         if (third) {
           searching('checking three mods');

@@ -1312,6 +1312,36 @@ test('one search is enough for a Heart that is reforging material by every price
   const alone = await run({ table: 0.6, divines: 0.2 });
   assert.deepEqual([alone.searches, /^Reforge/.test(alone.note!)], [1, true]);
 });
+test('a cheap Heart with an expensive modifier is searched with three modifiers as well', async () => {
+  const taken = ['12% increased Skill Effect Duration', 'Recover 2% of maximum Mana on Kill', '2% of Damage taken Recouped as Life'].map((text, i) => ({ slot: i + 1, text }));
+  const options = ['8% chance to Aggravate Bleeding on targets you Hit with Attacks', 'Gain 11% of Damage as Extra Lightning Damage', "Regenerate 1.1% of maximum Life per Second if you've used a Life Flask in the past 10 seconds"];
+  // expensive: what Extra Lightning brings with Extra Chaos. offers: for every pair. three: what the live search brings for three modifiers.
+  const run = async ({ expensive = 18, offers = 589, three = 2, sellers = 86, left = 20, priced = false, mana = 15 } = {}) => {
+    const { service, table, sent, searches, clock, done } = await setup(shorts => shorts.length === 3 ? { total: sellers, divine: three } : { total: offers, divine: 0.6 }, left);
+    const all = [by('Skill Duration (Prefix)'), by('Mana on Kill'), by('Life Recoup'), by('Aggravate Bleeding'), by('Extra Lightning'), by('Life Flask Regen')];
+    for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) if (table.isWanted(a, b)) await table.set(a, b, { at: clock.now, offers, chaos: 13 });
+    await table.set(by('Extra Lightning'), by('Mana on Kill'), { at: clock.now, offers: 2114, chaos: mana });
+    await table.set(by('Extra Lightning'), by('Extra Chaos'), { at: clock.now, offers: 1263, chaos: expensive * 25 });
+    if (priced) for (const set of [['Skill Duration (Prefix)', 'Mana on Kill'], ['Skill Duration (Prefix)', 'Life Recoup'], ['Mana on Kill', 'Life Recoup']]) await table.store([by('Extra Lightning'), ...set.map(by)], { at: clock.now, offers: 4, chaos: null });
+    await service.handle({ type: 'options', id: 1, slot: 4, taken, options });
+    const { header, tags } = last(sent), index = tags.findIndex(t => t.best);
+    await done();
+    return { sets: searches.filter(s => s.length === 3).map(s => s.join(' + ')), count: searches.length, header, index, note: tags[index]!.note };
+  };
+  // The Heart of 26 Dec 2026: Reforge by the pair, 2 divine with Mana on Kill.
+  const found = await run();
+  assert.match(found.sets[0]!, /Extra Lightning/);
+  assert.deepEqual([found.header, found.index, /^List for/.test(found.note!)], ['Reveal 4/4 · final price 2 div', 1, true]);
+  // That day its pair with Mana on Kill stood at 23 chaos, too close to the limit to be material: two searches went to pairs, and none was left for the three.
+  for (const left of [20, 5]) assert.equal((await run({ mana: 23, left })).header, 'Reveal 4/4 · final price 2 div');
+  // The last search before the break goes to the three as well.
+  assert.deepEqual([(await run({ left: 5 })).header, (await run({ left: 5 })).count], ['Reveal 4/4 · final price 2 div', 1]);
+  // Cheap with three as well: that is the answer. Hardly anybody sells them: the two are searched after them.
+  const cheap = await run({ three: 0.6 }), thin = await run({ sellers: 4 });
+  assert.deepEqual([cheap, thin].map(r => [r.count, r.sets.length, /^Reforge/.test(r.note!)]), [[1, 1, true], [2, 1, true]]);
+  // Nothing expensive in it, too few offers for two of them, or the table knows already: the two alone.
+  for (const plain of [await run({ expensive: 4 }), await run({ offers: 150 }), await run({ priced: true })]) assert.deepEqual([plain.count, plain.sets.length, /^Reforge/.test(plain.note!)], [1, 0, true]);
+});
 test('the reroll is advised from the table while the search still runs', async () => {
   const run = async ({ live = 0.4, gap = false, omen = true } = {}) => {
     let locked = false;

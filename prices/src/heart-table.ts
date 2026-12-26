@@ -106,14 +106,15 @@ export class PairTable {
     const entry = this.getTriple(mods);
     return (!entry || this.now() - entry.at > maxAge(entry, chaosPerDivine, mods.length)) && (this.unclear.get(keyOf(mods)) ?? 0) <= this.now();
   }
+  /** The most a modifier is known to bring together with one other. */
+  reach(mod: PoolMod): number { return Math.max(0, ...this.pool.map(m => m === mod ? 0 : this.get(m, mod)?.chaos ?? 0)); }
   /**
    * The partner whose missing price says most about a modifier: a prefix already taken, then the prefixes that carry the
    * most valuable known pairs. null: all of those are known.
    */
   missingPartner(mod: PoolMod, taken: PoolMod[]): PoolMod | null {
-    const best = (prefix: PoolMod) => Math.max(0, ...this.pool.map(m => m === prefix ? 0 : this.get(m, prefix)?.chaos ?? 0));
     return this.pool.filter(p => p.side === 'prefix' && p !== mod && (p.tier === 3 || (p.tier === 2 && taken.includes(p))) && this.possible(mod, p) && !excluded(p, taken.filter(t => t !== p)) && !this.get(mod, p))
-      .map(prefix => ({ prefix, rank: taken.includes(prefix) ? Infinity : best(prefix) })).sort((a, b) => b.rank === a.rank ? 0 : b.rank - a.rank)[0]?.prefix ?? null;
+      .map(prefix => ({ prefix, rank: taken.includes(prefix) ? Infinity : this.reach(prefix) })).sort((a, b) => b.rank === a.rank ? 0 : b.rank - a.rank)[0]?.prefix ?? null;
   }
 
   /**
