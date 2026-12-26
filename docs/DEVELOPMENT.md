@@ -45,7 +45,7 @@ It looks up pairs, every third modifier around a pair worth 2 divine or more, Ma
 
 While nothing is due, and fewer than 100 prices of the table are within the next two hours, it explores (`prices/src/table-scout.ts`): combinations of three with an expensive modifier whose pairs are all cheap and have at least 200 offers. It takes those first whose modifiers and pairs lifted a price before, and any of them every fifth time. What it learns from is the table itself, nothing else is stored.
 
-What players miss (`prices/src/table-requests.ts`) is searched in between, at most every fifth search while prices of the table are due. No player can send a price: the server searches each combination itself. It takes 40 combinations per address and day, keeps at most 200 waiting, and forgets addresses after a day. An optional `sample.json` in its data folder, a list of three modifier keys each, is searched once in the same way.
+What players miss (`prices/src/table-requests.ts`) is searched in between, at most every fifth search while prices of the table are due. No player can send a price: the server searches each combination itself. It takes 40 combinations per address and day, keeps at most 200 from players waiting (the operator's own lists do not count), and forgets addresses after a day. An optional `sample.json` in its data folder, a list of three modifier keys each, is searched once in the same way.
 
 Changes to the modifiers, the table or the search limits have to be brought there too.
 

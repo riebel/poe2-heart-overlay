@@ -7,7 +7,7 @@ import type { PairTable } from './heart-table.js';
 /** What a player's overlay sends: keys of modifiers, nothing about the player or the Heart's rolls. */
 export const reportSchema = z.object({ league: z.string().max(100), sets: z.array(z.array(z.string().max(80)).length(3)).min(1).max(10) });
 export const MAX_REPORT_BYTES = 4096;
-/** From one address in a day, and waiting altogether. */
+/** From one address in a day, and waiting altogether. The operator's own lists do not count: they must not keep players out. */
 const PER_DAY = 40, MOST_WAITING = 200;
 /** Addresses remembered in a day. More would be somebody with many of them, who must not fill the memory. */
 const MOST_SENDERS = 5000;
@@ -23,6 +23,9 @@ export class TableRequests {
   constructor(private readonly table: PairTable, private readonly now = Date.now) {}
   get size(): number { return this.waiting.size; }
 
+  /** How many of them a player asked for. */
+  private get fromPlayers(): number { return [...this.waiting.values()].filter(one => one.asked > 0).length; }
+
   /** sender: a player's address. Without one it comes from the operator's own lists: no limits, but players go first. Returns how many were taken. Whatever cannot be a Heart, has a recent price or too few offers already is left out. */
   add(sets: string[][], chaosPerDivine: number, sender?: string): number {
     if (this.now() - this.day >= DAY_MS) { this.day = this.now(); this.senders.clear(); }
@@ -34,7 +37,7 @@ export class TableRequests {
       if (!isPartOfHeart(mods) || !this.table.needs(mods, chaosPerDivine) || this.rare(mods)) continue;
       const key = mods.map(m => m.key).sort().join('+'), known = this.waiting.get(key);
       if (known) known.asked += sender === undefined ? 0 : 1;
-      else if (this.waiting.size < MOST_WAITING || sender === undefined) this.waiting.set(key, { mods, asked: sender === undefined ? 0 : 1 });
+      else if (sender === undefined || this.fromPlayers < MOST_WAITING) this.waiting.set(key, { mods, asked: sender === undefined ? 0 : 1 });
       else continue;
       if (sender !== undefined) this.senders.set(sender, sent + 1);
       taken++;

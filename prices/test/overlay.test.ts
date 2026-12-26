@@ -1737,6 +1737,11 @@ test('what players miss: only three modifiers of a Heart without a recent price,
   assert.equal(requests.add(many.slice(100), 25, 'z'), 0);
   for (let i = 0; i < 30; i++) requests.add(many.slice(i * 10, i * 10 + 40), 25, `sender ${i}`);
   assert.equal(requests.size, 200);
+  // The operator's own long lists keep no player out, and players still go first.
+  const both = new TableRequests(table, () => clock.now), asked = keys('Extra Chaos', 'Extra Cold', 'Crit Damage');
+  assert.ok(both.add(many, 25) > 200);
+  assert.equal(both.add([asked], 25, 'x'), 1);
+  assert.deepEqual(both.next(25)!.map(m => m.key).sort(), [...asked].sort());
   for (const wrong of [{ league: 'S', sets: [] }, { league: 'S', sets: [['a', 'b']] }, { league: 'S', sets: Array(11).fill(good) }]) assert.equal(reportSchema.safeParse(wrong).success, false);
   await done();
 });
