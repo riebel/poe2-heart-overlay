@@ -1585,13 +1585,14 @@ test('a cheap Heart with an expensive modifier is searched with three modifiers 
   // Nothing expensive in it, too few offers for two of them, or the table knows already: the two alone.
   for (const plain of [await run({ expensive: 4 }), await run({ offers: 150 }), await run({ priced: true })]) assert.deepEqual([plain.count, plain.sets.length, /^Reforge/.test(plain.note!)], [1, 0, true]);
 });
-test('few but dear offers for three wanted modifiers forbid a reforge', async () => {
+test('few but dear offers for three wanted modifiers forbid a reforge and a low price', async () => {
   // The Heart of 26 Dec 2026: 6 offers with rolls like these from 18 divine, "Reforge" because its best pair was 1 divine.
-  const run = async ({ asks = [18, 90, 95, 150, 150, 200], crit = '9% increased Critical Damage Bonus', limit = 1, omen = false } = {}) => {
+  const run = async ({ asks = [18, 90, 95, 150, 150, 200], crit = '9% increased Critical Damage Bonus', limit = 1, omen = false, pair = 1, sample = undefined as number[] | undefined } = {}) => {
     const taken = ['56% increased Evasion Rating from Equipped Body Armour', crit, 'Recover 1% of maximum Life on Kill'].map((text, i) => ({ slot: i + 1, text }));
     const options = ['47% increased Ice Crystal Life', '58% increased Energy Shield from Equipped Body Armour', '7% of Physical Damage prevented Recouped as Life'];
-    const { service, table, sent, searches, clock, done } = await setup(shorts => shorts.length === 3 ? { total: asks.length, divine: 0, asks } : { total: 132, divine: 1 }, 20, 0, { reforgeUpTo: () => limit, omen: async () => 1 });
-    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 600, chaos: 12 });
+    const { service, table, sent, searches, clock, done } = await setup(shorts => shorts.length === 3 ? { total: asks.length, divine: 0, asks } : { total: 132, divine: pair }, 20, 0, { reforgeUpTo: () => limit, omen: async () => 1 });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 600, chaos: pair > 1 && a === by('Energy Shield') && b === by('Evasion') ? pair * 25 : 12 });
+    if (sample) await table.store([by('Energy Shield'), by('Evasion'), by('Crit Damage')], { at: clock.now, offers: asks.length, chaos: null, sample: sample.map(divine => ({ chaos: divine * 25, rolls: [50, 50, 8] })) });
     for (const prefix of ['Energy Shield', 'Extra Lightning', 'Extra Fire']) await table.set(by(prefix), by('Extra Chaos'), { at: clock.now, offers: 519, chaos: 150 });
     if (omen) for (const prefix of pool.filter(m => m.tier === 3 && m.side === 'prefix')) await table.set(prefix, by('Evasion'), { at: clock.now, offers: 600, chaos: 5000 });
     if (omen) await service.handle({ type: 'omen', id: 1, taken });
@@ -1607,6 +1608,13 @@ test('few but dear offers for three wanted modifiers forbid a reforge', async ()
   assert.equal((await run({ crit: '8% increased Flask Charges gained' })).note, 'Reforge');
   // The player's own limit counts.
   assert.equal((await run({ limit: 20 })).note, 'Reforge');
+  // Above the limit the same: 2 divine by the pair, those like it from 18. Also when the table knew already that few are for sale, but dear ones.
+  for (const known of [undefined, [18, 90, 95]]) {
+    const sold = await run({ pair: 2, sample: known });
+    assert.deepEqual([sold.header, sold.index, sold.note, sold.keep], ['Reveal 4/4 · final price 2 div', 1, 'Keep · alike from 18 div', true]);
+  }
+  // Less than twice as much, two sellers, or none: the price stays.
+  for (const [pair, asks] of [[2, [3.8, 9, 9]], [10, [18, 90, 95]], [2, [18, 90]], [2, []]] as const) assert.match((await run({ pair, asks: [...asks] })).note!, /^List for/, `${pair}: ${asks.join()}`);
   // The omen's reroll would lose the Heart as well.
   const kept = await run({ omen: true });
   assert.deepEqual([kept.reroll, kept.index, kept.note], [undefined, 1, 'Keep · alike from 18 div']);
