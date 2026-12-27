@@ -200,3 +200,33 @@ test('missing, duplicate, poorly rolled or unaffordable comparisons leave the 10
   assert.equal(limited.checks.length, 0);
   assert.equal(limited.tag.title, '10 div');
 });
+
+test('a maximum resistance has no low roll and does not keep the four mods from being searched', async () => {
+  // 27 Dec 2026: "List for 50 c" by a table price for three mods, while Hearts with all four asked 5 divines and more.
+  const speeds = '6% increased Attack Speed while a Rare or Unique Enemy is in your Presence', others = ['21% increased Mana Regeneration Rate while moving', options[0]!];
+  const run = async (suffix: string, left = 20) => {
+    const t = table(), sent: OverlayMessage[] = [], four: number[] = [];
+    (t as any).save = async () => {};
+    await t.store([by('Extra Fire'), by('Attack Speed'), by('Attack Speed (Rare)')], { chaos: 50, offers: 69, at: now });
+    const site = {
+      status: async () => ({ requestsLeft: { search: left, fetch: 40 } }),
+      search: async (_league: string, stats: { id: string }[]) => {
+        const all = stats.length === 4, three = ['Extra Fire', 'Attack Speed', 'Attack Speed (Rare)'].every(s => stats.some(f => f.id === by(s).statId));
+        if (all) four.push(stats.length);
+        if (all) return { totalMatches: 2, listings: [listing(5, 'a', [fire.replace('9%', '11%'), suffix, speed, speeds.replace('6%', '5%')]), listing(10, 'b', [fire, suffix, speed, speeds])] };
+        return three ? { totalMatches: 67, listings: Array.from({ length: 10 }, (_, i) => listing(2, 'three' + i, [fire, speed, speeds])) } : { totalMatches: 0, listings: [] };
+      },
+    };
+    const service = new OverlayService(site as never, async () => rates, t, 'season', entries, m => sent.push(m), () => now);
+    await service.handle({ type: 'options', slot: 4, id: 1, taken: [fire, suffix, speed].map((text, i) => ({ slot: i + 1, text })), options: [...others, speeds] });
+    const answer = sent.at(-1)!;
+    assert.equal(answer.type, 'prices');
+    return [four.length, answer.header, answer.tags[2]!.title, answer.tags[2]!.note];
+  };
+  for (const element of ['Fire', 'Cold', 'Lightning'])
+    assert.deepEqual(await run(`+1% to Maximum ${element} Resistance`), [1, 'Reveal 4/4 · 4-mod offers 5–10 div', '5 div', 'List for 5 div']);
+  // A low roll of a wanted modifier that fits nothing still spares the search.
+  assert.equal((await run('5% increased Stun Threshold'))[0], 0);
+  // Without a search left the header says that nobody checked the price. The plus: this table has no prices for the other pairs.
+  assert.deepEqual(await run('+1% to Maximum Fire Resistance', 0), [0, 'Reveal 4/4 · search limit reached', '2+ div', 'List for 2 div']);
+});

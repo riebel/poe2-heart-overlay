@@ -1191,7 +1191,7 @@ test('Heart 28: both suffixes of a valuable Heart are checked, the better one se
   assert.equal(rich.tag.source, 'with Extra Cold + Life Recoup');
   // A cheap Heart: one look is enough. No search left: the table has to do.
   assert.deepEqual((await run(3)).three, ['Max Lightning Res']);
-  assert.deepEqual([(await run(13, 0)).three, (await run(13, 0)).header], [[], 'Reveal 4/4 · final price 13 div']);
+  assert.deepEqual([(await run(13, 0)).three, (await run(13, 0)).header], [[], 'Reveal 4/4 · search limit reached']);
 });
 test('a Heart that is worth most as it is gets advice from offers like it', async () => {
   const run = async (own: number | null, base = 1, three: number | null = null) => {
@@ -1944,7 +1944,7 @@ test('reveal 4 searches less the fewer searches are left, and never into the bre
   };
   const [full, some, one, none] = [await run(13), await run(7), await run(5), await run(4)];
   assert.ok(full.count > some.count && some.count >= one.count, [full, some, one].map(r => r.count).join());
-  assert.deepEqual([one.count, none.count, none.header, none.best.title, none.best.note], [1, 0, 'Reveal 4/4 · final price 10 div', '10 div', 'List for 10 div']);
+  assert.deepEqual([one.count, none.count, none.header, none.best.title, none.best.note], [1, 0, 'Reveal 4/4 · search limit reached', '10 div', 'List for 10 div']);
   assert.match(none.best.detail, /old$/);
 });
 test('without a live search the table price says Reforge up to the limit, and a price above it', async () => {

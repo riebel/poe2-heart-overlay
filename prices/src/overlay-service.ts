@@ -699,7 +699,9 @@ export class OverlayService {
     const best = Math.max(...result.map(v => v.chaos)), framed = result[index]?.chaos ?? best;
     // A reroll would lose it as well (not the modifiers taken), and whatever is behind a missing price there was no search left for.
     const rare = chosen?.rare !== undefined, again = !rare && !unknownPairs().some(([, b]) => !mods.includes(b)) && (!short || result.every(v => v.reliable)) && rerolls(result), hint = !rare && problem !== '' && likely(result);
-    const finalPrice = chosen?.four ? `4-mod offers ${chosen.four}` : `final price ${money(framed, divine)}`;
+    // A price to list for that no live search confirmed must not look like one that was (50c instead of 5 divines and more, 27 Dec 2026). Reforge stays as it is.
+    const unchecked = short && chosen !== undefined && !chosen.live && !chosen.rare && recommendation !== undefined && !recommendation.reforge;
+    const finalPrice = unchecked ? 'search limit reached' : chosen?.four ? `4-mod offers ${chosen.four}` : `final price ${money(framed, divine)}`;
     reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : typeof told === 'string' ? `Reveal 4/4 · ${told}` : `Reveal 4/4 · ${finalPrice}`, result, true, again ? undefined : recommendation, problem !== '', hint ? 'likely' : again && !problem);
   }
 
@@ -793,14 +795,15 @@ export class OverlayService {
     const [first, second] = [...sellers.values()].sort((a, b) => a - b);
     return sellers.size >= RARE_SELLERS && first! > this.reforge(divine) && second! >= RARE_DIVINES * divine ? first : undefined;
   }
-  /** Spend a search only when each mod has demand, a high roll on a wanted stat or a fit.
+  /** Spend a search only when each mod has demand, a high roll on a wanted stat or a fit. A wanted stat with one possible roll has no low one:
+   * +1% Max Fire Res kept a Heart at 2 divines whose equals asked 5 to 10 (27 Dec 2026).
    * A broader search with fewer than two results already rules out two sellers. */
   private worthFourSearch(heart: Found[], divine: number): boolean {
     if (!validHeart(heart)) return false;
     return heart.every((o, i) => {
       const others = heart.filter((_, j) => i !== j);
       if ((this.known(others.map(r => r.filter))?.offers ?? Infinity) < 2) return false;
-      return o.mod.tier === 3 || (o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.75) || this.table.reach(o.mod) >= EXPENSIVE_DIVINES * divine
+      return o.mod.tier === 3 || (o.mod.tier >= 2 && (oneRoll(o.mod) || (quality(o) ?? 0) >= 0.75)) || this.table.reach(o.mod) >= EXPENSIVE_DIVINES * divine
         || !!fit(o.mod, others.map(r => r.mod)).good;
     });
   }
@@ -1003,6 +1006,7 @@ const highRoll = (searched: Found[]) => searched.some(o => o.mod.tier >= 2 && (q
 const strongRoll = (o: Found) => o.mod.range !== undefined && o.mod.range[1] - o.mod.range[0] > 1 && (quality(o) ?? 0) >= 0.75;
 /** Every two and every three of a finished Heart. */
 const setsOf = (mods: PoolMod[]) => [...mods.map((_, i) => mods.filter((_, j) => i !== j)), ...mods.flatMap((a, i) => mods.slice(i + 1).map(b => [a, b]))];
+const oneRoll = ({ range }: PoolMod) => range !== undefined && range[0] === range[1];
 const plainName = (mod: PoolMod) => mod.short.replace(/ \((?:Prefix|Suffix)\)$/, '');
 const offersText = (offers: number) => `${offers} ${offers === 1 ? 'offer' : 'offers'}`;
 const textKey = (mods: { text: string }[]) => mods.map(m => m.text).join('|');
