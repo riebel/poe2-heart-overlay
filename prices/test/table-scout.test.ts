@@ -59,14 +59,38 @@ test('it leaves the searches to the table when many of its prices are due soon',
   const { table, settle, scout, clock } = setup();
   await settle();
   assert.ok(scout.next(DIVINE));
-  // All of the same age, limit 48 hours.
-  clock.now += 45 * HOUR;
+  // All of the same age, limit 24 hours for pairs from half a divine on.
+  clock.now += 21 * HOUR;
   assert.equal(table.dueWithin(2 * HOUR, DIVINE), 1);
   await table.store([by('Extra Lightning'), by('Extra Chaos')], { at: clock.now, offers: 500, chaos: 8 * DIVINE });
   assert.deepEqual([table.next(DIVINE), table.dueWithin(2 * HOUR, DIVINE), !!scout.next(DIVINE)], [null, 0, true]);
   clock.now += 1.5 * HOUR;
   assert.ok(table.dueWithin(2 * HOUR, DIVINE) >= 100);
   assert.deepEqual([table.next(DIVINE), scout.next(DIVINE)], [null, null]);
+});
+test('pairs from half a divine on are looked up daily, cheaper ones every two days', async () => {
+  const { table, set, settle, clock } = setup(), near = [by('Extra Fire'), by('Extra Cold')], cheap = [by('Extra Fire'), by('Armour')];
+  await settle();
+  clock.now += 23 * HOUR;
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.get(a, b)) set([a, b], 15);
+  await settle();
+  const due = (mods: PoolMod[], chaos: number, hours: number) => {
+    clock.now -= hours * HOUR; set(mods, chaos); clock.now += hours * HOUR;
+    const next = table.next(DIVINE), found = !!next && keyOf(next) === keyOf(mods);
+    set(mods, 15);
+    return found;
+  };
+  assert.deepEqual([due(near, 12.5, 23), due(near, 12.5, 25), due(cheap, 12, 25), due(cheap, 12, 47), due(cheap, 12, 49)], [false, true, false, false, true]);
+});
+test('a known pair that is no longer wanted is still looked up again', async () => {
+  const { table, set, settle, clock } = setup();
+  const left = pool.flatMap((a, i) => pool.slice(i + 1).map(b => [a, b])).find(([a, b]) => a!.statId !== b!.statId && (a!.side === 'prefix' || b!.side === 'prefix') && !table.isWanted(a!, b!))!;
+  await settle();
+  clock.now -= 60 * HOUR; set(left, 10); clock.now += 60 * HOUR;
+  assert.equal(keyOf(table.next(DIVINE)!), keyOf(left));
+  // One that was never looked up stays out: nobody asks for it.
+  (table as any).pairs.delete(keyOf(left));
+  assert.equal(table.next(DIVINE), null);
 });
 test('now and then it takes any combination, and it ends when all are known', async () => {
   const values = [0.1, 0.5], { table, settle, scout, clock } = setup(() => values.shift() ?? 0.99);

@@ -43,12 +43,14 @@ const MISSING_SUFFIX = 1.7;
 /** After those and every missing pair, but before prices that are only a little overdue. */
 const MISSING_AROUND = 1.3;
 const FORGOTTEN_MS = 7 * 24 * HOUR;
+/** Pairs below 1 divine but from here on are looked up daily: within two days a cheap one changes by a third in the middle, one in ten doubles or halves (27 Dec 2026). */
+const NEAR_DIVINES = 0.5;
 /** Valuable pairs move the advice most and are looked up again first. */
 function maxAge(entry: Entry, chaosPerDivine: number, mods: number): number {
   const divines = (entry.chaos ?? 0) / chaosPerDivine;
   // More than a hundred, nearly all valuable: every four hours they would take most of the searches.
   if (mods === 3) return (divines >= 2 ? 12 : 48) * HOUR;
-  return (divines >= 2 ? 4 : divines >= 1 ? 12 : 48) * HOUR;
+  return (divines >= 2 ? 4 : divines >= 1 ? 12 : divines >= NEAR_DIVINES ? 24 : 48) * HOUR;
 }
 
 export class PairTable {
@@ -234,13 +236,20 @@ export class PairTable {
     }
     return found;
   }
+  /** Known pairs that are not wanted any more, since the tier of a modifier has changed: every average still reads them, so they must not grow old. */
+  private leftPairs(): PoolMod[][] {
+    return [...this.pairs.keys()].flatMap(key => {
+      const [a, b, ...more] = key.split('+').map(part => this.byKey.get(part));
+      return a && b && !more.length && this.possible(a, b) && !this.isWanted(a, b) ? [[a, b]] : [];
+    });
+  }
   /** Known prices of three that are valuable themselves. They stay fresh when their pairs lose value and triples() drops them: reveal 4 still reads them. */
   private valuableTriples(chaosPerDivine: number): PoolMod[][] {
     return this.pricedTriples().filter(t => t.chaos >= VALUABLE_DIVINES * chaosPerDivine).map(t => t.mods);
   }
   /** Everything that is looked up again and again. The same three may come more than once. */
   private kept(chaosPerDivine: number, triples = this.triples(chaosPerDivine)): PoolMod[][] {
-    return [...this.wanted, ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.lifted(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)];
+    return [...this.wanted, ...this.leftPairs(), ...triples, ...this.around(chaosPerDivine).map(t => t.mods), ...this.lifted(chaosPerDivine), ...this.valuableTriples(chaosPerDivine)];
   }
   /** How many of those are missing or reach their age limit within this time. */
   dueWithin(ms: number, chaosPerDivine: number): number {
