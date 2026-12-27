@@ -180,17 +180,80 @@ test('white starts above the limit for reforging, whatever the user chose', asyn
   assert.equal(await bar(0), 'b74% s17% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
 });
 test('the same average: the option with the higher chance gets the frame', async () => {
-  // Heart of 25 Dec 2026: Thorns Crit got above the limit for reforging more often, Attack Speed just missed it and got the frame for its demand.
+  // Heart of 25 Dec 2026: Thorns Crit got above the limit for reforging more often, and Attack Speed got the frame for its demand.
   const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }));
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
   for (const prefix of ['Extra Fire', 'Extra Cold', 'Extra Chaos', 'Skill Speed']) await fill('Thorns Crit', prefix, 1.08);
-  for (const prefix of ['Extra Fire', 'Extra Cold', 'Extra Chaos', 'Skill Speed']) await fill('Attack Speed (Rare)', prefix, 1);
-  await fill('Attack Speed (Rare)', 'Exposure', 0.8);
+  for (const prefix of ['Extra Fire', 'Extra Cold']) await fill('Attack Speed (Rare)', prefix, 1.67);
   await service.handle({ type: 'options', id: 1, slot: 1, taken: [], options: ['+2.55% to Thorns Critical Hit Chance', 'Charms applied to you have 24% increased Effect', '7% increased Attack Speed while a Rare or Unique Enemy is in your Presence'] });
   await done();
   const { tags } = last(sent);
   assert.equal(tags[0]!.chip, `${tags[2]!.chip} · best chance`);
   assert.deepEqual(tags.map(t => t.best), [true, false, false]);
+});
+test('Hearts that end up as Reforge count as material in the average', async () => {
+  // Heart of 27 Dec 2026: Flask Charges got the frame with 2 to 1.9 divines, only because the table knew more prices of 0.7 to 1 divine for it. Above the limit both could become the same.
+  const ask = async (reforgeUpTo?: number) => {
+    const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 0, 0, { reforgeUpTo: () => reforgeUpTo });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+    for (const suffix of ['Mana to Life Cost', 'Flask Charges']) await fill(suffix, 'Extra Chaos', 7);
+    for (const prefix of ['Extra Fire', 'Extra Lightning', 'Extra Cold', 'Skill Speed']) await fill('Flask Charges', prefix, 1);
+    await service.handle({ type: 'options', id: 1, slot: 2, taken: [{ slot: 1, text: '58% increased Energy Shield from Equipped Body Armour' }],
+      options: ['12% increased Life Regeneration rate', '3% of Skill Mana Costs Converted to Life Costs', '5% increased Flask Charges gained'] });
+    await done();
+    return last(sent).tags.map(t => t.chip!.split(' · ')[0]);
+  };
+  const chaos = (chip: string) => parseFloat(chip.slice(2)) * (chip.endsWith('div') ? 25 : 1);
+  const [none, mana, flask] = await ask();
+  assert.equal(mana, flask);
+  assert.ok(chaos(mana!) > chaos(none!), `${mana} over ${none}`);
+  // With a lower limit the same Hearts are sold, and count with their price.
+  const [, low, sold] = await ask(0.5);
+  assert.equal(low, mana);
+  assert.ok(chaos(sold!) > chaos(low!), `${sold} over ${low}`);
+});
+test('without an exchange rate the omen still counts every price', async () => {
+  const { table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 0);
+  const service = new OverlayService({ status: async () => ({ requestsLeft: { search: 0, fetch: 0 }, policies: {} }) } as any, async () => null, table, 'Season', entries, message => sent.push(message), () => clock.now, { omen: async () => 1 });
+  await fill('Extra Chaos', 'Rage on Hit', 40);
+  await service.handle({ type: 'omen', id: 1, taken: heart17 });
+  await done();
+  assert.match(last(sent).tags[0]!.detail, /^adds about [1-9]\d*c, costs \?$/);
+});
+test('a price without the option says so, also beside the offers with equal rolls', () => {
+  const value = (mod: string, detail: string) => ({ mod: by(mod), chaos: 325, detail, reliable: true });
+  const tags = (advice?: { note: string; rivals: string }) => toTags([value('Extra Chaos', '297 offers without this mod'), value('Extra Fire', '40 offers')], 25, { index: 0, reason: 'fit' }, [], advice).map(t => t.detail);
+  assert.deepEqual(tags(), ['297 offers without this mod', '40 offers']);
+  // One line has no room for all of it.
+  assert.deepEqual(tags({ note: 'List for 13 div', rivals: '10 equal from 13 div' }), ['without this mod', '40 offers']);
+});
+test('with nothing but Reforge ahead the dearest Heart still gets the frame', async () => {
+  const { service, table, sent, clock, fill, done } = await setup(() => ({ total: 100, divine: 1 }), 0);
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  await fill('Exposure', 'Life Regen', 1);
+  // Rage on Hit is wanted more, but such a Heart is worth 10 chaos.
+  await service.handle({ type: 'options', id: 1, slot: 3, taken: heart17.slice(0, 2), options: ['Gain 1 Rage on Melee Hit', '12% increased Life Regeneration rate', '5% increased Flask Charges gained'] });
+  await done();
+  assert.deepEqual(last(sent).tags.map(t => [t.title, t.chip, t.best]), [['10c', 'Ø 10c', false], ['1 div', 'Ø 10c · close call', true], ['10c', 'Ø 10c', false]]);
+});
+test('the omen gains nothing from Hearts that end up as Reforge, and a sure Reforge loses against any chance', async () => {
+  const taken = [by('Exposure'), by('Stun Threshold'), by('Rage on Hit')], limit = 1.049 * 25;
+  const { service, table, sent, fill, clock, done } = await setup(() => ({ total: 100, divine: 1 }), 20, 0, { omen: async () => 1 });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  for (const prefix of ['Extra Fire', 'Extra Cold', 'Culling', 'Minion Revive', 'Mana Cost']) await fill(prefix, 'Rage on Hit', 1);
+  const gain = (reforge: number) => { const { plain, withOmen } = omenValue(table, taken, 25, 0, reforge); return withOmen - plain; };
+  assert.equal(gain(limit), 0);
+  assert.ok(gain(0) > 1);
+  // The live price of a taken modifier within the limit is no floor either, one above it is.
+  assert.deepEqual([omenValue(table, taken, 25, 25, limit).plain, omenValue(table, taken, 25, 50, limit).plain].map(Math.round), [10, 50]);
+  await service.handle({ type: 'omen', id: 1, taken: heart17 });
+  assert.equal(last(sent).tags[0]!.best, false);
+  // Used all the same: three options at 1 divine are reforged, one in many tries brings 3 divines. The average is below 1 divine, but nothing is lost.
+  await fill('Extra Chaos', 'Rage on Hit', 3);
+  await service.handle({ type: 'omen', id: 2, taken: heart17 });
+  await service.handle({ type: 'options', id: 3, slot: 4, taken: heart17, options: ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'], reroll: true });
+  assert.deepEqual([last(sent).header, last(sent).reroll], ['Final price 1 div · reroll now', true]);
+  await done();
 });
 test('reveals 1 to 3: average, now, chance and best case do not contradict each other', async () => {
   const names = ['Extra Fire', 'Extra Cold', 'Extra Lightning'];
@@ -255,7 +318,7 @@ test('reveals 1 to 3 answer from the table without a single search', async () =>
   const answer = last(sent);
   assert.deepEqual([answer.id, answer.final, answer.header, searches.length], [7, true, 'Reveal 3/4', 0]);
   assert.deepEqual(answer.tags.map(t => t.best), [false, true, false]);
-  assert.deepEqual(answer.tags.map(read), ['20c | Ø 20c | b100% | nothing better known', '1.8 div | Ø 1.8 div | b100% | nothing better known', '20c | Ø 20c | b100% | nothing better known']);
+  assert.deepEqual(answer.tags.map(read), ['20c | Ø 10c | b100% | nothing better known', '1.8 div | Ø 1.8 div | b100% | nothing better known', '20c | Ø 10c | b100% | nothing better known']);
   await done();
 });
 test('without the price table there is neither a guess nor a search, and the answer follows once it is there', async () => {
@@ -474,7 +537,7 @@ test('Heart 21: reveal 3 checks three modifiers together, reveal 4 keeps their v
   await service.handle({ type: 'options', id: 2, slot: 4, taken: heart21, options: junk });
   const four = last(sent), best = four.tags.find(t => t.best)!;
   assert.deepEqual([four.final, four.header, searches.length], [true, 'Reveal 4/4 · final price 13 div', 6]);
-  assert.deepEqual([best.title, best.source, best.detail], ['13 div', 'even without this mod', '47 offers']);
+  assert.deepEqual([best.title, best.source, best.detail], ['13 div', 'even without this mod', '47 offers without this mod']);
   assert.match(best.note!, /^List for 13 div$/);
   await done();
 });
@@ -1147,12 +1210,12 @@ test('a Heart that is worth most as it is gets advice from offers like it', asyn
   };
   // 26 Dec 2026, 04:41: 1 div with a limit of 1 div is a reforge.
   const cheap = await run(1);
-  assert.deepEqual([cheap.note, cheap.title, cheap.source, cheap.detail], ['Reforge', '1 div', 'even without this mod', '300 offers']);
+  assert.deepEqual([cheap.note, cheap.title, cheap.source, cheap.detail], ['Reforge', '1 div', 'even without this mod', '300 offers without this mod']);
   // All three of its own modifiers first, the best two only when there are too few offers. No second look at an option that stays behind.
   assert.deepEqual([cheap.searches.length, cheap.searches.slice(-2)], [4, [['Extra Chaos', 'Crit Damage', 'Spell Crit'], ['Extra Chaos', 'Crit Damage']]]);
   // 04:43: the three together are worth 2 divines with 180 offers.
   const crit = await run(1, 1, 2);
-  assert.deepEqual([crit.title, crit.detail, crit.searches.length], ['2 div', '180 offers', 3]);
+  assert.deepEqual([crit.title, crit.detail, crit.searches.length], ['2 div', '180 offers without this mod', 3]);
   assert.match(crit.note!, /^List for/);
   assert.match((await run(2, 1.6)).note!, /^List for 50 c|^List for 2 div/);
   // Too few offers like it: the price table has to do.
@@ -1903,7 +1966,7 @@ test('an expensive modifier alone does not prevent a Reforge', async () => {
     return { note: tag.note, detail: tag.detail, searches: searches.map(s => s.join('+')) };
   };
   const seen = await run();
-  assert.match(seen.detail, /old$/, JSON.stringify(seen));
+  assert.match(seen.detail, /old, without this mod$/, JSON.stringify(seen));
   assert.deepEqual([seen.note, seen.searches.some(s => s.includes('Energy Shield'))], ['Reforge', true]);
   for (const doubt of [{ left: 0 }, { other: 'ES to Stun' }]) assert.equal((await run(doubt)).note, 'Reforge');
 });
@@ -2059,7 +2122,7 @@ test('three taken modifiers whose table price is high are never reforged for wan
   assert.equal((await ask()).note, 'Reforge');
   await table.store(['Exposure', 'Stun Threshold', 'Life Recoup'].map(by), { at: clock.now - 14 * HOUR, offers: 100, chaos: 200 });
   const best = await ask();
-  assert.deepEqual([best.title, best.source, best.detail], ['8 div', 'even without this mod', 'price 14 h old']);
+  assert.deepEqual([best.title, best.source, best.detail], ['8 div', 'even without this mod', 'price 14 h old, without this mod']);
   assert.match(best.note!, /^List for /);
   // The omen builds on it as well: nothing it brings is worth more.
   await service.handle({ type: 'omen', id: 2, taken });

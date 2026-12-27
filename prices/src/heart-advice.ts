@@ -5,6 +5,11 @@ import type { PairTable } from './heart-table.js';
 
 /** A Heart without a wanted pair is still reforging material. */
 export const MATERIAL_CHAOS = 10;
+/**
+ * What a finished Heart brings in an average. reforge: up to this many chaos it is reforged, so it counts as material and not as its price. Flask Charges beat Mana to Life Cost by 2 to 1.9 divines
+ * only through Hearts for 0.7 to 1 divine, which all end up as Reforge (27 Dec 2026).
+ */
+export const kept = (chaos: number, reforge: number) => chaos <= reforge ? Math.min(chaos, MATERIAL_CHAOS) : chaos;
 const OFFERED = 3;
 
 /** Expected best of three different modifiers drawn at random, when the best one is always taken. */
@@ -43,8 +48,8 @@ const pairValue = (table: Pairs, a: PoolMod, b: PoolMod) => table.get(a, b)?.cha
 export function expectedValue(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0): number {
   return prospects(table, taken, nextSlot, triples, worth).chaos;
 }
-/** The expected value, and how likely the Heart ends up at each of these prices or above, when the option with the highest one is always taken. */
-export function prospects(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0, goals: number[] = []): { chaos: number; chances: number[] } {
+/** The expected value, and how likely the Heart ends up at each of these prices or above (goals, none of them within the limit for reforging), when the option with the highest one is always taken. reforge: see kept. */
+export function prospects(table: Pairs, taken: PoolMod[], nextSlot: number, triples: { mods: PoolMod[]; chaos: number }[] = [], worth = 0, goals: number[] = [], reforge = 0): { chaos: number; chances: number[] } {
   const withMod = new Map<PoolMod, { others: PoolMod[]; chaos: number }[]>();
   for (const { mods, chaos } of triples) for (const mod of mods) withMod.set(mod, [...withMod.get(mod) ?? [], { others: mods.filter(m => m !== mod), chaos }]);
   const together = (mod: PoolMod, mods: PoolMod[]) => {
@@ -54,7 +59,7 @@ export function prospects(table: Pairs, taken: PoolMod[], nextSlot: number, trip
   };
   const known = new Map<string, number[]>();
   const visit = (mods: PoolMod[], best: number, slot: number): number[] => {
-    if (slot > 4) return [best, ...goals.map(goal => best >= goal ? 1 : 0)];
+    if (slot > 4) return [kept(best, reforge), ...goals.map(goal => best >= goal ? 1 : 0)];
     const key = `${slot}|${mods.map(m => m.key).sort().join('|')}`, cached = known.get(key);
     if (cached !== undefined) return cached;
     const values = [], weights: number[] = [];
@@ -143,12 +148,12 @@ function drawValue(mods: PoolMod[], values: number[]) {
 /** Both ways of playing reveal 3 can still buy an omen for reveal 4. Decide and pay for it
  * separately for each possible suffix, before comparing the three options of reveal 3.
  * worths: live prices of the taken modifiers together with one of these suffixes. */
-export function thirdOmenValue(table: OmenTable, taken: PoolMod[], divine: number, cost: number | null, worths?: ReadonlyMap<PoolMod, number>) {
+export function thirdOmenValue(table: OmenTable, taken: PoolMod[], divine: number, cost: number | null, worths?: ReadonlyMap<PoolMod, number>, reforge = 0) {
   const eligible = table.pool.filter(m => m.side === 'suffix' && !excluded(m, taken));
   const triples = table.allTriples(divine);
   let missing = 0, missingTriples = 0;
   const values = eligible.map(mod => {
-    const last = lastReveal(table, [...taken, mod], divine, cost, worths?.get(mod) ?? 0, triples);
+    const last = lastReveal(table, [...taken, mod], divine, cost, worths?.get(mod) ?? 0, reforge, triples);
     missing += last.missing;
     missingTriples += last.missingTriples;
     return last.net;
@@ -158,8 +163,8 @@ export function thirdOmenValue(table: OmenTable, taken: PoolMod[], divine: numbe
 }
 
 /** Compare suffixes by net return. The bars still describe prices of the finished Heart. */
-export function lastReveal(table: OmenTable, taken: PoolMod[], divine: number, cost: number | null, worth = 0, triples = table.allTriples(divine)) {
-  const last = omenValue(table, taken, divine, worth, triples);
+export function lastReveal(table: OmenTable, taken: PoolMod[], divine: number, cost: number | null, worth = 0, reforge = 0, triples = table.allTriples(divine)) {
+  const last = omenValue(table, taken, divine, worth, reforge, triples);
   const use = cost !== null && worthOmen(last.withOmen - last.plain, cost);
   const net = use ? last.withOmen - cost : last.plain;
   return { net, use, chance: (limit: number) => last.chance(limit, use), missing: last.missing, missingTriples: last.missingTriples };
@@ -169,10 +174,11 @@ export function lastReveal(table: OmenTable, taken: PoolMod[], divine: number, c
  * The omen shows the options of reveal 4 a second time if wanted, so it pays when the first three are worse than average.
  * worth: live price of the three modifiers together, if known. It counts instead of the table's prices for two of them.
  * finals: what the Heart is worth with one of these prefixes, where a live search told. It counts instead of the table's prices for that prefix.
+ * reforge: see kept.
  * missing: share of the pairs that matter for reveal 4 and have no price yet.
  * missingTriples: the same for three modifiers together, 0 if none of them is worth a search.
  */
-export function omenValue(table: OmenTable, taken: PoolMod[], chaosPerDivine: number, worth = 0, all = table.allTriples(chaosPerDivine), finals?: ReadonlyMap<PoolMod, number>) {
+export function omenValue(table: OmenTable, taken: PoolMod[], chaosPerDivine: number, worth = 0, reforge = 0, all = table.allTriples(chaosPerDivine), finals?: ReadonlyMap<PoolMod, number>) {
   const triples = all.flatMap(mods => {
     const open = mods.filter(m => !taken.includes(m));
     return open.length === 1 && open[0]!.side === 'prefix' && !excluded(open[0]!, taken) ? [{ mod: open[0]!, entry: table.getTriple(mods) }] : [];
@@ -183,8 +189,8 @@ export function omenValue(table: OmenTable, taken: PoolMod[], chaosPerDivine: nu
   const values = eligible.map(mod => {
     for (const other of taken) if (table.isWanted(mod, other)) { wanted++; if (!table.get(mod, other)) unknown++; }
     const final = finals?.get(mod);
-    if (final !== undefined) return Math.max(floor, final);
-    return Math.max(floor, ...taken.map(other => pairValue(table, mod, other)), ...triples.map(t => t.mod === mod ? t.entry?.chaos ?? 0 : 0));
+    if (final !== undefined) return kept(Math.max(floor, final), reforge);
+    return kept(Math.max(floor, ...taken.map(other => pairValue(table, mod, other)), ...triples.map(t => t.mod === mod ? t.entry?.chaos ?? 0 : 0)), reforge);
   });
   const draw = drawValue(eligible, values);
   const above = (limit: number) => expectedBest(values.map(v => Number(v >= limit)), eligible.map(m => m.weight ?? 1));

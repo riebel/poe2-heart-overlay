@@ -124,7 +124,9 @@ The overlay gives priority to triples with compatible mods. A missing pair elsew
 
 When the leading option is worth 2 divines or more and each of its modifiers is wanted, has a high roll or fits the others, one more search asks for all four, if the budget allows (`worthFourSearch`). Two sellers within 25% raise the price, three above three times the estimate. Of two that are far apart the cheaper one is the price to list for, and the header shows the range.
 
-The omen's reroll is advised when the best option is more than 10% below what another try brings on average (`rerolls`). Live prices of the open Heart replace the table in that average too. At reveal 4 an option up to the reforge limit has nothing to lose: there any lead of the average is enough.
+In every average, for reveals 1 to 3 and for the omen, a finished Heart up to the reforge limit counts as 10 chaos (`kept` in `prices/src/heart-advice.ts`), like the brown part of the bar. Between options with the same average on the screen, the average with those Hearts at their price (`asPriced`) decides where it is more than 10% higher, but never against the chance on the screen.
+
+The omen's reroll is advised when the best option is more than 10% below what another try brings on average (`rerolls`). Live prices of the open Heart replace the table in that average too. At reveal 4 an option up to the reforge limit has nothing to lose: there it counts as 10 chaos as well, and any lead of the average is enough.
 
 The price of a Heart is the third-cheapest independent offer with a relaxed roll filter. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`). Beyond that, three sellers must agree within 25% of the cheapest comparable offer, with a top-decile demanded roll or all four mods matched. The ten-minute search cache retains all parsed Heart stats. A stricter filter can be answered locally only for the same stats when every offer was loaded and every relevant value was read.
 

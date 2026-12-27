@@ -104,13 +104,13 @@ const OMEN_CLEAR = 2;
 type Live = { chaos: number; mods: PoolMod[]; offers: number; detail: string; source: string; partner: PoolMod; own: (number | null)[]; rivals: Rival[] };
 /** What the modifiers already taken are worth without the fourth one. */
 type Base = { mods: PoolMod[]; chaos: number; detail: string; live?: Live };
-const WITHOUT = 'even without this mod';
+const WITHOUT = 'even without this mod', LEFT_OUT = 'without this mod';
 type Found = { mod: PoolMod; filter: StatFilter; value: number | null };
 /** Two amounts in chaos that divide the bars. */
 type Limits = [lower: number, upper: number];
 /** average: chaos is no price but the mean over what the next reveals can bring. chance: how likely it reaches this many chaos.
- * goals: see goalsOf. now: what the Heart fetches as it is, at least that if open. steps: what is missing to get more below the lower limit, from there to the upper one, and above. */
-type Average = { goals: number[]; chance: (chaos: number) => number; now: { chaos: number; open: boolean }; steps: (limits: Limits) => (Step | null)[]; lastOmen?: boolean };
+ * asPriced: the same mean with Hearts within the limit for reforging at their price. goals: see goalsOf. now: what the Heart fetches as it is, at least that if open. steps: what is missing to get more below the lower limit, from there to the upper one, and above. */
+type Average = { goals: number[]; chance: (chaos: number) => number; now: { chaos: number; open: boolean }; steps: (limits: Limits) => (Step | null)[]; asPriced: () => number; lastOmen?: boolean };
 /** priced: the modifiers a table price belongs to. rare: similar Hearts start far above the estimate. four: the two lowest independent asks for all four mods, for the header only: wishes are no estimate. */
 type Value = { mod: PoolMod | null; chaos: number; detail: string; reliable: boolean; source?: string; live?: Live; priced?: PoolMod[]; average?: Average; rare?: number; four?: string };
 /** In divines, after the user's limit for reforging. */
@@ -259,8 +259,8 @@ export class OverlayService {
     const cost = rates && !unread ? price : null;
     const divine = rates?.chaosPerDivine ?? Infinity, table = forecast(this.table, rolled, divine, this.now());
     const { plain, withOmen, missing, missingTriples } = slot === 3
-      ? thirdOmenValue(table, mods, divine, cost)
-      : omenValue(table, mods, divine, this.triples.get(textKey(taken))?.live.chaos ?? 0);
+      ? thirdOmenValue(table, mods, divine, cost, undefined, this.reforge(divine))
+      : omenValue(table, mods, divine, this.triples.get(textKey(taken))?.live.chaos ?? 0, this.reforge(divine));
     const gain = withOmen - plain, show = (chaos: number) => rates ? money(chaos, rates.chaosPerDivine) : `${Math.round(chaos)}c`;
     const yes = worthOmen(gain, cost), close = cost !== null && !yes && gain >= cost * (1 - OMEN_MARGIN);
     const clear = cost !== null && (gain > cost * OMEN_CLEAR || gain * OMEN_CLEAR < cost);
@@ -317,9 +317,9 @@ export class OverlayService {
     const rerolls = (now: Value[], share = 1) => {
       const { first = [] } = omen ?? {};
       if (!omen || unread || !found.every(o => o) || options.filter((o, i) => o === first[i]).length < 2) return false;
-      const best = Math.max(...now.map(v => v.chaos));
-      // What would be reforged anyway has nothing to lose.
-      return best + 1e-8 < freshDraw() * Math.min(share, slot === 4 && this.isMaterial(best, divine) ? 1 : REROLL_BELOW);
+      const best = Math.max(...now.map(v => v.chaos)), material = slot === 4 && this.isMaterial(best, divine);
+      // What would be reforged anyway has nothing to lose, and counts as little as in the average of another try. Whether to leave out searches is still asked by its price: it can be too low.
+      return (material && share === 1 ? Math.min(best, MATERIAL_CHAOS) : best) + 1e-8 < freshDraw() * Math.min(share, material ? 1 : REROLL_BELOW);
     };
     /**
      * What another try brings on average. Live prices of this Heart count there as well as for the options:
@@ -341,7 +341,7 @@ export class OverlayService {
       const open = slot === 3 && mods.length === 2 ? found.flatMap((option, i) => option && mods.every(m => m.statId !== option.mod.statId)
         && Math.max(worth, bestPartner(this.table, option.mod, mods)?.chaos ?? 0) >= VALUABLE_DIVINES * divine ? [{ option, i }] : []) : [];
       const worths = new Map<PoolMod, number>();
-      if (omen && slot === 3) freshDraw = () => worths.size ? thirdOmenValue(forecasts(), mods, divine, omen.cost, worths).plain : omen.average;
+      if (omen && slot === 3) freshDraw = () => worths.size ? thirdOmenValue(forecasts(), mods, divine, omen.cost, worths, this.reforge(divine)).plain : omen.average;
       const { left } = await this.budget();
       let problem = '';
       if (!open.length) {
@@ -393,7 +393,7 @@ export class OverlayService {
     if (omen) freshDraw = () => {
       if (!base?.live && !live.size) return omen.average;
       const now = values(), finals = new Map(found.flatMap((o, i) => o && live.has(o.mod) ? [[o.mod, now[i]!.chaos] as const] : []));
-      return omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, undefined, finals).plain;
+      return omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, this.reforge(divine), undefined, finals).plain;
     };
     const optionPairs = livePairs(this.table, mods, found.flatMap(o => o?.mod ?? []), MAX_LIVE_PAIRS);
     // Is the Heart already worth more than any option makes it? Then the question is what each one adds to that.
@@ -773,7 +773,7 @@ export class OverlayService {
   }
   /** What the few sellers of three of these modifiers ask at least, by the searches of the last minutes with the rolls of this Heart. Undefined: nobody, too few, or too little. */
   private rare(heart: Found[], divine: number): number | undefined {
-    const limit = reforgeLimit(this.market.reforgeUpTo?.() ?? 1, divine);
+    const limit = this.reforge(divine);
     const found = heart.flatMap((_, i) => {
       const three = heart.filter((_, j) => j !== i), answer = three.length === 3 && this.known(three.map(o => o.filter));
       if (!answer || answer.offers >= MIN_OFFERS) return [];
@@ -826,6 +826,8 @@ export class OverlayService {
     return taken.filter(m => m.statId !== option.statId && m !== partner)
       .sort((a, b) => (this.table.get(option, b)?.chaos ?? 0) - (this.table.get(option, a)?.chaos ?? 0) || b.tier - a.tier);
   }
+  /** The user's limit in chaos. Without an exchange rate nobody knows it, and every price counts. */
+  private reforge(divine: number): number { return divine === Infinity ? 0 : reforgeLimit(this.market.reforgeUpTo?.() ?? 1, divine); }
   /** Too little to be worth listing, by the user's own limit. */
   private isMaterial(chaos: number, divine: number): boolean { return listingPrice(chaos, divine, [], [], this.market.reforgeUpTo?.()).reforge; }
   /** The most valuable combination among the modifiers taken: live from reveal 3, otherwise all three or the best pair by the table. */
@@ -867,7 +869,7 @@ export class OverlayService {
     const rare = Math.max(0, ...values.map(v => v.rare ?? 0));
     if (rare) return { index: values.findIndex(v => v.rare === rare), reason: '' };
     const goal = sharedGoal(values, divine);
-    const options = values.flatMap(({ mod, chaos, average }) => mod ? { mod, chaos, shown: money(chaos, divine), ...(average ? { chance: wholePercent(average.chance(goal)) } : {}) } : []);
+    const options = values.flatMap(({ mod, chaos, average }) => mod ? { mod, chaos, shown: money(chaos, divine), ...(average ? { chance: wholePercent(average.chance(goal)), asPriced: average.asPriced } : {}) } : []);
     return options.length === values.length ? choose(this.table, options, taken, slot, this.market.meta ?? null) : null;
   }
   /** One pair to look up for each option that lacks prices and could still be the best one. */
@@ -882,7 +884,7 @@ export class OverlayService {
     const mod = option.mod, taken = own.map(o => o.mod), table = forecast(this.table, [...own, option], divine, this.now());
     const known = [...taken, mod], triples = table.triples(), price = worth || worthNow(table, known), now = Math.max(MATERIAL_CHAOS, price ?? 0);
     const open = known.some((a, i) => known.slice(i + 1).some(b => this.table.isWanted(a, b) && !this.table.get(a, b)));
-    const goals = goalsOf(divine, this.market.reforgeUpTo?.());
+    const goals = goalsOf(divine, this.market.reforgeUpTo?.()), reforge = this.reforge(divine);
     // What would read the same as now is no step, unless it is above the limit for reforging and now is not. A price on the limit itself counts, as it does in the bar.
     const least = now < readsAs(1) * divine ? now : Math.min(readsAbove(now, divine), now < goals[0]! ? goals[0]! : Infinity) * (1 - 1e-9);
     // By the same prices as the bar: with an omen possible that is every known price of three.
@@ -892,21 +894,22 @@ export class OverlayService {
     const average = { goals, now: { chaos: now, open: !worth && open }, steps: next };
     // Compare the actual suffixes on the same basis as a fresh draw, including live prices and rolls.
     if (lastCost !== null) {
-      const last = lastReveal(table, known, divine, lastCost, worth);
-      return { ...base, chaos: last.net, average: { ...average, chance: last.chance, lastOmen: last.use } };
+      const last = lastReveal(table, known, divine, lastCost, worth, reforge);
+      return { ...base, chaos: last.net, average: { ...average, chance: last.chance, lastOmen: last.use, asPriced: () => lastReveal(table, known, divine, lastCost, worth).net } };
     }
-    const { chaos, chances } = prospects(table, known, slot + 1, triples, worth, goals);
+    const { chaos, chances } = prospects(table, known, slot + 1, triples, worth, goals, reforge);
     const asked = new Map(goals.map((goal, i) => [goal, chances[i]!]));
     // Other limits depend on all three options, so they are worked out when they are asked for.
     const chance = (limit: number) => {
-      if (!asked.has(limit)) asked.set(limit, prospects(table, known, slot + 1, triples, worth, [limit]).chances[0]!);
+      if (!asked.has(limit)) asked.set(limit, prospects(table, known, slot + 1, triples, worth, [limit], reforge).chances[0]!);
       return asked.get(limit)!;
     };
-    return { ...base, chaos, average: { ...average, chance } };
+    return { ...base, chaos, average: { ...average, chance, asPriced: () => prospects(table, known, slot + 1, triples, worth).chaos } };
   }
+  /** "297 offers" beside all three options looked as if each of them had been searched, but it was the same pair of modifiers taken (27 Dec 2026). */
   private finished(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, base: Base | null, priced: PoolMod[][] = [], settled: (a: PoolMod, b: PoolMod) => boolean = () => false): Value {
     const value = this.withPartner(mod, taken, live, checked, priced, settled);
-    return base && base.chaos > value.chaos ? { mod, chaos: base.chaos, detail: base.detail, source: WITHOUT, reliable: true, ...(base.live ? { live: base.live } : { priced: base.mods }) } : value;
+    return base && base.chaos > value.chaos ? { mod, chaos: base.chaos, detail: `${base.detail}${base.live ? '' : ','} ${LEFT_OUT}`, source: WITHOUT, reliable: true, ...(base.live ? { live: base.live } : { priced: base.mods }) } : value;
   }
   /** The dearest table price of a modifier with one or two of the taken ones. A live price replaces the table for the modifiers it was asked with and for each of them alone, not for others. asked: sets to leave out, whatever the answer was. */
   private tableBest(mod: PoolMod, taken: PoolMod[], priced: PoolMod[][] = [], asked: PoolMod[][] = []): { set: PoolMod[]; chaos: number; at: number } | null {
@@ -1056,7 +1059,9 @@ export function toTags(values: Value[], divine: number, choice: Choice | null, t
     const why = warn ? 'bad fit' : best ? reason || (comparable || advice ? '' : 'likely best') : '';
     if (!v.average) {
       const told = best && advice ? advice : undefined;
-      return { title: !v.mod ? '?' : amount(v.chaos, v.reliable), detail: `${v.detail}${told?.best ? ' · best rolls' : ''}`, best, warn, ...source, ...(why ? { chip: why } : {}),
+      // Both do not fit in one line beside the offers with equal rolls. The other two boxes still show how many there are.
+      const detail = told?.rivals && v.detail.endsWith(LEFT_OUT) ? LEFT_OUT : v.detail;
+      return { title: !v.mod ? '?' : amount(v.chaos, v.reliable), detail: `${detail}${told?.best ? ' · best rolls' : ''}`, best, warn, ...source, ...(why ? { chip: why } : {}),
         ...(told ? { note: told.note, ...(told.rivals ? { rivals: told.rivals } : {}), ...(told.reforge ? { reforge: true } : {}) } : {}) };
     }
     const { chance, now } = v.average, bar = shares(chance(limits[0]), chance(limits[1])), all = v.average.steps(limits);

@@ -34,7 +34,7 @@ Other game languages are planned. You need Windows 10 or 11. The standalone vers
 
 The green frame is the option to take. Next to every option, from top to bottom:
 
-- **Ø** on the frame is what such a Heart ends up at on average. The highest one gets the green frame, but a **bad fit** loses it to an option that is nearly as good and has the same chance. If two show the same, the reason for the choice stands next to it, for example **best fit** (goes well with your other modifiers) or **best chance** (clearly more likely than both others to reach a good price). **close call** means there is hardly any difference.
+- **Ø** on the frame is what such a Heart ends up at on average. Hearts up to your limit for reforging count as 10 chaos, because you would reforge them. So **Ø** can be lower than what the Heart is worth right now. The highest one gets the green frame, but a **bad fit** loses it to an option that is nearly as good and has the same chance. If two show the same, the reason for the choice stands next to it, for example **best fit** (goes well with your other modifiers) or **best chance** (clearly more likely than both others to reach a good price). **close call** means there is hardly any difference.
 - **10 chaos → 43 divine** is what your Heart is worth right now with this option, and the most it can still become.
 - **The bar** shows how likely each outcome is: brown is little value, white is good, gold is great. Brown ends at your limit for reforging (1 divine unless you change it in the settings): such a Heart most likely ends up as **Reforge**. Gold usually starts at 5 divine. If all three options are almost certain to get there, both limits move up. All three options use the same limits, so you can compare them. If one of the options is already worth more than your limit, brown means it brings nothing beyond that: with **2 divine** and 45% brown, 45 of 100 such Hearts stay at 2 divine or less.
 - **The small squares** tell you from what to what the prices in white and gold go, and the shortest way there: the modifiers that are still missing. They are an example, not the price of exactly these modifiers. With **/** or a comma, one of the modifiers is enough. With **+** you need all of them. **…** means there are more ways, often cheaper ones.
@@ -62,6 +62,8 @@ With the omen active on reveal 3 or 4, the overlay frames the reroll button when
 ![The final price of the Heart](docs/images/final-price.png)
 
 **List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
+
+**297 offers without this mod** means that this option does not raise the price. The offers are for modifiers you already have, so all three options can show the same number.
 
 A finished Heart always gets one of two answers: a price to list it for, or **Reforge**.
 
