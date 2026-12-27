@@ -266,7 +266,9 @@ export class OverlayService {
     const clear = cost !== null && (gain > cost * OMEN_CLEAR || gain * OMEN_CLEAR < cost);
     const gaps = missing > (clear ? OMEN_MANY_GAPS : OMEN_GAPS) || !rates
       // What a fourth modifier adds to an already valuable Heart shows only in prices for three together: a single one can turn a clear result.
-      || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS);
+      || (rates !== null && plain >= VALUABLE_DIVINES * rates.chaosPerDivine && missingTriples > OMEN_GAPS)
+      // Two of the modifiers taken may already be worth more together than any try brings.
+      || (!this.triples.has(textKey(taken)) && mods.some((a, i) => mods.slice(i + 1).some(b => this.table.belong(a, b) && !this.table.get(a, b))));
     // Whoever uses it against the advice can reroll as well. Whether it was used shows the button.
     if (rates && !unread) this.omen = { slot, taken: textKey(taken), average: plain, cost };
     this.send({ type: 'prices', id, final: true, omen: true, ...this.pause(), header, tags: [{ best: yes, title: cost === null ? 'Worth it?' : yes ? 'Worth it' : 'Not worth it',
@@ -329,9 +331,11 @@ export class OverlayService {
       const outlooks = () => found.map(option => option ? this.outlook(option, own, slot, divine, 0, lastCost) : unknown);
       let values = outlooks();
       const header = `Reveal ${slot}/4`;
+      /** An option that may be worth far more with what is taken is not given away. */
+      const givenAway = () => found.flatMap(o => o && !worths.has(o.mod) ? mods.filter(m => this.table.belong(o.mod, m) && !this.table.get(o.mod, m)).map((m): [PoolMod, PoolMod] => [o.mod, m]) : []);
       const finish = (problem: string, short: boolean) => {
-        const again = slot === 3 && !problem && !short && rerolls(values);
-        reveal(problem ? `${header} · ${problem}` : again ? `${header} · reroll now` : header, values, true, undefined, !!problem || short, again);
+        const better = slot === 3 && !problem && rerolls(values), unknown = better && givenAway().length > 0, again = better && !short && !unknown;
+        reveal(problem ? `${header} · ${problem}` : again ? `${header} · reroll now` : short && unknown ? `${header} · search limit reached` : header, values, true, undefined, !!problem || short, again);
       };
       const worth = mods.length === 2 ? bestPartner(this.table, mods[0]!, [mods[1]!])?.chaos ?? 0 : 0;
       const open = slot === 3 && mods.length === 2 ? found.flatMap((option, i) => option && mods.every(m => m.statId !== option.mod.statId)
@@ -342,7 +346,7 @@ export class OverlayService {
       let problem = '';
       if (!open.length) {
         // A missing price may hide an expensive modifier: look it up now, it stays in the table.
-        const gaps = this.gaps(values, mods), searches = gaps.slice(0, Math.max(0, left - HEART_SEARCHES));
+        const first = slot === 3 && rerolls(values) ? givenAway() : [], gaps = [...first, ...this.gaps(values, mods).filter(([a, b]) => !first.some(p => p.includes(a) && p.includes(b)))], searches = gaps.slice(0, Math.max(0, left - HEART_SEARCHES));
         try {
           for (const [n, pair] of searches.entries()) {
             reveal(`Reveal ${slot}/4 · looking up price ${n + 1}/${searches.length}`, values, false);
@@ -382,7 +386,7 @@ export class OverlayService {
     const live = new Map<PoolMod, Live>(), checked = new Set<PoolMod>();
     /** With which taken modifiers, alone or two together, each option has a live price. */
     const priced = new Map<PoolMod, PoolMod[][]>();
-    const values = () => found.map(option => option ? this.finished(option.mod, mods, live.get(option.mod), checked.has(option.mod), base, priced.get(option.mod)) : unknown)
+    const values = () => found.map(option => option ? this.finished(option.mod, mods, live.get(option.mod), checked.has(option.mod), base, priced.get(option.mod), isSettled) : unknown)
       // A taken modifier that was not read may be worth more than all the others.
       .map(value => unread ? { ...value, reliable: false } : value);
     let base = this.base(taken, mods);
@@ -402,6 +406,12 @@ export class OverlayService {
     const pairsHere = mods.flatMap((a, i) => [...mods.slice(i + 1), ...found.flatMap(o => o?.mod ?? [])].map(b => [a, b] as const));
     const complete = pairsHere.every(([a, b]) => !this.table.isWanted(a, b) || this.table.get(a, b));
     const fresh = pairsHere.every(([a, b]) => !this.table.isWanted(a, b) || this.now() - (this.table.get(a, b)?.at ?? 0) < CHEAP_AGE_MS);
+    /** Sets a live search of this reveal answered: with a price, or two alone with too few offers for one. */
+    const settledSets: PoolMod[][] = [];
+    const isSettled = (a: PoolMod, b: PoolMod) => settledSets.some(set => set.includes(a) && set.includes(b));
+    /** Two that strengthen each other and have no price from anywhere: they may be worth many times the rest, so the Heart is not called cheap before they are searched. */
+    const unknownPairs = () => pairsHere.filter(([a, b]) => this.table.belong(a, b) && !this.table.get(a, b)
+      && !(base?.live && base.mods.includes(a) && base.mods.includes(b)) && !isSettled(a, b));
     // The table answers that at once, unless it lacks a price that could turn it.
     const likely = (now: Value[]) => complete && now.every(v => v.reliable) && rerolls(now);
     // Clear by every known price: when the first search agrees, more of them would only bring the next break closer.
@@ -456,6 +466,7 @@ export class OverlayService {
       // Offers without an exchange rate say nothing, not even that there is no price.
       if (result.chaos === undefined) return;
       checked.add(option);
+      if (result.chaos !== null || partners.length === 1) settledSets.push([option, ...partners]);
       if (result.chaos === null) return;
       priced.set(option, [...priced.get(option) ?? [], partners]);
       if (partners.length === 2) threes.push({ mods: [option, ...partners], chaos: result.chaos });
@@ -474,6 +485,33 @@ export class OverlayService {
         lookedAtBase = true;
         base = { mods: searched.map(s => s.mod), chaos, detail: offersText(offers), live: { ...rest, chaos, offers } };
         return;
+      }
+    };
+    /** Only when the Heart would be given away otherwise: any price above that is enough to keep it. */
+    const tried = new Set<PoolMod>();
+    const searchUnknown = async () => {
+      for (const [a, b] of unknownPairs()) {
+        // Asked without an answer: the same question again brings none either.
+        if (mods.includes(b) && tried.has(b)) continue;
+        const now = values();
+        if (!now.every(v => this.isMaterial(v.chaos, divine)) && !rerolls(now)) return;
+        if (!mods.includes(b)) {
+          searching('checking mods that fit');
+          await price(b, [a]);
+        } else {
+          searching('checking your mods');
+          tried.add(b);
+          const both = own.filter(o => o.mod === a || o.mod === b);
+          await allow(both.map(o => o.filter));
+          const { chaos, offers, ...rest } = await this.together(both, rates);
+          if (!current()) return;
+          if (chaos !== undefined) settledSets.push([a, b]);
+          if (chaos != null && chaos > (base?.chaos ?? 0)) {
+            lookedAtBase = true;
+            base = { mods: [a, b], chaos, detail: offersText(offers), live: { ...rest, chaos, offers } };
+          }
+        }
+        if (!current()) return;
       }
     };
     /** The most promising three with an expensive modifier that nobody priced yet; without an option: those taken. */
@@ -534,6 +572,8 @@ export class OverlayService {
           if (!current()) return;
         }
       }
+      if (!unread) await searchUnknown();
+      if (!current()) return;
       // A pair fetches no more than the same two with a third one.
       const pairs = settled ? [] : optionPairs.filter(p => !priced.get(p.option)?.some(set => set.includes(p.partner)));
       for (const [i, { option, partner }] of pairs.entries()) {
@@ -575,6 +615,9 @@ export class OverlayService {
         await price(top.option, top.set);
         if (!current()) return;
       }
+      // The live prices may have made it cheap only now.
+      if (!unread) await searchUnknown();
+      if (!current()) return;
       // Check the leading Heart before optional third-mod searches use up the budget.
       // The winner can still be a table quote when a live triple had too few offers.
       const currentValues = values(), choice = this.pick(currentValues, mods, 4, divine);
@@ -644,14 +687,15 @@ export class OverlayService {
       }
     }
     const index = this.pick(result, mods, 4, divine)?.index ?? -1, chosen = result[index], waiting = problem !== '' && this.lockedUntil > this.now() && this.resumes < MAX_RESUMES;
+    const blind = unknownPairs().length > 0;
     // An option that was not read leaves nothing framed. A modifier taken that was not read may be worth more than all the others.
-    const told = unread ? undefined : this.ask(result, mods, divine, { waiting, partly: short || unasked }, shown);
+    const told = unread ? undefined : this.ask(result, mods, divine, { waiting, partly: short || unasked, blind, limited: short }, shown);
     const recommendation = typeof told === 'string' ? undefined : told;
     // One price in the box, the one to list it for.
     if (chosen && recommendation?.from) result[index] = { ...chosen, chaos: recommendation.from.chaos, detail: recommendation.from.detail };
     const best = Math.max(...result.map(v => v.chaos)), framed = result[index]?.chaos ?? best;
-    // A reroll would lose it as well.
-    const rare = chosen?.rare !== undefined, again = !rare && rerolls(result), hint = !rare && problem !== '' && likely(result);
+    // A reroll would lose it as well (not the modifiers taken), and whatever is behind a missing price there was no search left for.
+    const rare = chosen?.rare !== undefined, again = !rare && !unknownPairs().some(([, b]) => !mods.includes(b)) && (!short || result.every(v => v.reliable)) && rerolls(result), hint = !rare && problem !== '' && likely(result);
     const finalPrice = chosen?.four ? `4-mod offers ${chosen.four}` : `final price ${money(framed, divine)}`;
     reveal(problem ? `${hint ? 'Reroll likely' : 'Reveal 4/4'} · ${problem}` : again ? `Final price ${money(best, divine)} · reroll now` : unread || !found.every(o => o) ? 'Reveal 4/4 · not all read' : typeof told === 'string' ? `Reveal 4/4 · ${told}` : `Reveal 4/4 · ${finalPrice}`, result, true, again ? undefined : recommendation, problem !== '', hint ? 'likely' : again && !problem);
   }
@@ -673,7 +717,7 @@ export class OverlayService {
    * then that is the price to list it for. That no search was left, or that a price comes from the table, is no reason to hold back.
    * waiting: the searches go on by themselves after a pause, so nothing is said yet. partly: some searches were left out. A text: why there is no advice, for the header.
    */
-  private ask(values: Value[], taken: PoolMod[], divine: number, { waiting, partly }: { waiting?: boolean; partly?: boolean }, shown: (m: PoolMod) => Found): Advice | string | undefined {
+  private ask(values: Value[], taken: PoolMod[], divine: number, { waiting, partly, blind, limited }: { waiting?: boolean; partly?: boolean; blind?: boolean; limited?: boolean }, shown: (m: PoolMod) => Found): Advice | string | undefined {
     const choice = this.pick(values, taken, 4, divine), value = choice && values[choice.index]!;
     if (!value) return undefined;
     const { live, chaos } = value, threshold = this.market.reforgeUpTo?.() ?? 1, limit = reforgeLimit(threshold, divine);
@@ -689,7 +733,8 @@ export class OverlayService {
     if (listing.reforge) {
       const mods = [...taken, value.mod!], heart = mods.map(shown);
       // The price behind a missing one may be any. An option that was left out and lacks prices may be the dearest one.
-      if (!value.reliable || (partly && values.some(v => !v.reliable))) return waiting ? undefined : 'prices missing';
+      // "prices missing" read as if nobody sold such Hearts, although only no search was left (27 Dec 2026).
+      if (!value.reliable || blind || (partly && values.some(v => !v.reliable))) return waiting ? undefined : limited ? 'search limit reached' : 'prices missing';
       if (heart.some(({ mod, value }) => value == null || (mod.range && (Math.abs(value) < mod.range[0] || Math.abs(value) > mod.range[1])))) return 'not all read';
       // The market quote can include slightly worse rolls. Two independent comparable
       // asks above the limit count even if too far apart to set a price.
@@ -859,8 +904,8 @@ export class OverlayService {
     };
     return { ...base, chaos, average: { ...average, chance } };
   }
-  private finished(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, base: Base | null, priced: PoolMod[][] = []): Value {
-    const value = this.withPartner(mod, taken, live, checked, priced);
+  private finished(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, base: Base | null, priced: PoolMod[][] = [], settled: (a: PoolMod, b: PoolMod) => boolean = () => false): Value {
+    const value = this.withPartner(mod, taken, live, checked, priced, settled);
     return base && base.chaos > value.chaos ? { mod, chaos: base.chaos, detail: base.detail, source: WITHOUT, reliable: true, ...(base.live ? { live: base.live } : { priced: base.mods }) } : value;
   }
   /** The dearest table price of a modifier with one or two of the taken ones. A live price replaces the table for the modifiers it was asked with and for each of them alone, not for others. asked: sets to leave out, whatever the answer was. */
@@ -869,10 +914,10 @@ export class OverlayService {
     return sets.flatMap(set => { const entry = this.table.getTriple([mod, ...set]); return entry?.chaos ? [{ set, chaos: entry.chaos, at: entry.at }] : []; })
       .reduce<{ set: PoolMod[]; chaos: number; at: number } | null>((top, one) => one.chaos > (top?.chaos ?? 0) ? one : top, null);
   }
-  private withPartner(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, priced: PoolMod[][]): Value {
+  private withPartner(mod: PoolMod, taken: PoolMod[], live: Live | undefined, checked: boolean, priced: PoolMod[][], settled: (a: PoolMod, b: PoolMod) => boolean): Value {
     const best = this.tableBest(mod, taken, priced);
     if (live && live.chaos >= (best?.chaos ?? 0)) return { mod, chaos: Math.max(MATERIAL_CHAOS, live.chaos), detail: live.detail, source: live.source, reliable: true, live };
-    const complete = taken.every(t => !this.table.isWanted(mod, t) || this.table.get(mod, t));
+    const complete = taken.every(t => !this.table.isWanted(mod, t) || this.table.get(mod, t) || settled(mod, t));
     // The table counts any roll: its price stays the least one, even when too few Hearts with rolls like these are for sale.
     if (checked && !best) return { mod, chaos: MATERIAL_CHAOS, detail: 'no live market price', reliable: true };
     return { mod, chaos: Math.max(MATERIAL_CHAOS, best?.chaos ?? 0), reliable: complete,

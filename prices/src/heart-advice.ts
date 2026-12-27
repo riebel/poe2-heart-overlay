@@ -1,4 +1,5 @@
 /** What a Heart is worth with each option: expected value for reveals 1 to 3, best combination for reveal 4. */
+import { fit } from './heart-fit.js';
 import { excluded, sideOf, type PoolMod } from './heart-pool.js';
 import type { PairTable } from './heart-table.js';
 
@@ -203,8 +204,10 @@ export function bestPartner(table: Pairs, mod: PoolMod, among: PoolMod[]): { par
   return best;
 }
 
-/** Only for the order of searches while a pair has no price yet. */
-const guess = (a: PoolMod, b: PoolMod) => [0, 0, 5, 10, 25, 40, 60][a.tier + b.tier]!;
+/** More than twice what a pair of a weak modifier counts, so that those are not searched beside it. */
+const TOGETHER = 30;
+/** Only for the order of searches while a pair has no price yet. Two that strengthen each other are sold together, however few want either of them alone. */
+const guess = (a: PoolMod, b: PoolMod) => Math.max([0, 0, 5, 10, 25, 40, 60][a.tier + b.tier]!, fit(a, [b]).good ? TOGETHER : 0);
 /** Pairs of the fourth options worth a live search, most promising first. A clear favourite needs just one. */
 export function livePairs(table: Pairs, taken: PoolMod[], options: PoolMod[], max: number): { option: PoolMod; partner: PoolMod }[] {
   const all = options.flatMap(option => taken.filter(t => t.statId !== option.statId)

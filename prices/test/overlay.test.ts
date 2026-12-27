@@ -1881,7 +1881,7 @@ test('a finished Heart gets a price or Reforge, also when a search was left out'
   assert.deepEqual([(await run({ asks: [18, 90, 95] })).note, (await run({ live: 2 })).note], ['List for 18 div', 'List for 2 div']);
   // A missing price is looked up first. Left out, the header says so instead of a guess.
   assert.equal((await run({ gap: true })).note, 'Reforge');
-  assert.deepEqual(await run({ gap: true, left: 4 }).then(r => [r.header, r.note]), ['Reveal 4/4 · prices missing', undefined]);
+  assert.deepEqual(await run({ gap: true, left: 4 }).then(r => [r.header, r.note]), ['Reveal 4/4 · search limit reached', undefined]);
   // During a pause the search goes on by itself, so there is no verdict yet. A search that failed is not repeated.
   const wait = await run({ left: 20, third: new TradeError('RATE_LIMIT_WAIT', 'wait', 60) });
   assert.deepEqual([wait.header, wait.note], ['Reveal 4/4 · search paused', undefined]);
@@ -2239,4 +2239,69 @@ test('premium roll samples can block a destructive recommendation without a trad
     assert.equal(check(9), undefined);
     assert.equal(searches.length, 0);
   } finally { await done(); }
+});
+test('two weak modifiers that strengthen each other are searched before anybody calls the Heart cheap', async () => {
+  const armour = 'Gain Physical Thorns damage equal to 4.15% of Item Armour on Equipped Body Armour', crit = '+3.52% to Thorns Critical Hit Chance';
+  const both = (shorts: string[]) => shorts.includes('Thorns Armour') && shorts.includes('Thorns Crit');
+  for (const omen of [true, false]) for (const [first, option] of [[armour, crit], [crit, armour]]) for (const { pair, left, header, note } of [
+    { pair: 10, left: 20, header: 'Reveal 4/4 · final price 10 div', note: 'List for 10 div' },
+    { pair: 0.4, left: 20, header: omen ? 'Final price 10c · reroll now' : 'Reveal 4/4 · final price 10c', note: omen ? undefined : 'Reforge' },
+    // Without a search left the price stays unknown: neither a reroll nor a reforge.
+    { pair: 10, left: 0, header: 'Reveal 4/4 · search limit reached', note: undefined },
+  ]) {
+    const { table, service, sent, searches, clock, done } = await setup(shorts => ({ total: 100, divine: both(shorts) ? pair : 0.4 }), left, 0, { omen: async () => 5 });
+    // The table as it was: everything has a price except the two together.
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b) && !both([a.short, b.short]))
+      (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: a.short === 'Extra Chaos' || b.short === 'Extra Chaos' ? 100 : 10 });
+    const taken = [first!, '2% increased Cast Speed', '2% increased Movement Speed'].map((text, i) => ({ slot: i + 1, text }));
+    if (omen) await service.handle({ type: 'omen', id: 1, taken });
+    await service.handle({ type: 'options', id: 2, slot: 4, taken, options: [option!, '20% increased Culling Strike Threshold', '+40% Surpassing chance to Pierce a target'], reroll: omen });
+    const answer = last(sent), told = `${omen} ${option} ${pair} ${left}`;
+    assert.equal(answer.header, header, told);
+    assert.equal(answer.tags[0]!.note, note, told);
+    if (left) assert.ok(both(searches[0]!) && searches.length <= 3, told);
+    await done();
+  }
+});
+test('an unknown price of two that belong together is never covered up by another price', async () => {
+  const text: Record<string, string> = { 'Minion ES': 'Minions gain 12% of their maximum Life as Extra maximum Energy Shield', 'Minion Crit': 'Minions have 8% increased Critical Hit Chance', 'Movement Speed': '1% increased Movement Speed',
+    'Cast Speed': '2% increased Cast Speed', 'Culling': '18% increased Culling Strike Threshold', 'Pierce': '+35% Surpassing chance to Pierce a target', 'Companion': '18% increased Damage while your Companion is in your Presence',
+    'Armour': '45% increased Armour from Equipped Body Armour', 'Thorns Crit': '+2.5% to Thorns Critical Hit Chance', 'Thorns Armour': 'Gain Physical Thorns damage equal to 4.2% of Item Armour on Equipped Body Armour',
+    'Extra Fire': 'Gain 10% of Damage as Extra Fire Damage', 'Stun Threshold': '6% increased Stun Threshold', 'Debuff Expiry': 'Debuffs on you expire 5% faster' };
+  type Case = { taken: string[]; options: string[]; missing: string[]; table?: [string, string, number][]; left?: number; offers?: number; worth?: number; expected: string; searched: boolean | 'omen' };
+  const minions = ['Minion Speed', 'Minion Res', 'Minion Phys Reduction', 'Movement Speed', 'Spell Crit', 'Mana on Kill', 'Life Recoup'].map(m => ['Minion ES', m, 6] as [string, string, number]);
+  const cases: Case[] = [
+    // Both already taken: no option leads to them.
+    { taken: ['Minion ES', 'Minion Crit', 'Movement Speed'], options: ['Culling', 'Pierce', 'Companion'], missing: ['Minion ES', 'Minion Crit'], expected: 'final price 3 div', searched: true },
+    // What the Heart is worth without the option is a little more than nothing.
+    { taken: ['Armour', 'Cast Speed', 'Movement Speed'], options: ['Thorns Crit', 'Culling', 'Pierce'], missing: ['Armour', 'Thorns Crit'], table: [['Armour', 'Cast Speed', 0.6]], left: 0, expected: 'search limit reached', searched: false },
+    // A favourite of the table, live worth nothing, had pushed the pair off the list.
+    { taken: ['Thorns Armour', 'Cast Speed', 'Movement Speed'], options: ['Thorns Crit', 'Extra Fire', 'Pierce'], missing: ['Thorns Armour', 'Thorns Crit'], table: [['Extra Fire', 'Movement Speed', 4]], expected: 'final price 3 div', searched: true },
+    // A live price of the same option with something else says nothing about the pair.
+    { taken: ['Armour', 'Cast Speed', 'Movement Speed'], options: ['Thorns Crit', 'Culling', 'Pierce'], missing: ['Armour', 'Thorns Crit'], table: [['Movement Speed', 'Thorns Crit', 1.4]], left: 5, expected: 'search limit reached', searched: false },
+    // Reveal 3: the options of the omen are better on average, but one of these may be worth more.
+    { taken: ['Minion ES', 'Cast Speed'], options: ['Minion Crit', 'Stun Threshold', 'Debuff Expiry'], missing: ['Minion ES', 'Minion Crit'], table: minions, left: 0, expected: 'Reveal 3/4', searched: false },
+    { taken: ['Minion ES', 'Cast Speed'], options: ['Minion Crit', 'Stun Threshold', 'Debuff Expiry'], missing: ['Minion ES', 'Minion Crit'], table: minions, worth: 9, expected: 'Reveal 3/4', searched: 'omen' },
+    // Hardly anybody sells the two: an answer as well, although another pair has a price.
+    { taken: ['Thorns Armour', 'Cast Speed', 'Movement Speed'], options: ['Thorns Crit', 'Culling', 'Pierce'], missing: ['Thorns Armour', 'Thorns Crit'], offers: 1, expected: '', searched: true },
+  ];
+  for (const { taken, options, missing, table: quotes = [], left = 20, offers = 100, worth = 3, expected, searched } of cases) for (const omen of [false, true]) {
+    const all = await setup(shorts => missing.every(m => shorts.includes(m)) ? { total: offers, divine: worth } : { total: 100, divine: 0.4 }, left, 0, { omen: async () => 5 }), { table, service, sent, searches, clock, done } = all;
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b) && !(missing.includes(a.short) && missing.includes(b.short)))
+      (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+    for (const [a, b, divine] of [['Extra Chaos', 'Extra Cold', 4], ...quotes] as [string, string, number][]) await all.fill(a, b, divine);
+    // Worth more on average than these options, less than the pair.
+    for (const m of ['Extra Lightning', 'Extra Cold', 'Extra Chaos', 'Skill Speed', 'Mana Cost', 'Exposure']) for (const t of taken) if (table.isWanted(by(m), by(t))) await all.fill(m, t, 2);
+    const own = taken.map((t, i) => ({ slot: i + 1, text: text[t]! }));
+    if (omen) await service.handle({ type: 'omen', id: 1, taken: own });
+    await service.handle({ type: 'options', id: 2, slot: taken.length + 1, taken: own, options: options.map(o => text[o]!), reroll: omen });
+    const answer = last(sent), told = `${taken} | ${options} | ${omen}`;
+    assert.ok(answer.header.includes(expected), `${told}: ${answer.header}`);
+    const thin = offers < 20;
+    assert.deepEqual([answer.reroll, answer.tags.some(t => t.note === 'Reforge'), searches.some(s => missing.every(m => s.includes(m)))], [thin && omen ? true : undefined, thin && !omen, searched === 'omen' ? omen : searched], told);
+    if (taken.length === 2 && omen) assert.equal(answer.header.includes('search limit reached'), !searched, told);
+    // Nothing is asked twice.
+    assert.equal(new Set(searches.map(s => [...s].sort().join())).size, searches.length, told);
+    await done();
+  }
 });

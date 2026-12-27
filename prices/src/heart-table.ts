@@ -2,6 +2,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { MIN_OFFERS } from './heart.js';
+import { fit } from './heart-fit.js';
 import { excluded, type PoolMod } from './heart-pool.js';
 import { MOST_OFFERS } from './trade.js';
 
@@ -58,7 +59,7 @@ export class PairTable {
   /** Being searched right now by this program or the helper, and until when nobody else takes them. */
   private readonly reserved = new Map<string, number>();
   private saving: Promise<void> = Promise.resolve();
-  /** Pairs worth a search: a tier 3 modifier with anything, tier 2 with tier 2. */
+  /** Pairs worth a search: a tier 3 modifier with anything, tier 2 with tier 2, and any two that strengthen each other. */
   private readonly wanted: [PoolMod, PoolMod][] = [];
   private readonly byKey: Map<string, PoolMod>;
   constructor(private readonly path: string, private readonly league: string, readonly pool: PoolMod[], private readonly now = Date.now) {
@@ -67,7 +68,9 @@ export class PairTable {
   }
   /** Two suffixes alone do not make a Heart valuable; one stat as prefix and suffix cannot be told apart in a search. */
   private possible(a: PoolMod, b: PoolMod) { return a.statId !== b.statId && (a.side === 'prefix' || b.side === 'prefix'); }
-  isWanted(a: PoolMod, b: PoolMod): boolean { return this.possible(a, b) && a.tier + b.tier >= 4; }
+  /** Without a price for one of these nobody may call a Heart cheap: Thorns Armour + Thorns Crit, both tier 1, counted as 10 chaos and got "reroll now", while they start at 3 divines, with Movement Speed at 9 (27 Dec 2026). */
+  belong(a: PoolMod, b: PoolMod): boolean { return this.possible(a, b) && fit(a, [b]).good !== undefined; }
+  isWanted(a: PoolMod, b: PoolMod): boolean { return this.possible(a, b) && (a.tier + b.tier >= 4 || this.belong(a, b)); }
 
   /** A missing, damaged or foreign-league file only means starting over: everything in it can be searched again. */
   async load(): Promise<void> {
@@ -150,7 +153,7 @@ export class PairTable {
    * most valuable known pairs. null: all of those are known.
    */
   missingPartner(mod: PoolMod, taken: PoolMod[]): PoolMod | null {
-    return this.pool.filter(p => p.side === 'prefix' && p !== mod && (p.tier === 3 || (p.tier === 2 && taken.includes(p))) && this.possible(mod, p) && !excluded(p, taken.filter(t => t !== p)) && !this.get(mod, p))
+    return this.pool.filter(p => p.side === 'prefix' && p !== mod && (p.tier === 3 || (taken.includes(p) && (p.tier === 2 || this.belong(mod, p)))) && this.possible(mod, p) && !excluded(p, taken.filter(t => t !== p)) && !this.get(mod, p))
       .map(prefix => ({ prefix, rank: taken.includes(prefix) ? Infinity : this.reach(prefix) })).sort((a, b) => b.rank === a.rank ? 0 : b.rank - a.rank)[0]?.prefix ?? null;
   }
 
@@ -255,7 +258,7 @@ export class PairTable {
       if ((this.unclear.get(key) ?? 0) > this.now() || (this.reserved.get(key) ?? 0) > this.now()) continue;
       // Missing: by expected value. Known: 1 is due, 2 is twice as old as it should be.
       const urgency = entry ? (this.now() - entry.at) / maxAge(entry, chaosPerDivine, mods.length)
-        : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : first.has(key) ? this.rankSuffix(mods, chaosPerDivine) : MISSING_AROUND : 1 + (mods[0]!.tier + mods[1]!.tier) / 10;
+        : mods.length === 3 ? carried.has(key) ? MISSING_TRIPLE : first.has(key) ? this.rankSuffix(mods, chaosPerDivine) : MISSING_AROUND : 1 + Math.max(4, mods[0]!.tier + mods[1]!.tier) / 10;
       if ((always || urgency >= 1) && urgency > top) { best = mods; top = urgency; }
     }
     return best;
