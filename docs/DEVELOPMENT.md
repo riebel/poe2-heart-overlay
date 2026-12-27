@@ -56,7 +56,7 @@ A second computer of the operator can search part of the table with its own quot
 - The server hands out every combination, to itself too, and reserves it for five minutes (`prices/src/table-work.ts`), so nothing is searched twice. A stopped helper gives its combination back.
 - One search every 75 seconds: five of the thirteen searches in ten minutes stay free for a game started all of a sudden. The overlay knows nothing about the helper and does not count its searches.
 - It waits until ten minutes after the last search of the overlay and of the programs named in `others`.
-- It names every three modifiers of the finished Hearts in the overlay's log; the server queues those without a price, behind what players ask for.
+- It names every three modifiers of the finished Hearts in the overlay's log; the server queues those without a price, behind what players ask for. Fifty per round: nginx refuses a dozen messages in a row.
 
 `POST /v1/helper` works only with the key in `helper-key` in the server's data folder; without that file it does not exist. The same key goes into `data/helper.json` next to `HeartHelper.exe`:
 

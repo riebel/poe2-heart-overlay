@@ -46,14 +46,17 @@ async function run(): Promise<void> {
       const found = await Promise.all(watched.map(readSearches)), now = Date.now();
       return Math.max(0, ...found.flatMap(({ searches, blockedUntil }) => [blockedUntil, ...searches.filter(at => at <= now).map(at => at + CLOUDFLARE.periodMs)]));
     };
-    let told = !settings.overlay;
+    /** Combinations of the own Hearts that the server has not been told yet: some in every round. */
+    const own = settings.overlay ? loggedSets(await readFile(join(settings.overlay, 'log', 'overlay-log.jsonl'), 'utf8').catch(() => ''), catalog) : [], all = own.length;
+    let unknown = 0;
     // Paused and resumed again and again it still keeps its pace.
     await pause(Math.max(0, ...(limiter.state.searches ?? []).map(at => at + PACE_MS - Date.now())));
     while (!stop.signal.aborted && !work.over) {
-      if (!told) {
-        const sets = loggedSets(await readFile(join(settings.overlay!, 'log', 'overlay-log.jsonl'), 'utf8').catch(() => ''), catalog);
-        try { console.error(`Own Hearts: ${await work.want(sets)} of ${sets.length} combinations are new to the table`); told = true; }
-        catch (error) { console.error(`${error instanceof Error ? error.message : error}`); }
+      if (own.length) {
+        try {
+          unknown += await work.want(own);
+          if (!own.length) console.error(`Own Hearts: ${unknown} of ${all} combinations are new to the table`);
+        } catch (error) { console.error(`${error instanceof Error ? error.message : error}`); }
       }
       const busy = await busyUntil();
       if (busy > Date.now()) { say(`Waiting until ${clock(busy)}: another program is searching`); await pause(Math.min(RETRY_MS, busy - Date.now())); continue; }

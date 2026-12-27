@@ -43,10 +43,13 @@ export class RemoteWork implements Work {
     // Without an answer the reservation simply runs out.
     await this.send({ do: 'failed', keys, again }).catch(() => {});
   }
-  /** Combinations of three from the operator's own Hearts. Returns how many the table did not know. */
+  /**
+   * Names the first of these combinations of three from the operator's own Hearts and takes them off the list. Returns how many the table did not know.
+   * One message per call: the web server refuses a dozen in a row (limit_req in server/heart.vazzi.de.conf), and then the question for work as well.
+   */
   async want(sets: string[][]): Promise<number> {
-    let taken = 0;
-    for (let from = 0; from < sets.length; from += MOST_SETS) taken += z.object({ taken: z.number() }).parse(await this.send({ do: 'wanted', sets: sets.slice(from, from + MOST_SETS) })).taken;
+    const { taken } = z.object({ taken: z.number() }).parse(await this.send({ do: 'wanted', sets: sets.slice(0, MOST_SETS) }));
+    sets.splice(0, MOST_SETS);
     return taken;
   }
 

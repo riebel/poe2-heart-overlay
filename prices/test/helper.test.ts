@@ -111,6 +111,20 @@ test('a newer price is not replaced by one handed in late, an unclear search cha
   await done();
 });
 
+test('many own Hearts are named one message at a time, and one that was refused is sent again', async () => {
+  const sizes: number[] = [];
+  let refuse = false;
+  const remote = new RemoteWork(async body => { if (refuse) return { status: 429, text: '' }; const { length } = JSON.parse(body).sets; sizes.push(length); return { status: 200, text: JSON.stringify({ taken: length }) }; }, 'Season');
+  const sets = Array.from({ length: 2 * MOST_SETS + 30 }, (_, i) => [`a${i}`, 'b', 'c']);
+  assert.deepEqual([await remote.want(sets), sizes, sets.length, sets[0]![0]], [MOST_SETS, [MOST_SETS], MOST_SETS + 30, `a${MOST_SETS}`]);
+  refuse = true;
+  await assert.rejects(remote.want(sets));
+  assert.equal(sets.length, MOST_SETS + 30);
+  refuse = false;
+  await remote.want(sets); await remote.want(sets);
+  assert.deepEqual([sizes, sets], [[MOST_SETS, MOST_SETS, 30], []]);
+});
+
 test('the server takes nothing without the key, nothing unreadable and nothing for another league', async () => {
   assert.deepEqual([isHelper('Bearer secret', 'secret'), isHelper('Bearer other', 'secret'), isHelper(undefined, 'secret'), isHelper('Bearer ', ''), isHelper(undefined, '')], [true, false, false, false, false]);
   const { desk, table, done } = await setup(), pair = [key('Extra Chaos'), key('Extra Fire')], price = { do: 'done', league: 'Season', keys: pair, ageMs: 0, offers: 100, chaos: 5 };
@@ -141,11 +155,11 @@ test('the own Hearts in the log become combinations of three, players go first',
   assert.deepEqual(loggedSets('', entries), []);
 
   const { remote, requests, table, work, clock, done } = await setup();
-  assert.deepEqual([await remote.want(sets), requests.size], [4, 4]);
+  assert.deepEqual([await remote.want([...sets]), requests.size], [4, 4]);
   await table.store(work.modsOf(sets[0]!)!, { at: clock.now - 3 * 24 * 60 * MINUTE, offers: 100, chaos: 5 });
   // Known already, although old: once is enough.
   requests.done(work.modsOf(sets[0]!)!);
-  await remote.want(sets);
+  await remote.want([...sets]);
   assert.equal(requests.size, 3);
   requests.add([sets[3]!], DIVINE, 'player');
   assert.deepEqual(requests.next(DIVINE)!.map(m => m.key).sort(), sets[3]);
