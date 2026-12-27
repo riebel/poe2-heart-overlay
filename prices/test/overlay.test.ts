@@ -10,7 +10,7 @@ import { expectedBest, expectedValue, lastReveal, listingPrice, livePairs, omenV
 import { choose, fit, namesInRules, parseMeta } from '../src/heart-fit.js';
 import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
-import { money, OverlayService, toTags, type Market, type OverlayMessage, type Tag } from '../src/overlay-service.js';
+import { money, OverlayService, shares, toTags, type Market, type OverlayMessage, type Tag } from '../src/overlay-service.js';
 import { parseRates } from '../src/rates.js';
 import { CAREFUL_PACE_MS, PACE_MS, sellerSample, TableFiller } from '../src/table-filler.js';
 import { reportSchema, TableRequests } from '../src/table-requests.js';
@@ -170,14 +170,14 @@ test('white starts above the limit for reforging, whatever the user chose', asyn
   assert.equal(await bar(undefined), standard);
   assert.equal(await bar(1), standard);
   // In chaos below one divine.
-  assert.equal(await bar(0.7), 'b74% s16% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
+  assert.equal(await bar(0.7), 'b74% s17% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
   assert.equal(await bar(0.5), 'b67% s24% g9% | s 15c–3 div Extra Fire/Skill Speed/Evasion · g 10 div Extra Lightning');
   assert.equal(await bar(3), 'b91% g9% | g 10 div Extra Lightning');
   // Above the usual second limit the next one takes its place: ten divines are no longer gold.
   assert.equal(await bar(6), 'b91% s9% | s 10 div Extra Lightning');
   assert.match(await bar(200), /^b100% \| b 15c–10 div /);
   // No Heart is below this limit. The bar would have no brown at all, so one divine divides it.
-  assert.equal(await bar(0), 'b74% s16% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
+  assert.equal(await bar(0), 'b74% s17% g9% | s 1–3 div Extra Fire/Skill Speed · g 10 div Extra Lightning');
 });
 test('the same average: the option with the higher chance gets the frame', async () => {
   // Heart of 25 Dec 2026: Thorns Crit got above the limit for reforging more often, Attack Speed just missed it and got the frame for its demand.
@@ -606,6 +606,18 @@ test('the steps name the fewest modifiers for each range of prices and leave out
   await fill('Mana Regen', 'Extra Cold', 1.2); await fill('Stun Threshold', 'Extra Cold', 4);
   assert.deepEqual(show(['Exposure', 'Mana Regen', 'Stun Threshold'], 4).slice(1), ['4-4 Extra Cold', null]);
   await done();
+});
+test('the numbers in a bar add up to 100', () => {
+  const texts = (white: number, gold: number) => shares(white + gold, gold).map(p => p.text).join(' ');
+  // Heart of 27 Dec 2026: 93 + 5 + 3, 76 + 13 + 12 and 74 + 13 + 12.
+  assert.deepEqual([texts(0.0476, 0.0267), texts(0.1274, 0.1164), texts(0.1348, 0.1208)], ['93% 4% 3%', '76% 12% 12%', '74% 14% 12%']);
+  assert.deepEqual([texts(0, 0), texts(0.005, 0), texts(0.003, 0.004), texts(1, 0), texts(0.003, 0.083), texts(0.01, 0.495)], ['100%', '99% <1%', '99% <1% <1%', '100%', '92% <1% 8%', '49% 1% 50%']);
+  for (let above = 0; above <= 1000; above++) for (let top = 0; top <= above; top += 3) {
+    const parts = shares(above / 1000, top / 1000), numbers = parts.filter(p => p.text !== '<1%'), sum = numbers.reduce((n, p) => n + parseInt(p.text), 0), label = `${above} ${top}: ${parts.map(p => p.text)}`;
+    assert.equal(sum, numbers.length === 1 && parts.length > 1 ? 99 : 100, label);
+    for (const p of numbers) assert.ok(Math.abs(parseInt(p.text) - p.share * 100) < 1.51 && parseInt(p.text) > 0, label);
+    for (const p of parts) assert.equal(p.text === '<1%', p.share < 0.01, label);
+  }
 });
 test('bar and lines go by the same prices', async () => {
   const ask = async (prices: [string, string, number][], omen?: number) => {

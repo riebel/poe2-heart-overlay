@@ -946,8 +946,6 @@ export function money(chaos: number, divine: number): string {
   const amount = chaos / divine;
   return `${amount >= 10 ? amount.toFixed(0) : amount.toFixed(1).replace(/\.0$/, '')} div`;
 }
-/** Empty for what cannot happen by the known prices. */
-const percent = (share: number) => share <= 0 ? '' : share < 0.01 ? '<1%' : `${wholePercent(share)}%`;
 /** As the player reads it; below one percent there is nothing to compare. */
 const wholePercent = (share: number) => share < 0.01 ? 0 : share < 1 ? Math.min(99, Math.round(share * 100)) : 100;
 const age = (ms: number) => ms < 3600000 ? `${Math.max(1, Math.round(ms / 60000))} min old` : `${Math.round(ms / 3600000)} h old`;
@@ -983,12 +981,20 @@ function sharedGoal(values: Value[], divine: number): number {
   // Three times 0% would tell nothing, and neither does what all of them reach.
   return averages.some(a => a.chance(upper) >= 0.01) && (averages.some(a => a.chaos >= GOOD_DIVINES * divine) || averages.every(a => a.chance(lower) > 0.97)) ? upper : lower;
 }
-/** The three shares add up to 100 as far as rounding allows: what the player compares is the chance above the lower goal. */
-function shares(above: number, top: number): NonNullable<Tag['bar']> {
-  const below = 1 - above;
-  const parts = [{ zone: 0 as const, share: below, text: below >= 1 ? '100%' : below < 0.01 ? '<1%' : `${Math.min(99, 100 - wholePercent(above))}%` },
-    { zone: 1 as const, share: above - top, text: percent(above - top) }, { zone: 2 as const, share: top, text: percent(top) }];
-  return parts.filter(p => p.share >= SEEN);
+/**
+ * The numbers add up to 100, "<1%" counting as nothing: 93 + 5 + 3 looked like a mistake (27 Dec 2026). What the player compares, the chances above either limit, is rounded as
+ * everywhere else, so the part between them takes the difference. Where that one is below one percent, the part takes it that is furthest from its own number.
+ */
+export function shares(above: number, top: number): NonNullable<Tag['bar']> {
+  const parts = [1 - above, above - top, top].map((share, zone) => ({ zone: zone as Zone, share })).filter(p => p.share >= SEEN), shown = parts.filter(p => p.share >= 0.01);
+  const whole = new Map(shown.map(p => [p.zone, p.zone === 0 ? 100 - wholePercent(above) : wholePercent(p.share)]));
+  for (let rest = 100 - [...whole.values()].reduce((a, b) => a + b, 0); rest && shown.length > 1; rest -= Math.sign(rest)) {
+    const step = Math.sign(rest), off = (p: { zone: Zone; share: number }) => (p.share * 100 - whole.get(p.zone)!) * step, free = shown.filter(p => whole.get(p.zone)! + step > 0);
+    const taker = free.find(p => p.zone === 1) ?? free.reduce((a, b) => off(b) > off(a) ? b : a);
+    whole.set(taker.zone, whole.get(taker.zone)! + step);
+  }
+  // One part alone: all of it, or nearly all beside what is below one percent.
+  return parts.map(p => ({ ...p, text: p.share < 0.01 ? '<1%' : shown.length > 1 ? `${whole.get(p.zone)}%` : parts.length > 1 ? '99%' : '100%' }));
 }
 /** Rarer than that is not worth a place in the bar. */
 const SEEN = 0.0005;
