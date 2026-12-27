@@ -1823,6 +1823,49 @@ test('few but dear offers for three wanted modifiers forbid a reforge and a low 
   assert.deepEqual([kept.reroll, kept.index, kept.note], [undefined, 1, 'List for 18 div']);
   assert.equal((await run({ omen: true, asks: [] })).reroll, true);
 });
+test('few alike: what counts is the price of rolls at least as good, also on the second page', async () => {
+  // The Heart of 27 Dec 2026 and its 19 offers: listed for 5 divine, but the ten cheapest all had lower rolls. Those as good asked 13 and 15.
+  const LAST = { duration: '% increased Skill Effect Duration', life: '% of maximum Life on Kill' };
+  const market: [divine: number, lightning: number, evasion: number, other: string][] = [[5, 14, 48, 8 + LAST.duration], [5, 13, 50, '7% increased Mana Regeneration Rate'], [5, 15, 48, '1% increased Movement Speed'], [5, 13, 49, 3 + LAST.duration],
+    [7, 14, 52, 3 + LAST.duration], [8, 15, 52, 'Damaging Ailments deal damage 4% faster'], [9, 14, 56, '1% increased Movement Speed'], [10, 13, 53, 'Recover 1% of maximum Mana on Kill'], [10, 14, 49, 'Gain 1 Rage when Hit by an Enemy'], [10, 13, 57, 6 + LAST.duration],
+    [13, 15, 55, 8 + LAST.duration], [15, 15, 55, 'Recover 2' + LAST.life], [15, 13, 58, 'Recover 2% of maximum Mana on Kill'], [20, 14, 54, '2% increased Movement Speed'], [23, 13, 59, '2% increased Attack Speed'], [30, 13, 69, 'Recover 2' + LAST.life],
+    [30, 15, 49, '12% increased Critical Damage Bonus'], [60, 14, 63, 'Recover 2' + LAST.life], [95, 14, 58, 'Recover 2' + LAST.life]];
+  const run = async ({ lightning = 15, evasion = 54, fetch = 25, offers = market } = {}) => {
+    const { service, table, sent, clock, done } = await setup(() => { throw Error('unreachable'); });
+    for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 600, chaos: 12 });
+    await table.store(['Extra Lightning', 'Rage on Hit', 'Evasion'].map(by), { at: clock.now, offers: 56, chaos: 1.95 * 25 });
+    let pages = 0;
+    (service as any).service = new TradeService({
+      status: async () => ({ groups: { search: 's', fetch: 'f' }, requestsLeft: { search: 12, fetch } }),
+      request: async (group: string, path: string, body: any) => {
+        if (group === 'search') {
+          const ids = body.query.stats[0].filters.map((f: any) => f.id), three = ids.length === 3 && ['Extra Lightning', 'Rage on Hit', 'Evasion'].every(m => ids.includes(by(m).statId));
+          return three ? { id: 'three', total: offers.length, result: offers.map((_, i) => String(i)) } : { id: 'two', total: 100, result: Array.from({ length: 100 }, (_, i) => String(i)) };
+        }
+        const three = path.includes('query=three');
+        if (three) pages++;
+        return { result: path.split('/fetch/')[1]!.split('?')[0]!.split(',').map(id => {
+          const [amount, light, eva, other] = three ? offers[+id]! : [0.8, 9, 40, '1% increased Movement Speed'] as const;
+          return { id, listing: { fee: 1, account: { name: 'seller' + id }, price: { currency: 'divine', amount } },
+            item: { league: 'Season', explicitMods: [`Gain ${light}% of Damage as Extra Lightning Damage`, 'Gain 1 Rage on Melee Hit', `${eva}% increased Evasion Rating from Equipped Body Armour`, other] } };
+        }) };
+      },
+    } as any);
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: [`Gain ${lightning}% of Damage as Extra Lightning Damage`, 'Gain 1 Rage on Melee Hit', '8% increased Skill Effect Duration'].map((text, i) => ({ slot: i + 1, text })),
+      options: [`${evasion}% increased Evasion Rating from Equipped Body Armour`, 'Recover 10% of maximum Mana when a Charm is used', '33% Surpassing chance to Pierce a target'] });
+    await done();
+    const { header, tags } = last(sent), best = tags.find(t => t.best)!;
+    return [header.split(' · ')[1], best.note, best.detail, pages];
+  };
+  assert.deepEqual(await run(), ['final price 13 div', 'List for 13 div', 'equal rolls', 2]);
+  // Rolls like those of the cheapest ones are worth no more, and need no second page.
+  assert.deepEqual(await run({ lightning: 13, evasion: 48 }), ['final price 5 div', 'List for 5 div', 'few alike', 1]);
+  // One seller alone with rolls as good, or two far apart, set no price.
+  assert.equal((await run({ offers: market.filter(o => o[0] !== 15) }))[1], 'List for 5 div');
+  assert.equal((await run({ offers: market.map(o => o[0] === 15 ? [40, o[1], o[2], o[3]] : o) }))[1], 'List for 5 div');
+  // Without room for another request the ten cheapest have to do.
+  assert.deepEqual(await run({ fetch: 13 }), ['final price 5 div', 'List for 5 div', 'few alike', 1]);
+});
 test('a reroll has to beat the best option clearly, by an average that knows the live prices', async () => {
   // The Heart of 26 Dec 2026: 14 divine live, "reroll now" for an average of 14.5 from the table. The mods taken stood there at 5.9, live they were 4.
   const taken = ['Gain 7% of Damage as Extra Chaos Damage', '2% increased Attack Speed', 'Recover 1% of maximum Mana on Kill'].map((text, i) => ({ slot: i + 1, text }));
