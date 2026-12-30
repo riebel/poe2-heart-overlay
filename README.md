@@ -55,7 +55,7 @@ Before reveal 3, both estimates allow for another omen on reveal 4. The overlay 
 
 Need to buy one first? Just walk away from the Well: the advice disappears and comes back when you open the Well again.
 
-With the omen active on reveal 3 or 4, the overlay frames the reroll button when the three options are worth less than another try. On reveal 4 each option also shows its **chance to improve**: how likely another try brings something worth more. The box beside the button shows what another try is worth on average (**Ø**), and a bar with its chances: brown ends as **Reforge**, white is worth selling but no better than your best option, gold is better. If all three options are only good for reforging, gold starts at 5 divine. **Best possible roll** names the most valuable modifier you could get, and it stays there after the reroll.
+With the omen active on reveal 3 or 4, the overlay frames the reroll button when the three options are worth less than another try. On reveal 4 each option also shows its **chance to improve**: how likely another try brings something worth more. The box beside the button shows what another try is worth on average (**Ø**), and a bar with its chances: brown ends as **Reforge**, white is worth selling but no better than your best option, gold is better. If all three options are only good for reforging, gold starts at 5 divine. **Best possible roll** names the most valuable modifier you could get. The box disappears once you have rerolled.
 
 ### When the Heart is done
 

@@ -1007,7 +1007,7 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
   assert.equal((await ask()).tags[0]!.title, 'Worth it?');
   await done();
 });
-test('with the omen at reveal 4 each option says how likely another try is better, and the best possible roll stays after it', async () => {
+test('with the omen at reveal 4 each option says how likely another try is better, and nothing of it stays once it is used', async () => {
   const { service, table, clock, sent, fill, done } = await setup(() => ({ total: 100, divine: 2 }), 0, 0, { omen: async () => 25 });
   for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
   await fill('Extra Chaos', 'Rage on Hit', 10); await fill('Extra Fire', 'Rage on Hit', 4); await fill('Minion Revive', 'Rage on Hit', 2);
@@ -1028,8 +1028,8 @@ test('with the omen at reveal 4 each option says how likely another try is bette
     await fill('Culling', 'Rage on Hit', divines);
     assert.deepEqual((await read(['Gain 12% of Damage as Extra Cold Damage', ...poor.slice(1)], true)).retry!.bar!.map(p => [p.zone, p.text]), [[0, '74%'], [1, '17%'], [2, '9%']]);
   }
-  // The omen is used up: nothing left to improve, but still what it could have been.
-  assert.deepEqual([(await read([...poor].reverse(), false)).retry, chances(last(sent).tags)], [{ best: { zone: 2, amount: '10 div', mods: ['Extra Chaos'] } }, [undefined, undefined, undefined]]);
+  // The omen is used up, and the button gone.
+  assert.deepEqual([(await read([...poor].reverse(), false)).retry, chances(last(sent).tags)], [undefined, [undefined, undefined, undefined]]);
   assert.equal(chances((await read(good, true)).tags)[0], 'nothing better');
   // An option nobody could read hides neither the others nor the best one.
   assert.deepEqual(chances((await read(['Gxin 12 of Dmg as Extr Chxos', ...good.slice(1)], true)).tags).map(c => c !== undefined), [false, true, true]);

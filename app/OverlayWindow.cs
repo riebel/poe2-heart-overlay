@@ -19,7 +19,7 @@ internal sealed record Share(int Zone, [property: JsonPropertyName("share")] dou
 /// <summary>One of these modifiers is missing, or with All every one of them. More: others would do as well.</summary>
 internal sealed record Need(int Zone, string Amount, string[] Mods, bool All = false, bool More = false);
 
-/// <summary>Best: the modifier that would make the Heart worth most. While the omen's reroll is possible: what it brings on average, and how likely it ends as Reforge, no better than the best option or better.</summary>
+/// <summary>Best: the modifier that would make the Heart worth most. Unless too many prices are missing: what the omen's reroll brings on average, and how likely it ends as Reforge, no better than the best option or better.</summary>
 internal sealed record Retry(Need Best, string? Average = null, Share[]? Bar = null);
 
 /// <summary>Click-through window above the game: a frame around the best option and one tag beside each.</summary>

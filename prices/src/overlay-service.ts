@@ -37,7 +37,7 @@ export type OverlayMessage = { type: 'prices'; id: number; header: string; tags:
   reroll?: boolean;
   /** With reroll: so far only by the table, live prices may still say otherwise. */
   likely?: boolean;
-  /** At reveal 4 with the omen. best: the modifier that would make the Heart worth most, also once the omen is used. While another try is possible: what it brings on average,
+  /** At reveal 4 while the omen's button is on the screen. best: the modifier that would make the Heart worth most. Unless too many prices are missing: what another try brings on average,
    * and how likely it ends as Reforge, above that but no better than the best option on the screen, or better. */
   retry?: { best: { zone: Zone; amount: string; mods: string[] }; average?: string; bar?: Tag['bar'] };
   /** Until when GGG refuses searches, and whether this reveal is priced again by itself afterwards. */
@@ -159,8 +159,6 @@ export class OverlayService {
   private toldAway = false;
   /** The pause is our own short break, not a refusal. */
   private resting = false;
-  /** The reveal at which the omen's button was seen. It stays known after the reroll, when the button is gone. */
-  private button = '';
   /** A fresh draw is worth the average for this reveal, net of any later omen. */
   private omen: { slot: number; taken: string; average: number; cost: number | null; first?: string[] } | null = null;
   /** Live prices of three modifiers from reveal 3, by their texts. */
@@ -302,9 +300,7 @@ export class OverlayService {
     const { id, slot, taken, options } = message;
     const request = ++this.request, current = () => request === this.request;
     if (this.omen && (this.omen.slot !== slot || this.omen.taken !== textKey(taken))) this.omen = null;
-    if (slot === 1) { this.triples.clear(); this.extended = false; this.button = ''; }
-    const place = `${slot}|${textKey(taken)}`;
-    if (message.reroll) this.button = place;
+    if (slot === 1) { this.triples.clear(); this.extended = false; }
     // At once: the player may reroll before the answer is complete, and the omen works only once.
     if (this.omen) this.omen.first ??= options;
     // Neither a guess nor searches for single prices: the last reveals need them. Reveal 4 is searched live.
@@ -327,7 +323,7 @@ export class OverlayService {
     const omen = message.reroll ? this.omen : null;
     const lastCost = slot === 3 ? this.omen?.cost ?? null : null;
 
-    /** What the omen could bring at reveal 4 beside these options. chances: how likely another try ends above each of them, while there is one. */
+    /** What the omen could bring at reveal 4 beside these options, while its button is there. chances: how likely another try ends above each of them. */
     let another = (_: Value[]): { retry: NonNullable<Extract<OverlayMessage, { type: 'prices' }>['retry']>; chances?: (number | undefined)[] } | null => null;
     const reveal = (header: string, values: Value[], final: boolean, advice?: Advice, refused = false, reroll: boolean | 'likely' = false) => {
       if (!current()) return;
@@ -416,7 +412,7 @@ export class OverlayService {
       const now = values(), finals = new Map(found.flatMap((o, i) => o && live.has(o.mod) ? [[o.mod, now[i]!.chaos] as const] : []));
       return omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, this.reforge(divine), undefined, finals).plain;
     };
-    if (this.button === place && !unread) another = now => {
+    if (message.reroll && !unread) another = now => {
       const reforge = this.reforge(divine), shown = new Map(now.flatMap(v => v.mod && v.reliable ? [[v.mod, v.chaos] as const] : []));
       const { top, chance, missing } = omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, reforge, undefined, shown);
       if (!top) return null;
@@ -425,7 +421,7 @@ export class OverlayService {
       // Below the limit nothing is worth listing. If that is all there is on the screen, everything above it is better: then the next goal divides the rest, as at reveals 1 to 3.
       const goals = goalsOf(divine, this.market.reforgeUpTo?.()), lower = goals[0]!, upper = this.isMaterial(first, divine) ? goals.find(goal => goal > lower) ?? lower : better(first);
       const best = { zone: (top.chaos >= upper ? 2 : top.chaos >= lower ? 1 : 0) as Zone, amount: money(top.chaos, divine), mods: [plainName(top.mod)] };
-      if (!message.reroll || missing > OMEN_MANY_GAPS) return { retry: { best } };
+      if (missing > OMEN_MANY_GAPS) return { retry: { best } };
       // The same average that decides on the advice.
       return { retry: { best, average: money(freshDraw(), divine), bar: shares(chance(lower, false), chance(upper, false)) }, chances: now.map(v => v.mod ? chance(better(v.chaos), false) : undefined) };
     };
