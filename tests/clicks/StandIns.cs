@@ -119,7 +119,7 @@ internal sealed class OverlayWindow
     public bool Visible { get; set; }
     /// <summary>Where the last prices were drawn.</summary>
     public static Layout? At;
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Need? top = null) => (Visible, At) = (true, layout);
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Retry? retry = null) => (Visible, At) = (true, layout);
     public void Message(Layout layout, string text) => Visible = true;
     public bool EndMessage() => false;
     public void Hide() => Visible = false;
@@ -127,7 +127,7 @@ internal sealed class OverlayWindow
 
 internal sealed record Tag(string Title, string Detail, bool Best, string? Note = null, bool Warn = false, string? Chip = null);
 
-internal sealed record Need(int Zone, string Amount, string[] Mods);
+internal sealed record Retry;
 
 internal static class GameKeys
 {

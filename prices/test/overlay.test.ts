@@ -1015,19 +1015,49 @@ test('with the omen at reveal 4 each option says how likely another try is bette
   const poor = ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'], good = ['Gain 12% of Damage as Extra Chaos Damage', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'];
   const chances = (tags: Tag[]) => tags.map(t => / chance to improve|nothing better/.test(t.chip ?? '') ? t.chip!.split(' \u00b7 ')[0] : undefined);
   // No omen, no word on it.
-  assert.deepEqual([(await read(poor, false)).top, chances(last(sent).tags)], [undefined, [undefined, undefined, undefined]]);
+  assert.deepEqual([(await read(poor, false)).retry, chances(last(sent).tags)], [undefined, [undefined, undefined, undefined]]);
   await service.handle({ type: 'omen', id: 1, taken: heart17 });
-  // 33 prefixes: one of two better ones is among three with 1 - 31*30*29/(33*32*31) = 17.6 %, one of three with 25.6 %.
-  assert.deepEqual([(await read(poor, true)).top, chances(last(sent).tags)], [{ zone: 2, amount: '10 div', mods: ['Extra Chaos'] }, ['18% chance to improve', '26% chance to improve', '26% chance to improve']]);
+  // 33 prefixes: one of two better ones is among three with 1 - 31*30*29/(33*32*31) = 17.6 %, one of three with 25.6 %. Extra Chaos alone 9.1 %.
+  const { retry } = await read(poor, true);
+  assert.deepEqual(chances(last(sent).tags), ['18% chance to improve', '26% chance to improve', '26% chance to improve']);
+  assert.deepEqual(retry!.best, { zone: 2, amount: '10 div', mods: ['Extra Chaos'] });
+  // Reforge, no better than the 2 divines on the screen, better. 250c * 9.1 % + 100c * 8.5 % + 50c * 8 % + 10c * 74.4 % = 42.7c.
+  assert.deepEqual([retry!.average, retry!.bar!.map(p => [p.zone, p.text])], ['1.7 div', [[0, '74%'], [1, '8%'], [2, '18%']]]);
+  // Nothing but Reforge on the screen: from there to 5 divines, and above.
+  for (const divines of [0.4, 1]) {
+    await fill('Culling', 'Rage on Hit', divines);
+    assert.deepEqual((await read(['Gain 12% of Damage as Extra Cold Damage', ...poor.slice(1)], true)).retry!.bar!.map(p => [p.zone, p.text]), [[0, '74%'], [1, '17%'], [2, '9%']]);
+  }
   // The omen is used up: nothing left to improve, but still what it could have been.
-  assert.deepEqual([(await read([...poor].reverse(), false)).top?.mods, chances(last(sent).tags)], [['Extra Chaos'], [undefined, undefined, undefined]]);
+  assert.deepEqual([(await read([...poor].reverse(), false)).retry, chances(last(sent).tags)], [{ best: { zone: 2, amount: '10 div', mods: ['Extra Chaos'] } }, [undefined, undefined, undefined]]);
   assert.equal(chances((await read(good, true)).tags)[0], 'nothing better');
   // An option nobody could read hides neither the others nor the best one.
   assert.deepEqual(chances((await read(['Gxin 12 of Dmg as Extr Chxos', ...good.slice(1)], true)).tags).map(c => c !== undefined), [false, true, true]);
   // The next Heart starts without it.
   await read(poor, false, 1);
-  assert.equal((await read(poor, false)).top, undefined);
+  assert.equal((await read(poor, false)).retry, undefined);
   await done();
+});
+test('a reroll is advised also when the overlay was started again after the word on the omen', async () => {
+  for (const slot of [3, 4]) {
+    const answers = [];
+    for (const asked of [true, false]) {
+      const { service, table, clock, sent, fill, done } = await setup(() => ({ total: 100, divine: 0.4 }), 0, 0, { omen: async () => 25 });
+      for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+      if (slot === 4) await fill('Extra Chaos', 'Rage on Hit', 60); else for (const m of pool.filter(m => m.side === 'prefix')) await fill('Rage on Hit', m.short, 40);
+      const taken = heart17.slice(0, slot - 1), poor = slot === 4 ? ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'] : ['3% of Damage taken Recouped as Life', '8% increased Life Regeneration rate', 'Recover 2% of maximum Life on Kill'];
+      const read = async (options: string[], reroll: boolean) => { await service.handle({ type: 'options', id: 2, slot, taken, options, reroll }); return last(sent); };
+      if (asked) await service.handle({ type: 'omen', id: 1, taken });
+      const first = await read(poor, true), again = await read(poor, true);
+      answers.push({ header: first.header, reroll: first.reroll, chips: first.tags.map(t => t.chip), again: again.header });
+      // The button is gone, and with it the advice.
+      assert.equal((await read(poor, false)).reroll, undefined);
+      await done();
+    }
+    assert.equal(answers[0]!.reroll, true, `reveal ${slot}`);
+    assert.match(answers[0]!.header, /reroll now$/);
+    assert.deepEqual(answers[1], answers[0], `reveal ${slot}`);
+  }
 });
 test('a reroll is advised only while its button is on the screen', async () => {
   const run = async (cost: number, reroll?: boolean) => {

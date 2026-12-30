@@ -116,7 +116,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         _countdown.Interval = searching ? SpinMs : 1000;
         _countdown.Enabled = searching || pause is not null;
         // From the clock, so that a new answer does not restart the circle.
-        _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll, answer.Likely, answer.Top);
+        _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll, answer.Likely, answer.Retry);
         // The game may have lost the focus during a live search or a look at the Well.
         if (Native.GameInFront() is null) _window.Hide();
     }
@@ -734,7 +734,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         if (_stopped && !answer.Final) return;
         Draw(answer);
         if (answer is { Final: true, Omen: false }) _answered = (_asked, answer);
-        if (answer.Final) Log(new { type = "prices", answer.Header, answer.Tags, answer.Top });
+        if (answer.Final) Log(new { type = "prices", answer.Header, answer.Tags, answer.Retry });
     }
 
     private void Log(object entry) => Quietly(() => File.AppendAllText(Path.Combine(_folder, "overlay-log.jsonl"),

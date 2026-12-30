@@ -19,6 +19,9 @@ internal sealed record Share(int Zone, [property: JsonPropertyName("share")] dou
 /// <summary>One of these modifiers is missing, or with All every one of them. More: others would do as well.</summary>
 internal sealed record Need(int Zone, string Amount, string[] Mods, bool All = false, bool More = false);
 
+/// <summary>Best: the modifier that would make the Heart worth most. While the omen's reroll is possible: what it brings on average, and how likely it ends as Reforge, no better than the best option or better.</summary>
+internal sealed record Retry(Need Best, string? Average = null, Share[]? Bar = null);
+
 /// <summary>Click-through window above the game: a frame around the best option and one tag beside each.</summary>
 internal sealed partial class OverlayWindow : Form
 {
@@ -69,8 +72,8 @@ internal sealed partial class OverlayWindow : Form
 
     /// <summary>frame: false when the tags are no options of the game, as for the omen. pause: a line above the header. An empty header shows that line alone, in the same place.
     /// spin: step of the animation while prices are still being searched, or -1. The frame is dashed until then: it may still move.
-    /// reroll: frames the omen's button. likely: dashed, as live prices may still say otherwise. top: the best the omen can bring, in a box beside its button.</summary>
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Need? top = null) => Present(Render(layout, header, tags, frame, pause, spin, reroll, likely, top));
+    /// reroll: frames the omen's button. likely: dashed, as live prices may still say otherwise. retry: what the omen can bring, in a box beside its button.</summary>
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Retry? retry = null) => Present(Render(layout, header, tags, frame, pause, spin, reroll, likely, retry));
 
     /// <summary>One line at the bottom of the game, not beside the Well. Its box is as wide as the text, and the icon tells which program it comes from.</summary>
     public void Message(Layout layout, string text)
@@ -162,7 +165,7 @@ internal sealed partial class OverlayWindow : Form
     /// <summary>The options with the boxes beside them, at whichever side these are.</summary>
     public static Rectangle Area(Layout layout) => Rectangle.Inflate(layout.Options, (int)((TagGap + TagWidth + 8) * layout.Scale), (int)(112 * layout.Scale));
 
-    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Need? top = null)
+    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Retry? retry = null)
     {
         var s = (float)layout.Scale;
         var options = layout.Options;
@@ -173,7 +176,7 @@ internal sealed partial class OverlayWindow : Form
         var mirrored = options.Right + beside > layout.Client.Right;
         var position = new Point(options.X - (mirrored ? beside : 0), options.Y - headerHeight);
         var right = mirrored ? Math.Max(options.Right, layout.Reroll.Right) + (int)(8 * s) : options.Right + beside;
-        var picture = new Bitmap(right - position.X, (reroll || top is not null ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
+        var picture = new Bitmap(right - position.X, (reroll || retry is not null ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -206,12 +209,22 @@ internal sealed partial class OverlayWindow : Form
             button.Offset(-position.X, -position.Y);
             Box(button, Color.Transparent, green, 6, likely);
         }
-        if (top is not null)
+        if (retry is not null)
         {
             var box = new RectangleF(left, layout.Reroll.Y - position.Y, TagWidth * s, layout.Reroll.Height);
             Box(box, Color.FromArgb(225, 24, 28, 24), Color.FromArgb(80, 86, 80), 2);
-            Line("best possible roll", text, grey, box.X + 16 * s, box.Y + 30 * s, box.Right - 16 * s);
-            Missing(top, box.X + 16 * s, box.Y + 63 * s, box.Right - 16 * s);
+            float x = box.X + 16 * s, end = box.Right - 16 * s, first = box.Y + 30 * s, second = box.Y + 66 * s;
+            if (retry is { Average: { } average, Bar: { Length: > 0 } bar })
+            {
+                var at = Line($"Ø {average}", middle, white, x, first, end);
+                Bar(bar, new(Math.Max(box.X + 196 * s, at + 10 * s), first - 13 * s, 0, 26 * s), end);
+                Line(" · best possible roll", text, grey, Missing(retry.Best, x, second, end), second, end);
+            }
+            else
+            {
+                Line("best possible roll", text, grey, x, first, end);
+                Missing(retry.Best, x, second, end);
+            }
         }
         for (var i = 0; i < tags.Count; i++)
         {
@@ -245,12 +258,12 @@ internal sealed partial class OverlayWindow : Form
         }
         return (picture, position);
 
-        void Missing(Need need, float x, float y, float end)
+        float Missing(Need need, float x, float y, float end)
         {
             var side = 16 * s;
             Fill(new(x, y - side / 2, side, side), 4 * s, Zones[need.Zone].Fill);
             var at = Line(need.Amount, strong, Zones[need.Zone].Text, x + 24 * s, y, end) + 8 * s;
-            Line(Names(need, end - at), text, Color.FromArgb(228, 233, 225), at, y, end);
+            return Line(Names(need, end - at), text, Color.FromArgb(228, 233, 225), at, y, end);
         }
 
         // Eight dots in a circle, the brightest one runs around.

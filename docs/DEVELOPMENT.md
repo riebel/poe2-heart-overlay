@@ -128,7 +128,9 @@ In every average, for reveals 1 to 3 and for the omen, a finished Heart up to th
 
 The omen's reroll is advised when the best option is more than 10% below what another try brings on average (`rerolls`). Live prices of the open Heart replace the table in that average too. At reveal 4 an option up to the reforge limit has nothing to lose: there it counts as 10 chaos as well, and any lead of the average is enough.
 
-At reveal 4 with the omen's button seen, each option shows how likely the best of three new ones is worth more (`improves`), by the same prices as the average. Everything up to the reforge limit counts as equal, so another Heart to reforge is no improvement. Without prices for more than half of the pairs that matter there is no percentage. The best possible roll (`top` in `omenValue`) stays after the reroll.
+At reveal 4 with the omen's button seen, each option shows how likely the best of three new ones is worth more (`improves`), by the same prices as the average. Everything up to the reforge limit counts as equal, so another Heart to reforge is no improvement. Without prices for more than half of the pairs that matter there is no percentage. The box beside the button (`retry`) has the average that decides on the advice and a bar divided at the reforge limit and just above the best option, or at the next goal if that one is reforged as well. The best possible roll (`top` in `omenValue`) stays after the reroll.
+
+If the overlay was started again after the word on the omen, the average is worked out when the button is seen (`forgotten`).
 
 The price of a Heart is the third-cheapest independent offer with a relaxed roll filter. If two sellers ask about the same for rolls at least as good, the cheaper of them counts instead, up to three times that price (`priceForRolls` in `prices/src/heart-advice.ts`). Beyond that, three sellers must agree within 25% of the cheapest comparable offer, with a top-decile demanded roll or all four mods matched. The ten-minute search cache retains all parsed Heart stats. A stricter filter can be answered locally only for the same stats when every offer was loaded and every relevant value was read.
 

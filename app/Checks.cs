@@ -166,7 +166,7 @@ internal static class Checks
             using var g = Graphics.FromImage(screen);
             g.Clear(Color.FromArgb(24, 40, 20));
             g.DrawImage(picture, whole ? layout.Client : layout.Options);
-            var (overlay, position) = OverlayWindow.Render(layout, answer.Header, answer.Tags, !answer.Omen, spin: answer.Final ? -1 : 3, reroll: answer.Reroll, likely: answer.Likely, top: answer.Top);
+            var (overlay, position) = OverlayWindow.Render(layout, answer.Header, answer.Tags, !answer.Omen, spin: answer.Final ? -1 : 3, reroll: answer.Reroll, likely: answer.Likely, retry: answer.Retry);
             using (overlay) g.DrawImage(overlay, position);
             screen.Save(Path.ChangeExtension(target, $".{i}.png"));
         }
