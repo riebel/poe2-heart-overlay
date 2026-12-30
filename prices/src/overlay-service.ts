@@ -378,7 +378,7 @@ export class OverlayService {
         return;
       }
       // After a pause what was already searched costs nothing.
-      const known = ({ option }: { option: Found }) => this.known([option, ...own].map(s => s.filter)) !== null, enough = left >= open.filter(o => !known(o)).length + KEEP_FOR_LAST;
+      const known = ({ option }: { option: Found }) => this.known(this.filters([option, ...own])) !== null, enough = left >= open.filter(o => !known(o)).length + KEEP_FOR_LAST;
       const affordable = enough ? open : open.filter(known);
       try {
         for (const [n, { option, i }] of affordable.entries()) {
@@ -492,7 +492,7 @@ export class OverlayService {
     const price = async (option: PoolMod, partners: PoolMod[]) => {
       // The same question again is no second answer.
       if (asked.some(a => a.option === option && a.set.length === partners.length && partners.every(m => a.set.includes(m)))) return;
-      await allow([option, ...partners].map(m => shown(m).filter));
+      await allow(this.filters([option, ...partners].map(shown)));
       asked.push({ option, set: partners });
       const result = await this.together([option, ...partners].map(shown), rates);
       // Offers without an exchange rate say nothing, not even that there is no price.
@@ -509,7 +509,7 @@ export class OverlayService {
     const ownMods = async (pair?: PoolMod[]) => {
       for (const searched of [...(own.length > 2 ? [own] : []), ...(pair ? [own.filter(o => pair.includes(o.mod))] : [])]) {
         searching('checking your mods');
-        await allow(searched.map(s => s.filter));
+        await allow(this.filters(searched));
         const { chaos, offers, ...rest } = await this.together(searched, rates);
         if (!current()) return;
         if (chaos == null) { ownThin ||= chaos === null && searched.length > 2; continue; }
@@ -534,7 +534,7 @@ export class OverlayService {
           searching('checking your mods');
           tried.add(b);
           const both = own.filter(o => o.mod === a || o.mod === b);
-          await allow(both.map(o => o.filter));
+          await allow(this.filters(both));
           const { chaos, offers, ...rest } = await this.together(both, rates);
           if (!current()) return;
           if (chaos !== undefined) settledSets.push([a, b]);
@@ -625,7 +625,7 @@ export class OverlayService {
         const next = (m: PoolMod) => !asked.some(a => a.option === option && a.set.includes(partner) && a.set.includes(m)) && (plenty(m) || (this.table.getTriple([option, partner, m])?.offers ?? 0) >= MIN_OFFERS);
         let third = this.thirds(option, partner, mods).find(again ? next : plenty);
         // Another three only while there is room for more than the two.
-        if (third && thin() && !(await affords([option, partner, third].map(m => shown(m).filter))).ok) third = undefined;
+        if (third && thin() && !(await affords(this.filters([option, partner, third].map(shown)))).ok) third = undefined;
         await price(option, third ? [partner, third] : [partner]);
         if (!current()) return;
         // Hardly anybody sells the three with rolls like these: then the two.
@@ -821,7 +821,7 @@ export class OverlayService {
   private dearerLive(heart: Found[], limit: number): number | undefined {
     const pairs = heart.flatMap((a, i) => heart.slice(i + 1).map(b => [a, b])), threes = heart.map((_, i) => heart.filter((_, j) => j !== i));
     const found = [...pairs, ...threes].flatMap(set => {
-      const matches = asGoodAs(set.map(o => o.value), this.known(set.map(o => o.filter))?.rivals ?? []).filter(o => o.seller), first = matches[0];
+      const matches = asGoodAs(set.map(o => o.value), this.known(this.filters(set))?.rivals ?? []).filter(o => o.seller), first = matches[0];
       return first && first.chaos > limit && matches.some(o => o.seller !== first.seller) ? [first.chaos] : [];
     });
     return found.length ? Math.min(...found) : undefined;
@@ -829,7 +829,7 @@ export class OverlayService {
   /** What to ask by the few sellers of three of these modifiers, from the searches of the last minutes with the rolls of this Heart. Undefined: nobody, too few, or too little. */
   private rare(heart: Found[], divine: number): Rare | undefined {
     const found = heart.flatMap((_, i) => {
-      const three = heart.filter((_, j) => j !== i), answer = three.length === 3 && this.known(three.map(o => o.filter));
+      const three = heart.filter((_, j) => j !== i), answer = three.length === 3 && this.known(this.filters(three));
       if (!answer || answer.offers >= MIN_OFFERS) return [];
       const least = this.dear(answer.rivals, divine);
       if (least === undefined) return [];
@@ -852,17 +852,18 @@ export class OverlayService {
     if (!validHeart(heart)) return false;
     return heart.every((o, i) => {
       const others = heart.filter((_, j) => i !== j);
-      if ((this.known(others.map(r => r.filter))?.offers ?? Infinity) < 2) return false;
+      if ((this.known(this.filters(others))?.offers ?? Infinity) < 2) return false;
       return o.mod.tier === 3 || (o.mod.tier >= 2 && (oneRoll(o.mod) || (quality(o) ?? 0) >= 0.75)) || this.table.reach(o.mod) >= EXPENSIVE_DIVINES * divine
         || !!fit(o.mod, others.map(r => r.mod)).good;
     });
   }
   /**
-   * Whether the price of an expensive Heart comes from lower rolls, while offers with rolls as good may be among those not loaded. The search accepts rolls a tenth lower and loads twenty offers at most:
+   * Whether the price of an expensive Heart, or of any with 2 of 1 to 2 beside offers with 1, comes from lower rolls, while offers with rolls as good may be among those not loaded. The search accepts rolls a tenth lower and loads twenty offers at most:
    * Lightning 14, Cold 12, Movement Speed 2 was listed for 12 divines, those with such rolls started at 19 (30 Dec 2026).
    */
   private hidesEquals({ chaos, mods, offers, own, rivals }: Live, divine: number): boolean {
-    return chaos >= EXPENSIVE_DIVINES * divine && offers > rivals.length && own.every(roll => roll !== null) && rivals.some(o => o.rolls.every(roll => roll !== null))
+    const worth = chaos >= EXPENSIVE_DIVINES * divine || (chaos > this.reforge(divine) && mods.some((mod, i) => doubled({ mod, value: own[i]! }) && rivals.some(o => Math.abs(o.rolls[i] ?? 2) < 2)));
+    return worth && offers > rivals.length && own.every(roll => roll !== null) && rivals.some(o => o.rolls.every(roll => roll !== null))
       && mods.some(({ range }, i) => range && Math.abs(own[i]!) > range[0]) && !asGoodAs(own, rivals).some(o => o.chaos <= chaos * 1.001);
   }
   /** Three modifiers that somebody looks for: with any other one a few high prices are only wishes. */
@@ -886,7 +887,7 @@ export class OverlayService {
       if (comparable.length >= 2 && comparable[0]!.chaos > limit) equal = Math.min(equal, comparable[0]!.chaos);
       // Hardly anybody sells these, and nobody within the limit. A live search of this reveal knows better.
       const asks = entry.sample.map(o => o.chaos), least = Math.min(...asks);
-      if (entry.chaos === null && asks.length >= 2 && least > limit && !this.known(set.map(m => shown(m).filter))) thin = Math.min(thin, least);
+      if (entry.chaos === null && asks.length >= 2 && least > limit && !this.known(this.filters(set.map(shown)))) thin = Math.min(thin, least);
     }
     if (equal < Infinity) return { chaos: equal, detail: 'equal rolls' };
     if (thin < Infinity) return { chaos: thin, detail: 'few alike' };
@@ -929,9 +930,17 @@ export class OverlayService {
     this.lock(error.retryAfterSeconds, 0);
     return 'search paused';
   }
+  /**
+   * What to ask for modifiers of this Heart. A tenth lower than 2 of 1 to 2 would be 1, half the roll: Extra Fire 15, Max Fire Res, Mana on Kill 2 was 3 divines that way, those with 2 started at 10 (30 Dec 2026).
+   * Such a roll is asked for as it is where the table knows so many offers that enough of them should have it.
+   */
+  private filters(set: Found[]): StatFilter[] {
+    const twice = set.filter(doubled), offers = twice.length ? this.table.getTriple(set.map(o => o.mod))?.offers ?? 0 : 0;
+    return offers >= MIN_OFFERS * SHARE_DOUBLED ** twice.length ? set.map(o => doubled(o) ? exactly(o) : o.filter) : set.map(o => o.filter);
+  }
   /** One live search for modifiers of this Heart with their real rolls. The first one is named only by the others. */
   private async together(searched: Found[], rates: Rates): Promise<Omit<Live, 'chaos'> & { chaos: number | null | undefined }> {
-    const { offers, chaos, rivals } = await this.lookUp(searched.map(s => s.filter), rates, searched.map(s => s.value)), partners = searched.slice(1).map(s => s.mod), own = searched.map(s => s.value);
+    const { offers, chaos, rivals } = await this.lookUp(this.filters(searched), rates, searched.map(s => s.value)), partners = searched.slice(1).map(s => s.mod), own = searched.map(s => s.value);
     return { chaos: chaos == null ? chaos : priceForRolls(chaos, own, rivals, highRoll(searched)), offers, rivals, mods: searched.map(s => s.mod), partner: partners[0]!, own, detail: offersText(offers), source: `with ${partners.map(plainName).join(' + ')}` };
   }
   private pick(values: Value[], taken: PoolMod[], slot: number, divine: number): Choice | null {
@@ -1061,6 +1070,10 @@ export class OverlayService {
 const answerKey = (stats: StatFilter[]) => JSON.stringify([...stats].sort((a, b) => a.id < b.id ? -1 : 1));
 /** The own roll or better, not a tenth lower. A reduction counts as a negative roll. */
 const exactly = ({ filter, value }: Found): StatFilter => value === null ? filter : { ...filter, ...(value < 0 ? { max: value } : { min: value }) };
+/** The higher one of a range of 1 to 2. */
+const doubled = ({ mod, value }: Pick<Found, 'mod' | 'value'>) => value !== null && mod.range?.[0] === 1 && mod.range[1] === 2 && Math.abs(value) === 2;
+/** So many offers for each one with such a roll and the other rolls as well, on the safe side: it was one in three, 100 of 319 and 71 of 218 (30 Dec 2026). */
+const SHARE_DOUBLED = 8;
 /** A wanted modifier near its highest roll: then a price far above the market needs only three sellers who agree. */
 const highRoll = (searched: Found[]) => searched.some(o => o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.9);
 /** In the top quarter of a range with more than two values. */

@@ -479,6 +479,34 @@ test('an expensive Heart whose price comes from lower rolls is searched once mor
   assert.equal((await run({ lower: low.map(([, ...r]) => [3, ...r] as const) })).exact, 0);
   assert.equal((await run({ left: 5 })).exact, 0);
 });
+test('2 of 1 to 2 is asked for as it is, not as half of it', async () => {
+  // Heart of 30 Dec 2026: 3 divines by offers with 1% Mana on Kill, 6 with 2%, and from 10 on with Extra Fire 15 as well.
+  const run = async ({ known = 319, kill = 2, divine = [3, 6, 10], left = 20, many = 100 }: { known?: number; kill?: number; divine?: number[]; left?: number; many?: number } = {}) => {
+    const { service, table, fill, clock, sent, done } = await setup(() => { throw Error('unreachable'); }, left), three = ['Extra Fire', 'Max Fire Res', 'Mana on Kill'].map(by), asked: (number | undefined)[][] = [];
+    await fill('Extra Fire', 'Mana on Kill', 1); await fill('Extra Fire', 'Max Fire Res', 1);
+    await table.store(three, { at: clock.now, offers: known, chaos: 60 });
+    (service as any).service.search = async (_: string, stats: any[]) => {
+      const min = (m: typeof three[number]) => stats.find(s => s.id === m.statId)?.min;
+      if (stats.length !== 3 || !three.every(m => stats.some(s => s.id === m.statId))) return { totalMatches: 0, listings: [] };
+      const fire = min(three[0]!)!, mana = min(three[2]!)!; asked.push([fire, mana]);
+      const [low, high, best] = divine as [number, number, number], exact = fire === 15 && mana === 2, amount = exact ? best : mana === 2 ? high : low;
+      return { totalMatches: exact ? 26 : mana === 2 ? many : 172, listings: Array.from({ length: 10 }, (_, i) => ({ price: { amount, currency: 'divine' }, seller: `${fire}-${mana}-${i}`,
+        item: { explicitMods: [`Gain ${exact ? 15 : 13}% of Damage as Extra [Fire] Damage`, '+1% to Maximum [Fire] [Resistance]', `Recover ${mana === 2 ? 2 : 1}% of maximum Mana on Kill`] } })) };
+    };
+    await service.handle({ type: 'options', id: 1, slot: 4, taken: ['Gain 15% of Damage as Extra Fire Damage', '+1% to Maximum Fire Resistance', `Recover ${kill}% of maximum Mana on Kill`].map((text, i) => ({ slot: i + 1, text })),
+      options: ['6% chance for Trigger skills to refund half of Energy Spent', '15% increased Mana Cost Efficiency', 'Minions Revive 10% faster'] });
+    await done();
+    return { price: last(sent).tags.find(t => t.best)?.title, asked };
+  };
+  // The first search asks for the 2 at once, which costs nothing more. From 5 divines on the exact rolls follow.
+  assert.deepEqual(await run(), { price: '10 div', asked: [[13, 2], [15, 2]] });
+  assert.deepEqual(await run({ divine: [2, 4, 4] }), { price: '4 div', asked: [[13, 2]] });
+  // Few offers in the table: first as wide as before, and then once with the own rolls, for a cheaper Heart as well.
+  assert.deepEqual(await run({ known: 60, divine: [2, 4, 4] }), { price: '4 div', asked: [[13, 1], [15, 2]] });
+  assert.deepEqual(await run({ known: 60, divine: [2, 4, 4], left: 5 }), { price: '2 div', asked: [[13, 1]] });
+  // The lower roll is no reason for either.
+  assert.deepEqual(await run({ kill: 1, divine: [3, 6, 10] }), { price: '3 div', asked: [[13, 0]] });
+});
 test('a search for the own rolls sets the price with three sellers, but not far above the market', () => {
   const offers = (...asks: number[]) => asks.map((chaos, i) => ({ chaos, rolls: [10], seller: `s${i}` })), price = (...asks: number[]) => priceAmongEquals(100, offers(...asks), false);
   assert.deepEqual([price(), price(150), price(150, 200), price(150, 180), price(150, 200, 300), price(300, 200, 150)], [100, 100, 100, 150, 150, 150]);
