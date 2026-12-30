@@ -264,6 +264,16 @@ export function agreedPrice(market: number, sorted: Rival[], premium: boolean): 
     ? first.chaos : market;
 }
 
+/** So many sellers in a search for the own rolls say what those fetch, even if they do not agree. */
+const ENOUGH_EQUALS = 3;
+/**
+ * The price by a search that asked for the own rolls or better: nobody sells such a Heart for less than the cheapest of them. Two sellers alone still have to agree, and far above the market all have to.
+ */
+export function priceAmongEquals(market: number, equals: Rival[], premium: boolean): number {
+  const sorted = equals.filter(o => o.seller).sort((a, b) => a.chaos - b.chaos), first = sorted[0]?.chaos ?? 0, agreed = agreedPrice(market, sorted, premium);
+  return agreed === market && first > market && first <= market * MOST_FOR_ROLLS && new Set(sorted.map(o => o.seller)).size >= ENOUGH_EQUALS ? first : agreed;
+}
+
 /**
  * Quick sale undercuts comparable offers. A discount or rounding must never turn a sale into a reforge.
  */

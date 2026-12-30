@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { TradeService } from '../src/trade.js';
 import { Draws } from '../src/draws.js';
 import { TradeError } from '../src/errors.js';
-import { expectedBest, expectedValue, lastReveal, listingPrice, livePairs, omenValue, priceForRolls, prospects, steps, thirdOmenValue, worthNow } from '../src/heart-advice.js';
+import { expectedBest, expectedValue, lastReveal, listingPrice, livePairs, omenValue, priceAmongEquals, priceForRolls, prospects, steps, thirdOmenValue, worthNow } from '../src/heart-advice.js';
 import { choose, fit, namesInRules, parseMeta } from '../src/heart-fit.js';
 import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
@@ -438,6 +438,54 @@ test('rolls that beat every cheaper offer count in the price, or the answer name
   assert.deepEqual(await run(offers), ['14 div', '40 offers', '1 equal from 14 div', 'List for 14 div · quick 13 div']);
   assert.deepEqual(await run(offers.slice(0, 7)), ['5 div', '40 offers', 'equal from 14 div', 'List for 5 div']);
   assert.deepEqual(await run(offers.slice(0, 6)), ['5 div', '40 offers · best rolls', undefined, 'List for 5 div']);
+});
+test('an expensive Heart whose price comes from lower rolls is searched once more with its own', async () => {
+  // Heart of 30 Dec 2026: listed for 12 divines, but all of those had lower rolls. With rolls like these they started at 19.
+  type Ask = readonly [divine: number, cold: number, lightning: number, speed: number];
+  const low: Ask[] = Array.from({ length: 10 }, () => [12, 11, 13, 2]), high: Ask[] = [[19, 12, 14, 2], [25, 13, 15, 2], [40, 12, 14, 2]];
+  const run = async ({ lower = low, equal = high, total = 366, left = 20, rolls = [12, 2, 14], twice = false }: { lower?: Ask[]; equal?: Ask[]; total?: number; left?: number; rolls?: number[]; twice?: boolean } = {}) => {
+    const { service, fill, sent, done } = await setup(() => { throw Error('unreachable'); }, left);
+    await fill('Extra Cold', 'Extra Lightning', 10);
+    const [cold, speed, lightning] = rolls, exact: any[][] = [], own = new Map([['Extra Cold', cold], ['Movement Speed', speed], ['Extra Lightning', lightning]].map(([short, roll]) => [by(short as string).statId, roll]));
+    let searches = 0;
+    (service as any).service.search = async (_: string, stats: any[]) => {
+      searches++;
+      const asked = stats.every(s => own.has(s.id) && s.min === own.get(s.id));
+      if (asked) exact.push(stats);
+      const offers = asked ? equal : lower;
+      return { totalMatches: asked ? equal.length : total, listings: offers.map(([amount, c, l, m], i) => ({ price: { amount, currency: 'divine' }, seller: `${asked ? 'e' : 's'}${i}`,
+        item: { explicitMods: [`Gain ${c}% of Damage as Extra [Cold] Damage`, `Gain ${l}% of Damage as Extra [Lightning] Damage`, `${m}% increased Movement Speed`] } })) };
+    };
+    const ask = () => service.handle({ type: 'options', id: 1, slot: 4, taken: [`Gain ${cold}% of Damage as Extra Cold Damage`, '+1% to Maximum Lightning Resistance', `${speed}% increased Movement Speed`].map((text, i) => ({ slot: i + 1, text })),
+      options: ['6% chance for Trigger skills to refund half of Energy Spent', `Gain ${lightning}% of Damage as Extra Lightning Damage`, 'Minions Revive 5% faster'] });
+    await ask();
+    const first = searches;
+    if (twice) await ask();
+    await done();
+    const tag = last(sent).tags.find(t => t.best)!;
+    return { shown: [tag.title, tag.detail, tag.rivals, tag.note], exact: exact.length, again: searches - first };
+  };
+  const found = ['19 div', '3 offers · your rolls', '1 equal from 19 div', 'List for 19 div · quick 17 div'];
+  assert.deepEqual(await run(), { shown: found, exact: 1, again: 0 });
+  // The same options read again keep the price and cost nothing.
+  assert.deepEqual(await run({ twice: true }), { shown: found, exact: 1, again: 0 });
+  // Two who do not agree set no price, but the next one is named. Nobody at all: these really are the best rolls.
+  assert.deepEqual((await run({ equal: [high[0]!, high[2]!] })).shown, ['12 div', '366 offers', 'equal from 19 div', 'List for 12 div']);
+  assert.deepEqual((await run({ equal: [] })).shown, ['12 div', '366 offers · best rolls', undefined, 'List for 12 div']);
+  // No search where it can bring nothing: such rolls among the cheapest, every offer loaded, the lowest rolls, a cheap Heart. None either when too few are left.
+  assert.equal((await run({ lower: low.map(([d]) => [d, 12, 14, 2] as const) })).exact, 0);
+  assert.equal((await run({ lower: [...low, ...low], total: 20 })).exact, 0);
+  assert.equal((await run({ rolls: [9, 1, 9], lower: low.map(([d]) => [d, 9, 9, 1] as const) })).exact, 0);
+  assert.equal((await run({ lower: low.map(([, ...r]) => [3, ...r] as const) })).exact, 0);
+  assert.equal((await run({ left: 5 })).exact, 0);
+});
+test('a search for the own rolls sets the price with three sellers, but not far above the market', () => {
+  const offers = (...asks: number[]) => asks.map((chaos, i) => ({ chaos, rolls: [10], seller: `s${i}` })), price = (...asks: number[]) => priceAmongEquals(100, offers(...asks), false);
+  assert.deepEqual([price(), price(150), price(150, 200), price(150, 180), price(150, 200, 300), price(300, 200, 150)], [100, 100, 100, 150, 150, 150]);
+  // Never below the market, and more than three times as much stays a wish.
+  assert.deepEqual([price(80, 90, 95), price(301, 400, 600)], [100, 100]);
+  // One seller with three Hearts is one opinion.
+  assert.equal(priceAmongEquals(100, offers(150, 200, 300).map(o => ({ ...o, seller: 'one' })), false), 100);
 });
 test('the price for good rolls needs two sellers who agree, not far above the market', () => {
   const offer = (chaos: number, roll: number, seller = `s${chaos}`) => ({ chaos, rolls: [roll], seller });

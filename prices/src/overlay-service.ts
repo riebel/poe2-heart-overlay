@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TradeError } from './errors.js';
 import type { SearchResult, TradeService } from './trade.js';
-import { agreedPrice, asGoodAs, bestPartner, lastReveal, listingPrice, livePairs, MATERIAL_CHAOS, OMEN_MARGIN, omenValue, priceForRolls, prospects, reforgeLimit, steps, thirdOmenValue, worthNow, worthOmen, type Listing, type Rival, type Step } from './heart-advice.js';
+import { agreedPrice, asGoodAs, bestPartner, lastReveal, listingPrice, livePairs, MATERIAL_CHAOS, OMEN_MARGIN, omenValue, priceAmongEquals, priceForRolls, prospects, reforgeLimit, steps, thirdOmenValue, worthNow, worthOmen, type Listing, type Rival, type Step } from './heart-advice.js';
 import { choose, fit, type Choice, type Meta } from './heart-fit.js';
 import { marketPrice, MIN_OFFERS, toChaos } from './heart.js';
 import { modKey, sideOf, type PoolMod, type StatFilter, plainName } from './heart-pool.js';
@@ -687,6 +687,22 @@ export class OverlayService {
         await price(winner!, [offer!.partner, third]);
         if (!current()) return;
       }
+      // The price in front may be that of lower rolls: then one more search asks for those of this Heart.
+      const now = values(), index = unread || enough() ? undefined : this.pick(now, mods, 4, divine)?.index, front = index === undefined ? undefined : now[index]!.live;
+      if (front && this.hidesEquals(front, divine)) {
+        const searched = front.mods.map(shown), stats = searched.map(exactly);
+        // Known already when the same options are read again.
+        if (this.known(stats) || await allow(stats, true)) {
+          searching('checking your rolls');
+          const { offers, rivals } = await this.lookUp(stats, rates, undefined, 1), equals = asGoodAs(front.own, rivals), chaos = priceAmongEquals(front.chaos, equals, highRoll(searched));
+          if (!current()) return;
+          // Without a price from them they still say how far up the next one is.
+          const better: Live = { ...front, chaos, rivals: [...front.rivals.filter(o => !asGoodAs(front.own, [o]).length), ...equals], ...(chaos > front.chaos ? { offers, detail: `${offersText(offers)} · your rolls` } : {}) };
+          if (base?.live === front) base = { ...base, chaos, detail: better.detail, live: better };
+          else live.set(found[index!]!.mod, better);
+        }
+        if (!current()) return;
+      }
     } catch (error) {
       if (!current()) return;
       short = true;
@@ -841,6 +857,14 @@ export class OverlayService {
         || !!fit(o.mod, others.map(r => r.mod)).good;
     });
   }
+  /**
+   * Whether the price of an expensive Heart comes from lower rolls, while offers with rolls as good may be among those not loaded. The search accepts rolls a tenth lower and loads twenty offers at most:
+   * Lightning 14, Cold 12, Movement Speed 2 was listed for 12 divines, those with such rolls started at 19 (30 Dec 2026).
+   */
+  private hidesEquals({ chaos, mods, offers, own, rivals }: Live, divine: number): boolean {
+    return chaos >= EXPENSIVE_DIVINES * divine && offers > rivals.length && own.every(roll => roll !== null) && rivals.some(o => o.rolls.every(roll => roll !== null))
+      && mods.some(({ range }, i) => range && Math.abs(own[i]!) > range[0]) && !asGoodAs(own, rivals).some(o => o.chaos <= chaos * 1.001);
+  }
   /** Three modifiers that somebody looks for: with any other one a few high prices are only wishes. */
   private allWanted(stats: StatFilter[], divine: number): boolean {
     return stats.length === 3 && stats.every(s => this.table.pool.some(m => m.statId === s.id && (m.tier >= 2 || this.table.reach(m) >= EXPENSIVE_DIVINES * divine)));
@@ -986,7 +1010,8 @@ export class OverlayService {
     }
     return null;
   }
-  private async lookUp(stats: StatFilter[], rates: Rates, own?: (number | null)[]): Promise<{ offers: number; chaos: number | null | undefined; rivals: Rival[] }> {
+  /** least: so many offers are worth loading. */
+  private async lookUp(stats: StatFilter[], rates: Rates, own?: (number | null)[], least = stats.length === 4 ? 2 : own && this.allWanted(stats, rates.chaosPerDivine) ? RARE_SELLERS : MIN_OFFERS): Promise<{ offers: number; chaos: number | null | undefined; rivals: Rival[] }> {
     const known = this.known(stats);
     if (known) return known;
     const entries = this.entries.filter(e => this.table.pool.some(m => m.statId === e.id));
@@ -1023,7 +1048,7 @@ export class OverlayService {
       this.extended = true;
       return false;
       // Too few for a price are loaded only where they can speak against a reforge or a low price.
-    }, stats.length === 4 ? 2 : own && this.allWanted(stats, rates.chaosPerDivine) ? RARE_SELLERS : MIN_OFFERS);
+    }, least);
     const rivals = parse(result);
     const found = { offers: result.totalMatches, chaos: marketPrice(result, rates.chaosPer), rivals };
     for (const [old, { at }] of this.answers) if (this.now() - at >= ANSWER_MS) this.answers.delete(old);
@@ -1034,6 +1059,8 @@ export class OverlayService {
 
 /** Reveal 3 names the same modifiers in another order than reveal 4. */
 const answerKey = (stats: StatFilter[]) => JSON.stringify([...stats].sort((a, b) => a.id < b.id ? -1 : 1));
+/** The own roll or better, not a tenth lower. A reduction counts as a negative roll. */
+const exactly = ({ filter, value }: Found): StatFilter => value === null ? filter : { ...filter, ...(value < 0 ? { max: value } : { min: value }) };
 /** A wanted modifier near its highest roll: then a price far above the market needs only three sellers who agree. */
 const highRoll = (searched: Found[]) => searched.some(o => o.mod.tier >= 2 && (quality(o) ?? 0) >= 0.9);
 /** In the top quarter of a range with more than two values. */

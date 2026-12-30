@@ -61,7 +61,7 @@ With the omen active on reveal 3 or 4, the overlay frames the reroll button when
 
 ![The final price of the Heart](docs/images/final-price.png)
 
-**List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked.
+**List for** is a starting price based on competing offers. **Quick** is the optional lower asking price if you want to sell faster. **3 equal from 15** means three loaded offers have at least your rolls on the compared modifiers and start at 15 divine. **Equal from 14** means the cheapest comparable offer was above the estimate. **Best rolls** applies only to offers the overlay checked. **Your rolls** means the overlay searched once more for rolls at least as good as yours, because the cheaper offers of an expensive Heart had lower ones.
 
 **297 offers without this mod** means that this option does not raise the price. The offers are for modifiers you already have, so all three options can show the same number.
 
