@@ -107,6 +107,9 @@ export type PoolMod = { key: string; weight?: number; range?: readonly [number, 
   /** Any roll. Limited only where a prefix and a suffix share one stat and differ just by the roll. */
   filter: StatFilter };
 
+/** As the overlay shows it: the side is clear from the reveal. */
+export const plainName = (mod: PoolMod) => mod.short.replace(/ \((?:Prefix|Suffix)\)$/, '');
+
 /**
  * One stat never comes as prefix and suffix on the same Heart. No source states it, the offers of 24 Dec 2026 show it: about 440
  * had 18 % Cooldown, the most a prefix rolls, and the only four with more were corrupted; not one uncorrupted Heart had more than

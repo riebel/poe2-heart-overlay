@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TradeError } from '../src/errors.js';
-import { loggedSets, RemoteWork, webPost } from '../src/helper-link.js';
+import { loggedSets, refreshJobs, RemoteWork, shownOld, webPost } from '../src/helper-link.js';
 import { buildPool } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
 import { readSearches } from '../src/other-searches.js';
@@ -163,6 +163,47 @@ test('the own Hearts in the log become combinations of three, players go first',
   assert.equal(requests.size, 3);
   requests.add([sets[3]!], DIVINE, 'player');
   assert.deepEqual(requests.next(DIVINE)!.map(m => m.key).sort(), sets[3]);
+  await done();
+});
+
+test('old prices of three modifiers that the overlay had to show are looked up again, once for each time', async () => {
+  const { remote, requests, table, trade, clock, now, done } = await setup(), HOUR = 60 * MINUTE, DAY = 24 * HOUR, start = clock.now;
+  const line = (at: number, entry: object) => JSON.stringify({ at: new Date(at).toISOString().slice(0, -1) + 'Z', entry });
+  // The Heart of 30 Dec 2026.
+  const taken = ['16% increased Cooldown Recovery Rate', 'Recover 2% of maximum Life on Kill', '3% of Damage taken Recouped as Life'], shield = '52% increased Energy Shield from Equipped Body Armour';
+  const heart = (at: number, ...tags: [string, string | null][]) => [...taken.map((mod, i) => line(at, { type: 'pick', slot: i + 1, row: 1, mod })),
+    line(at, { type: 'read', options: ['Minions Revive 7% faster', shield, '20% increased Culling Strike Threshold'].map(Text => ({ Text, ok: true })) }),
+    line(at, { type: 'prices', Header: 'Reveal 4/4', Tags: tags.map(([Detail, Source]) => ({ Title: '1 div', Detail, Source })) })].join('\n');
+  const set = (...names: string[]) => names.map(key).sort(), three = set('Energy Shield', 'Cooldown (Prefix)', 'Life Recoup'), own = set('Cooldown (Prefix)', 'Life on Kill', 'Life Recoup');
+  const shown = (...tags: [string, string | null][]) => shownOld(heart(start - HOUR, ...tags), entries, start).map(s => s.keys);
+  assert.deepEqual(shown(['51 offers', 'with Cooldown'], ['price 91 h old', 'with Cooldown + Life Recoup'], ['nothing valuable', null]), [three]);
+  // The price of the three taken stands beside every option.
+  assert.deepEqual(shown(['price 70 h old, without this mod', 'even without this mod'], ['price 70 h old, without this mod', 'even without this mod']), [own]);
+  // Not old enough, a pair, and an option that is not beside its price.
+  assert.deepEqual(shown(['price 47 h old', 'with Cooldown + Life Recoup'], ['price 50 min old', 'with Cooldown + Life Recoup'], ['price 90 h old', 'with Cooldown']), []);
+  assert.deepEqual(shownOld(heart(start - 8 * DAY, ['price 91 h old', 'with Cooldown + Life Recoup']), entries, start), []);
+  assert.deepEqual(shownOld(['damaged', line(start, { type: 'prices', Tags: [{ Detail: 'price 91 h old', Source: 'with Cooldown + Life Recoup' }] }), line(start, { type: 'prices' })].join('\n'), entries, start), []);
+
+  // Shown twice counts once, with the last time.
+  const old = shownOld([heart(start - 2 * DAY, ['a', null], ['price 60 h old', 'with Cooldown + Life Recoup']), heart(start - HOUR, ['a', null], ['price 91 h old', 'with Cooldown + Life Recoup'])].join('\n'), entries, start);
+  assert.deepEqual(old, [{ keys: three, at: start - HOUR }]);
+  const jobs = refreshJobs(old, { [three.join('+')]: { at: start - 92 * HOUR } }, entries);
+  assert.deepEqual(jobs, [{ keys: three, filters: three.map(k => pool.find(m => m.key === k)!.filter) }]);
+  assert.deepEqual(refreshJobs(old, { [three.join('+')]: { at: start - HOUR / 2 } }, entries), []);
+
+  // Before anything from the server. A search that did not take place is made up for, and the server's own queue is left alone.
+  let fail: Error | undefined = new TradeError('RATE_LIMIT_WAIT', 'full', 60);
+  const searched: string[] = [], quiet = console.error, helper = new TableFiller(trade(searched, () => fail), rates, remote, 'Season', now, () => 1000);
+  console.error = () => {};
+  remote.first.push(...jobs);
+  await helper.step();
+  assert.equal(remote.first.length, 1);
+  fail = undefined;
+  await helper.step();
+  assert.deepEqual([remote.first.length, table.getTriple(pool.filter(m => three.includes(m.key)))?.chaos, remote.handedIn, requests.size], [0, 10, 1, 0]);
+  await helper.step();
+  assert.notEqual(searched[1], searched[0]);
+  console.error = quiet;
   await done();
 });
 

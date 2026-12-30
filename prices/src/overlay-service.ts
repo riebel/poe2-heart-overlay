@@ -5,7 +5,7 @@ import type { SearchResult, TradeService } from './trade.js';
 import { agreedPrice, asGoodAs, bestPartner, lastReveal, listingPrice, livePairs, MATERIAL_CHAOS, OMEN_MARGIN, omenValue, priceForRolls, prospects, reforgeLimit, steps, thirdOmenValue, worthNow, worthOmen, type Listing, type Rival, type Step } from './heart-advice.js';
 import { choose, fit, type Choice, type Meta } from './heart-fit.js';
 import { marketPrice, MIN_OFFERS, toChaos } from './heart.js';
-import { modKey, sideOf, type PoolMod, type StatFilter } from './heart-pool.js';
+import { modKey, sideOf, type PoolMod, type StatFilter, plainName } from './heart-pool.js';
 import { EXPENSIVE_DIVINES, OFFERS_FOR_CLOSER, STRONG_DIVINES, VALUABLE_DIVINES, type PairTable } from './heart-table.js';
 import { decodeRolls, forecast, fourOffers, narrow, quality, sampleUpside, validHeart, type SeenOffer } from './rolls.js';
 import { resolveMod, type StatEntry } from './mods.js';
@@ -1045,7 +1045,6 @@ const strongRoll = (o: Found) => o.mod.range !== undefined && o.mod.range[1] - o
 /** Every two and every three of a finished Heart. */
 const setsOf = (mods: PoolMod[]) => [...mods.map((_, i) => mods.filter((_, j) => i !== j)), ...mods.flatMap((a, i) => mods.slice(i + 1).map(b => [a, b]))];
 const oneRoll = ({ range }: PoolMod) => range !== undefined && range[0] === range[1];
-const plainName = (mod: PoolMod) => mod.short.replace(/ \((?:Prefix|Suffix)\)$/, '');
 const offersText = (offers: number) => `${offers} ${offers === 1 ? 'offer' : 'offers'}`;
 const textKey = (mods: { text: string }[]) => mods.map(m => m.text).join('|');
 const unknown: Value = { mod: null, chaos: 0, detail: 'not recognized', reliable: false };

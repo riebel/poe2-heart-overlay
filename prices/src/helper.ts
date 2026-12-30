@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import catalog from '../../app/data/desecrated-mods.json' with { type: 'json' };
-import { loggedSets, RemoteWork, webPost } from './helper-link.js';
+import { loggedSets, refreshJobs, RemoteWork, shownOld, webPost } from './helper-link.js';
 import { TradeHttp } from './http.js';
 import { readSearches } from './other-searches.js';
 import { CLOUDFLARE, RateLimiter } from './rate-limit.js';
@@ -36,10 +36,14 @@ async function run(): Promise<void> {
   const store = new StateStore(folder), limiter = new RateLimiter(await store.read(), state => store.save(state));
   const http = new TradeHttp(limiter, USER_AGENT);
   try {
-    const league = await currentLeague(settings.server);
-    if (!league) return;
+    const log = settings.overlay ? await readFile(join(settings.overlay, 'log', 'overlay-log.jsonl'), 'utf8').catch(() => '') : '', old = shownOld(log, catalog);
+    const table = await readTable(settings.server, Math.min(Date.now(), ...old.map(o => o.at)));
+    if (!table) return;
+    const { league } = table;
     const ninja = new NinjaRates(), work = new RemoteWork(webPost(settings.server, settings.key), league);
     const filler = new TableFiller(new TradeService(http, league), () => ninja.get(league), work, league, undefined, () => PACE_MS, catalog);
+    work.first.push(...refreshJobs(old, table.entries, catalog));
+    if (work.first.length) console.error(`Old prices shown for the own Hearts: ${work.first.length} to look up again`);
     const watched = [...settings.others, ...(settings.overlay ? [join(settings.overlay, 'rate-state.json')] : [])];
     /** Until when the address is left to other programs: ten minutes from their last search on. */
     const busyUntil = async () => {
@@ -47,7 +51,7 @@ async function run(): Promise<void> {
       return Math.max(0, ...found.flatMap(({ searches, blockedUntil }) => [blockedUntil, ...searches.filter(at => at <= now).map(at => at + CLOUDFLARE.periodMs)]));
     };
     /** Combinations of the own Hearts that the server has not been told yet: some in every round. */
-    const own = settings.overlay ? loggedSets(await readFile(join(settings.overlay, 'log', 'overlay-log.jsonl'), 'utf8').catch(() => ''), catalog) : [], all = own.length;
+    const own = loggedSets(log, catalog), all = own.length;
     let unknown = 0;
     // Paused and resumed again and again it still keeps its pace.
     await pause(Math.max(0, ...(limiter.state.searches ?? []).map(at => at + PACE_MS - Date.now())));
@@ -67,12 +71,12 @@ async function run(): Promise<void> {
     }
   } finally { await http.close(); }
 }
-/** The server's own word, because only prices for that league are of use. */
-async function currentLeague(server: string): Promise<string | undefined> {
+/** The league is the server's own word, because only prices for that one are of use. entries: what it has looked up since then. */
+async function readTable(server: string, since: number) {
   while (!stop.signal.aborted) {
     try {
-      const response = await fetch(`${server}/table?since=${Date.now()}`, { headers: { 'User-Agent': USER_AGENT }, redirect: 'error', signal: AbortSignal.any([stop.signal, AbortSignal.timeout(15000)]) });
-      if (response.ok) return z.object({ league: z.string() }).parse(await response.json()).league;
+      const response = await fetch(`${server}/table?since=${since}`, { headers: { 'User-Agent': USER_AGENT }, redirect: 'error', signal: AbortSignal.any([stop.signal, AbortSignal.timeout(15000)]) });
+      if (response.ok) return z.object({ league: z.string(), entries: z.record(z.string(), z.object({ at: z.number() })) }).parse(await response.json());
       await response.body?.cancel();
     } catch { /* tried again */ }
     if (stop.signal.aborted) break;
