@@ -55,7 +55,7 @@ Before reveal 3, both estimates allow for another omen on reveal 4. The overlay 
 
 Need to buy one first? Just walk away from the Well: the advice disappears and comes back when you open the Well again.
 
-With the omen active on reveal 3 or 4, the overlay frames the reroll button when the three options are worth less than another try.
+With the omen active on reveal 3 or 4, the overlay frames the reroll button when the three options are worth less than another try. On reveal 4 each option also shows its **chance to improve**: how likely another try brings something worth more. **Best possible roll** names the most valuable modifier you could get, and it stays there after the reroll.
 
 ### When the Heart is done
 

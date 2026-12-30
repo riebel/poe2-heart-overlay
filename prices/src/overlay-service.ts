@@ -37,6 +37,8 @@ export type OverlayMessage = { type: 'prices'; id: number; header: string; tags:
   reroll?: boolean;
   /** With reroll: so far only by the table, live prices may still say otherwise. */
   likely?: boolean;
+  /** At reveal 4 with the omen, also once it is used: the modifier that would make the Heart worth most. */
+  top?: { zone: Zone; amount: string; mods: string[] };
   /** Until when GGG refuses searches, and whether this reveal is priced again by itself afterwards. */
   lockedUntil?: number; rest?: boolean; resumes?: boolean } | { type: 'status'; text: string }
   /** Shown at the Well before a reveal while live searches are paused; without lockedUntil it goes away. */
@@ -156,6 +158,8 @@ export class OverlayService {
   private toldAway = false;
   /** The pause is our own short break, not a refusal. */
   private resting = false;
+  /** The reveal at which the omen's button was seen. It stays known after the reroll, when the button is gone. */
+  private button = '';
   /** A fresh draw is worth the average for this reveal, net of any later omen. */
   private omen: { slot: number; taken: string; average: number; cost: number | null; first?: string[] } | null = null;
   /** Live prices of three modifiers from reveal 3, by their texts. */
@@ -293,7 +297,9 @@ export class OverlayService {
     const { id, slot, taken, options } = message;
     const request = ++this.request, current = () => request === this.request;
     if (this.omen && (this.omen.slot !== slot || this.omen.taken !== textKey(taken))) this.omen = null;
-    if (slot === 1) { this.triples.clear(); this.extended = false; }
+    if (slot === 1) { this.triples.clear(); this.extended = false; this.button = ''; }
+    const place = `${slot}|${textKey(taken)}`;
+    if (message.reroll) this.button = place;
     // At once: the player may reroll before the answer is complete, and the omen works only once.
     if (this.omen) this.omen.first ??= options;
     const omen = message.reroll ? this.omen : null;
@@ -312,8 +318,12 @@ export class OverlayService {
     const own = taken.flatMap(t => this.find(t.text, t.slot) ?? []), found = options.map(text => this.find(text, slot));
     const mods = own.map(o => o.mod), unread = own.length < taken.length;
 
+    /** What the omen could bring at reveal 4 beside these options. chances: how likely another try ends above each of them, while there is one. */
+    let another = (_: Value[]): { top: NonNullable<Extract<OverlayMessage, { type: 'prices' }>['top']>; chances?: (number | undefined)[] } | null => null;
     const reveal = (header: string, values: Value[], final: boolean, advice?: Advice, refused = false, reroll: boolean | 'likely' = false) => {
-      if (current()) this.send({ type: 'prices', id, header, final, ...this.pause(refused ? message : undefined), ...(reroll ? { reroll: true } : {}), ...(reroll === 'likely' ? { likely: true } : {}), tags: toTags(values, divine, reroll ? null : this.pick(values, mods, slot, divine), mods, advice) });
+      if (!current()) return;
+      const more = another(values);
+      this.send({ type: 'prices', id, header, final, ...(more ? { top: more.top } : {}), ...this.pause(refused ? message : undefined), ...(reroll ? { reroll: true } : {}), ...(reroll === 'likely' ? { likely: true } : {}), tags: toTags(values, divine, reroll ? null : this.pick(values, mods, slot, divine), mods, advice, more?.chances) });
     };
     // Rereading one option differently still counts as the first draw. Never discard an unread option.
     const rerolls = (now: Value[], share = 1) => {
@@ -396,6 +406,14 @@ export class OverlayService {
       if (!base?.live && !live.size) return omen.average;
       const now = values(), finals = new Map(found.flatMap((o, i) => o && live.has(o.mod) ? [[o.mod, now[i]!.chaos] as const] : []));
       return omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, this.reforge(divine), undefined, finals).plain;
+    };
+    if (this.button === place && !unread) another = now => {
+      const reforge = this.reforge(divine), shown = new Map(now.flatMap(v => v.mod && v.reliable ? [[v.mod, v.chaos] as const] : []));
+      const { top, chance, missing } = omenValue(forecasts(), mods, divine, base?.live ? base.chaos : 0, reforge, undefined, shown);
+      if (!top) return null;
+      // From one Heart to reforge to the next is no improvement, and neither is what reads the same.
+      const chances = now.map(v => v.mod ? chance(Math.max(readsAbove(v.chaos, divine), reforge * (1 + 1e-9)), false) : undefined);
+      return { top: { zone: 2, amount: money(top.chaos, divine), mods: [plainName(top.mod)] }, ...(message.reroll && missing <= OMEN_MANY_GAPS ? { chances } : {}) };
     };
     const optionPairs = livePairs(this.table, mods, found.flatMap(o => o?.mod ?? []), MAX_LIVE_PAIRS);
     // Is the Heart already worth more than any option makes it? Then the question is what each one adds to that.
@@ -1068,8 +1086,10 @@ export function shares(above: number, top: number): NonNullable<Tag['bar']> {
 }
 /** Rarer than that is not worth a place in the bar. */
 const SEEN = 0.0005;
-/** One option always gets the frame, unless one of them could not be read. "likely best" while prices are missing and nothing else explains it. */
-export function toTags(values: Value[], divine: number, choice: Choice | null, taken: PoolMod[], advice?: Advice): Tag[] {
+/** What another try with the omen brings, beside an option. */
+const improves = (chance: number) => chance === 0 ? 'nothing better' : `${chance < 0.01 ? '<1' : wholePercent(chance)}% chance to improve`;
+/** One option always gets the frame, unless one of them could not be read. chances: see improves. "likely best" while prices are missing and nothing else explains it. */
+export function toTags(values: Value[], divine: number, choice: Choice | null, taken: PoolMod[], advice?: Advice, chances?: (number | undefined)[]): Tag[] {
   const comparable = values.every(v => v.reliable), limits = limitsOf(values, divine);
   // "2.3+ div": prices are missing, so it can be more.
   const amount = (chaos: number, sure: boolean) => sure ? money(chaos, divine) : money(chaos, divine).replace(/(?= div$)|(?<=c)$/, '+');
@@ -1082,8 +1102,9 @@ export function toTags(values: Value[], divine: number, choice: Choice | null, t
     if (!v.average) {
       const told = best && advice ? advice : undefined;
       // Both do not fit in one line beside the offers with equal rolls. The other two boxes still show how many there are.
+      const chance = chances?.[i], chip = [...(chance === undefined ? [] : [improves(chance)]), ...(why ? [why] : [])].join(' · ');
       const detail = told?.rivals && v.detail.endsWith(LEFT_OUT) ? LEFT_OUT : v.detail;
-      return { title: !v.mod ? '?' : amount(v.chaos, v.reliable), detail: `${detail}${told?.best ? ' · best rolls' : ''}`, best, warn, ...source, ...(why ? { chip: why } : {}),
+      return { title: !v.mod ? '?' : amount(v.chaos, v.reliable), detail: `${detail}${told?.best ? ' · best rolls' : ''}`, best, warn, ...source, ...(chip ? { chip } : {}),
         ...(told ? { note: told.note, ...(told.rivals ? { rivals: told.rivals } : {}), ...(told.reforge ? { reforge: true } : {}) } : {}) };
     }
     const { chance, now } = v.average, bar = shares(chance(limits[0]), chance(limits[1])), all = v.average.steps(limits);

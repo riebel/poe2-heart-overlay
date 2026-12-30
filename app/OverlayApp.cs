@@ -73,6 +73,8 @@ internal sealed partial class OverlayApp : ApplicationContext
     private readonly string _folder = Folders.Log;
     private int _request;
     private bool _keys, _shown;
+    /// <summary>The omen's button was seen beside the options on the screen.</summary>
+    private bool _reroll;
     /// <summary>The last complete answer and the options it belongs to.</summary>
     private (string Options, PriceAnswer Answer)? _answered;
     /// <summary>The request whose options are being read, and what the player did in the meantime: the option clicked, or -1, and whether the button followed.</summary>
@@ -114,7 +116,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         _countdown.Interval = searching ? SpinMs : 1000;
         _countdown.Enabled = searching || pause is not null;
         // From the clock, so that a new answer does not restart the circle.
-        _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll, answer.Likely);
+        _window.Display(_shownFor!, answer.Header, answer.Tags, !answer.Omen, pause, searching ? (int)(Environment.TickCount64 / SpinMs % 8) : -1, answer.Reroll, answer.Likely, answer.Top);
         // The game may have lost the focus during a live search or a look at the Well.
         if (Native.GameInFront() is null) _window.Hide();
     }
@@ -448,9 +450,27 @@ internal sealed partial class OverlayApp : ApplicationContext
         // Nothing of the Well: it may have been closed in a way that no click shows, such as walking with a key.
         if (!_session.Pick(row)) { _ = LookForWell(); return; }
         Log(new { type = "pick", slot = _session.Slot, row = row + 1, mod = _session.Options![row].Text });
+        LookForReroll(layout);
         return;
         // Beside the button most likely nothing was rerolled: a look, but no reason to doubt the choice.
         void MayBeNew() { if (layout.Reroll.Contains(point)) _session.MayBeNew(); }
+    }
+
+    /// <summary>The look at the options can miss the omen's button, perhaps because a message of the game such as a sale lies over it: at most twice in 58 reveals, and then a Heart for 1.7 divines got no word on the reroll (30 Dec 2026).
+    /// So a click on an option takes one look at its place, before the choice is confirmed.</summary>
+    private void LookForReroll(Layout layout)
+    {
+        if (_reroll || _session.Slot < 3 || !_pricer.Running || _session.Options is not { } options || !options.Any(o => o.Ok)) return;
+        using var corner = Native.Photo(layout.Reroll);
+        if (!_reader.Rerolls(corner)) return;
+        Log(new { type = "reroll-late", slot = _session.Slot });
+        AskPrices(options, true);
+    }
+    private string Question(IEnumerable<ModMatch> options, bool reroll) => string.Join('|', [$"{_session.Slot}", .. _session.Taken.Select(t => t.Text), .. options.Select(o => o.Text), $"{reroll}"]);
+    private void AskPrices(IReadOnlyList<ModMatch> options, bool reroll)
+    {
+        (_reroll, _asked) = (reroll, Question(options, reroll));
+        _pricer.Ask(_request, _session.Slot, _session.Taken, options.Select(o => o.Text), reroll);
     }
 
     /// <summary>One look at the title's place for one click or one key to walk with while the Well counts as open. While there is something to say once it is open,
@@ -677,12 +697,11 @@ internal sealed partial class OverlayApp : ApplicationContext
             (_shown, _shownFor) = (true, layout);
             Draw(new(request, read == 3 ? $"Reveal {_session.Slot}/4" : $"Not all read: press {Settings.Name(_settings.ReadAgain)}",
                 options.Select(o => !o.Ok ? new Tag("?", "not recognized", false) : new Tag("…", _pricer.Running ? "loading price" : "prices unavailable", false)).ToArray(), read == 0 || !_pricer.Running));
-            var asked = string.Join('|', [$"{_session.Slot}", .. _session.Taken.Select(t => t.Text), .. options.Select(o => o.Text), $"{reroll}"]);
+            _reroll = reroll;
             // The same options again: no second live search.
-            if (trigger == "reroll" && _answered is { } known && known.Options == asked && known.Answer.LockedUntil is null) { Draw(known.Answer); _pricer.Busy(); return; }
-            _asked = asked;
+            if (trigger == "reroll" && _answered is { } known && known.Options == Question(options, reroll) && known.Answer.LockedUntil is null) { Draw(known.Answer); _pricer.Busy(); return; }
             // An option that was not read must not hold back the prices of the others.
-            if (read > 0) _pricer.Ask(request, _session.Slot, _session.Taken, options.Select(o => o.Text), reroll);
+            if (read > 0) AskPrices(options, reroll);
         }
         catch (Exception error) { Log(new { type = "error", message = error.ToString() }); }
         finally { if (_readingFor == request) (_readingFor, _keyAsked) = (-1, false); }
@@ -715,7 +734,7 @@ internal sealed partial class OverlayApp : ApplicationContext
         if (_stopped && !answer.Final) return;
         Draw(answer);
         if (answer is { Final: true, Omen: false }) _answered = (_asked, answer);
-        if (answer.Final) Log(new { type = "prices", answer.Header, answer.Tags });
+        if (answer.Final) Log(new { type = "prices", answer.Header, answer.Tags, answer.Top });
     }
 
     private void Log(object entry) => Quietly(() => File.AppendAllText(Path.Combine(_folder, "overlay-log.jsonl"),

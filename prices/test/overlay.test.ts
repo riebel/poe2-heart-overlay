@@ -1007,6 +1007,28 @@ test('the omen is advised only when it brings more than it costs, and rerolls on
   assert.equal((await ask()).tags[0]!.title, 'Worth it?');
   await done();
 });
+test('with the omen at reveal 4 each option says how likely another try is better, and the best possible roll stays after it', async () => {
+  const { service, table, clock, sent, fill, done } = await setup(() => ({ total: 100, divine: 2 }), 0, 0, { omen: async () => 25 });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) (table as any).pairs.set([a.key, b.key].sort().join('+'), { at: clock.now, offers: 100, chaos: 10 });
+  await fill('Extra Chaos', 'Rage on Hit', 10); await fill('Extra Fire', 'Rage on Hit', 4); await fill('Minion Revive', 'Rage on Hit', 2);
+  const read = async (options: string[], reroll: boolean, slot = 4) => { await service.handle({ type: 'options', id: 2, slot, taken: heart17.slice(0, slot - 1), options, reroll }); return last(sent); };
+  const poor = ['Minions Revive 10% faster', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'], good = ['Gain 12% of Damage as Extra Chaos Damage', '12% increased Mana Cost Efficiency', '20% increased Culling Strike Threshold'];
+  const chances = (tags: Tag[]) => tags.map(t => / chance to improve|nothing better/.test(t.chip ?? '') ? t.chip!.split(' \u00b7 ')[0] : undefined);
+  // No omen, no word on it.
+  assert.deepEqual([(await read(poor, false)).top, chances(last(sent).tags)], [undefined, [undefined, undefined, undefined]]);
+  await service.handle({ type: 'omen', id: 1, taken: heart17 });
+  // 33 prefixes: one of two better ones is among three with 1 - 31*30*29/(33*32*31) = 17.6 %, one of three with 25.6 %.
+  assert.deepEqual([(await read(poor, true)).top, chances(last(sent).tags)], [{ zone: 2, amount: '10 div', mods: ['Extra Chaos'] }, ['18% chance to improve', '26% chance to improve', '26% chance to improve']]);
+  // The omen is used up: nothing left to improve, but still what it could have been.
+  assert.deepEqual([(await read([...poor].reverse(), false)).top?.mods, chances(last(sent).tags)], [['Extra Chaos'], [undefined, undefined, undefined]]);
+  assert.equal(chances((await read(good, true)).tags)[0], 'nothing better');
+  // An option nobody could read hides neither the others nor the best one.
+  assert.deepEqual(chances((await read(['Gxin 12 of Dmg as Extr Chxos', ...good.slice(1)], true)).tags).map(c => c !== undefined), [false, true, true]);
+  // The next Heart starts without it.
+  await read(poor, false, 1);
+  assert.equal((await read(poor, false)).top, undefined);
+  await done();
+});
 test('a reroll is advised only while its button is on the screen', async () => {
   const run = async (cost: number, reroll?: boolean) => {
     const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 0.4 }), 20, 0, { omen: async () => cost });

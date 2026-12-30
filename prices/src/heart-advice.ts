@@ -177,6 +177,7 @@ export function lastReveal(table: OmenTable, taken: PoolMod[], divine: number, c
  * reforge: see kept.
  * missing: share of the pairs that matter for reveal 4 and have no price yet.
  * missingTriples: the same for three modifiers together, 0 if none of them is worth a search.
+ * top: the prefix that makes the Heart worth most, of equals one in finals. Null if none adds anything.
  */
 export function omenValue(table: OmenTable, taken: PoolMod[], chaosPerDivine: number, worth = 0, reforge = 0, all = table.allTriples(chaosPerDivine), finals?: ReadonlyMap<PoolMod, number>) {
   const triples = all.flatMap(mods => {
@@ -193,10 +194,12 @@ export function omenValue(table: OmenTable, taken: PoolMod[], chaosPerDivine: nu
     return kept(Math.max(floor, ...taken.map(other => pairValue(table, mod, other)), ...triples.map(t => t.mod === mod ? t.entry?.chaos ?? 0 : 0)), reforge);
   });
   const draw = drawValue(eligible, values);
+  const top = eligible.map((mod, i) => ({ mod, chaos: values[i]! })).filter(o => o.chaos > kept(floor, reforge))
+    .sort((a, b) => b.chaos - a.chaos || Number(finals?.has(b.mod) ?? false) - Number(finals?.has(a.mod) ?? false))[0] ?? null;
   const above = (limit: number) => expectedBest(values.map(v => Number(v >= limit)), eligible.map(m => m.weight ?? 1));
   // The final price reaches the goal either immediately on a kept draw, or after a reroll.
   const chance = (limit: number, reroll: boolean) => reroll ? above(Math.max(limit, draw.plain)) + (1 - above(draw.plain)) * above(limit) : above(limit);
-  return { ...draw, chance, missing: wanted ? unknown / wanted : 0,
+  return { ...draw, top, chance, missing: wanted ? unknown / wanted : 0,
     missingTriples: triples.length ? triples.filter(t => !t.entry).length / triples.length : 0 };
 }
 

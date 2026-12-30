@@ -52,6 +52,8 @@ internal static class ClickTest
         var wanted = Game.Slot == 4 || Pricer.Worth || _omenByKey;
         return _overlay.Shown == wanted ? null : $"{(wanted ? "no" : "a needless")} word on the omen before reveal {Game.Slot}";
     }
+    /// <summary>A message lay over the reroll button when the overlay looked, and no click on an option has given it another look since.</summary>
+    private static bool _hidden;
     /// <summary>What was wrong in the middle of a step.</summary>
     private static string? _fault;
     /// <summary>Clicks on the button since a reroll, with nothing marked.</summary>
@@ -197,9 +199,10 @@ internal static class ClickTest
             case Kind.Button when Game.Well && !(_idle == 1 && Clock.Ms - _lastButton < 3000):
                 if (Game.Rows is not null && Game.Selected < 0) _idle++;
                 var slot = Game.Slot;
-                _expected |= Game.Button(step.ApplyMs, step.Omen) && !Game.Other;
+                _expected |= Game.Button(step.ApplyMs, step.Omen, step.Which == 2 ? 3000 : 0) && !Game.Other;
                 _omenDue = slot is 2 or 3 && Game.Slot == slot + 1 || _omenDue && Game.Applying;
                 _omenByKey = false;
+                _hidden = Game.Rows is not null;
                 if (slot != Game.Slot) Pricer.Omens = 0;
                 _lastButton = Clock.Ms;
                 Click(Middle(Places.Button));
@@ -208,6 +211,8 @@ internal static class ClickTest
                 Game.Mark(step.Which);
                 _idle = 2;
                 Click(Middle(Places.Row(step.Which)));
+                // While the options are still being read the click gives no look of its own.
+                if (_overlay.Shown && Game.HasReroll && !Game.Covered) _hidden = false;
                 break;
             case Kind.ReadAgain when Game.Well:
                 _expected |= Game.AllVisible && !Game.Other;
@@ -331,6 +336,7 @@ internal static class ClickTest
         // The answer, or while it is on its way the question.
         var question = Pricer.Question(Game.Slot, heart.Taken, options.Select(o => o.Text), Game.HasReroll);
         var shown = _overlay.Answer is { Final: true } answer ? answer.Header : Pricer.Asked;
+        if (shown != question && _hidden && Game.HasReroll && Game.WasCovered && shown == Pricer.Question(Game.Slot, heart.Taken, options.Select(o => o.Text), false)) return null;
         return shown == question ? null : $"prices of {shown ?? "nothing"} for {question}";
     }
 }

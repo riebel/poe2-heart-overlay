@@ -69,8 +69,8 @@ internal sealed partial class OverlayWindow : Form
 
     /// <summary>frame: false when the tags are no options of the game, as for the omen. pause: a line above the header. An empty header shows that line alone, in the same place.
     /// spin: step of the animation while prices are still being searched, or -1. The frame is dashed until then: it may still move.
-    /// reroll: frames the omen's button. likely: dashed, as live prices may still say otherwise.</summary>
-    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false) => Present(Render(layout, header, tags, frame, pause, spin, reroll, likely));
+    /// reroll: frames the omen's button. likely: dashed, as live prices may still say otherwise. top: the best the omen can bring, in a box beside its button.</summary>
+    public void Display(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Need? top = null) => Present(Render(layout, header, tags, frame, pause, spin, reroll, likely, top));
 
     /// <summary>One line at the bottom of the game, not beside the Well. Its box is as wide as the text, and the icon tells which program it comes from.</summary>
     public void Message(Layout layout, string text)
@@ -162,7 +162,7 @@ internal sealed partial class OverlayWindow : Form
     /// <summary>The options with the boxes beside them, at whichever side these are.</summary>
     public static Rectangle Area(Layout layout) => Rectangle.Inflate(layout.Options, (int)((TagGap + TagWidth + 8) * layout.Scale), (int)(112 * layout.Scale));
 
-    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false)
+    public static (Bitmap Picture, Point Position) Render(Layout layout, string header, IReadOnlyList<Tag> tags, bool frame = true, string? pause = null, int spin = -1, bool reroll = false, bool likely = false, Need? top = null)
     {
         var s = (float)layout.Scale;
         var options = layout.Options;
@@ -173,7 +173,7 @@ internal sealed partial class OverlayWindow : Form
         var mirrored = options.Right + beside > layout.Client.Right;
         var position = new Point(options.X - (mirrored ? beside : 0), options.Y - headerHeight);
         var right = mirrored ? Math.Max(options.Right, layout.Reroll.Right) + (int)(8 * s) : options.Right + beside;
-        var picture = new Bitmap(right - position.X, (reroll ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
+        var picture = new Bitmap(right - position.X, (reroll || top is not null ? Math.Max(options.Bottom, layout.Reroll.Bottom) - options.Y : options.Height) + headerHeight, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(picture);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -193,18 +193,25 @@ internal sealed partial class OverlayWindow : Form
             Box(new(left, 0, TagWidth * s, 46 * s), Color.FromArgb(225, 44, 32, 16), orange, 2);
             Write(pause, small, orange, left + 14 * s, 7 * s);
         }
-        var top = headerHeight - line;
+        var above = headerHeight - line;
         if (header.Length > 0)
         {
-            Box(new(left, top, TagWidth * s, 46 * s), Color.FromArgb(225, 20, 24, 20), reroll ? green : spin < 0 ? Color.FromArgb(70, 76, 70) : blue, 2);
-            Write(header, small, reroll ? green : white, left + 14 * s, top + 7 * s, spin < 0 ? 0 : 40);
-            if (spin >= 0) Spinner(left + (TagWidth - 26) * s, top + 23 * s);
+            Box(new(left, above, TagWidth * s, 46 * s), Color.FromArgb(225, 20, 24, 20), reroll ? green : spin < 0 ? Color.FromArgb(70, 76, 70) : blue, 2);
+            Write(header, small, reroll ? green : white, left + 14 * s, above + 7 * s, spin < 0 ? 0 : 40);
+            if (spin >= 0) Spinner(left + (TagWidth - 26) * s, above + 23 * s);
         }
         if (reroll)
         {
             var button = layout.Reroll;
             button.Offset(-position.X, -position.Y);
             Box(button, Color.Transparent, green, 6, likely);
+        }
+        if (top is not null)
+        {
+            var box = new RectangleF(left, layout.Reroll.Y - position.Y, TagWidth * s, layout.Reroll.Height);
+            Box(box, Color.FromArgb(225, 24, 28, 24), Color.FromArgb(80, 86, 80), 2);
+            Line("best possible roll", text, grey, box.X + 16 * s, box.Y + 30 * s, box.Right - 16 * s);
+            Missing(top, box.X + 16 * s, box.Y + 63 * s, box.Right - 16 * s);
         }
         for (var i = 0; i < tags.Count; i++)
         {
@@ -227,7 +234,7 @@ internal sealed partial class OverlayWindow : Form
             }
             else Line(tag.Title, big, tag.Best && !frame ? green : white, x, first, end);
             float y = box.Y + 77 * s, next = 30 * s;
-            foreach (var need in tag.Needs ?? []) { Missing(need, y); y += next; }
+            foreach (var need in tag.Needs ?? []) { Missing(need, x, y, end); y += next; }
             if (tag.Detail.Length > 0)
             {
                 var at = Line(tag.Detail, text, grey, x, y, end);
@@ -235,16 +242,16 @@ internal sealed partial class OverlayWindow : Form
             }
             if (tag.Note is { Length: > 0 } note) Line(note, told, reforge ? Color.FromArgb(211, 189, 164) : tag.Best ? green : grey, x, box.Y + 107 * s, end);
             if (tag.Chip is { Length: > 0 } chip) Chip(chip, tag, box);
-
-            void Missing(Need need, float y)
-            {
-                var side = 16 * s;
-                Fill(new(x, y - side / 2, side, side), 4 * s, Zones[need.Zone].Fill);
-                var at = Line(need.Amount, strong, Zones[need.Zone].Text, x + 24 * s, y, end) + 8 * s;
-                Line(Names(need, end - at), text, Color.FromArgb(228, 233, 225), at, y, end);
-            }
         }
         return (picture, position);
+
+        void Missing(Need need, float x, float y, float end)
+        {
+            var side = 16 * s;
+            Fill(new(x, y - side / 2, side, side), 4 * s, Zones[need.Zone].Fill);
+            var at = Line(need.Amount, strong, Zones[need.Zone].Text, x + 24 * s, y, end) + 8 * s;
+            Line(Names(need, end - at), text, Color.FromArgb(228, 233, 225), at, y, end);
+        }
 
         // Eight dots in a circle, the brightest one runs around.
         void Spinner(float x, float y)
