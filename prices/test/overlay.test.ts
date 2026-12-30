@@ -1059,6 +1059,26 @@ test('a reroll is advised also when the overlay was started again after the word
     assert.deepEqual(answers[1], answers[0], `reveal ${slot}`);
   }
 });
+test('before a reroll is advised, an option whose three modifiers hardly anybody sells is searched with another third one', async () => {
+  // Energy Shield, 30 Dec 2026: with Life Recoup too few offers, with Life on Kill 5 divines. The overlay stopped before that and showed an old price of 1.1.
+  const { service, table, sent, searches, fill, clock, done } = await setup(shorts => {
+    const has = (name: string) => shorts.includes(name);
+    return has('Energy Shield') && has('Life Recoup') ? { total: 3, divine: 5 } : has('Energy Shield') && has('Life on Kill') ? { total: 26, divine: 5 } : { total: 51, divine: 0.4 };
+  }, 20, 0, { omen: async () => 25 });
+  for (const [i, a] of pool.entries()) for (const b of pool.slice(i + 1)) if (table.isWanted(a, b)) await table.set(a, b, { at: clock.now, offers: 100, chaos: 5 });
+  await fill('Extra Fire', 'Cooldown (Prefix)', 400);
+  const three = (name: string) => [by('Energy Shield'), by('Cooldown (Prefix)'), by(name)];
+  await table.store(three('Life Recoup'), { at: clock.now - 91 * HOUR, offers: 38, chaos: 28 });
+  await table.store(three('Life on Kill'), { at: clock.now, offers: 79, chaos: 26 });
+  const taken = ['16% increased Cooldown Recovery Rate', 'Recover 2% of maximum Life on Kill', '3% of Damage taken Recouped as Life'].map((text, i) => ({ slot: i + 1, text }));
+  await service.handle({ type: 'omen', id: 1, taken });
+  const before = searches.length;
+  await service.handle({ type: 'options', id: 2, slot: 4, taken, options: ['Minions Revive 7% faster', '52% increased Energy Shield from Equipped Body Armour', '20% increased Culling Strike Threshold'], reroll: true });
+  const answer = last(sent);
+  assert.deepEqual([answer.reroll, answer.tags[1]!.title, answer.tags[1]!.detail], [true, '5 div', '26 offers']);
+  assert.equal(searches.length - before, 2, 'the search that says something replaces the one for another option');
+  await done();
+});
 test('a reroll is advised only while its button is on the screen', async () => {
   const run = async (cost: number, reroll?: boolean) => {
     const { service, sent, fill, done } = await setup(() => ({ total: 100, divine: 0.4 }), 20, 0, { omen: async () => cost });

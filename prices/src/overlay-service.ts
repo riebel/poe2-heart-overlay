@@ -474,7 +474,9 @@ export class OverlayService {
       return true;
     };
     const material = () => poor && answered() && values().every(v => this.isMaterial(v.chaos, divine));
-    const enough = () => sure || material() || (hopeless && answered() && rerolls(values(), CLEAR.afterSearch));
+    /** Three modifiers were searched for this option and hardly anybody sells them: its price is still the old one from the table. */
+    const unanswered = (option: PoolMod) => hopeless && !live.has(option) && checked.has(option) && !priced.has(option);
+    const enough = () => sure || material() || (hopeless && answered() && !asked.some(a => unanswered(a.option)) && rerolls(values(), CLEAR.afterSearch));
     // Once we investigate a possible four-mod premium, wait for the full comparison
     // before inviting the player to discard this draw.
     let checkingFour = false;
@@ -609,7 +611,8 @@ export class OverlayService {
       if (!unread) await searchUnknown();
       if (!current()) return;
       // A pair fetches no more than the same two with a third one.
-      const pairs = settled ? [] : optionPairs.filter(p => !priced.get(p.option)?.some(set => set.includes(p.partner)));
+      // An option left without an answer comes first: with a third modifier not asked for yet it was 5 divines, and the reroll was advised beside an old price of 1.1 (30 Dec 2026).
+      const pairs = settled ? [] : optionPairs.filter(p => !priced.get(p.option)?.some(set => set.includes(p.partner))).sort((a, b) => Number(unanswered(b.option)) - Number(unanswered(a.option)));
       for (const [i, { option, partner }] of pairs.entries()) {
         if (enough()) break;
         // Once the first two comparisons agree on a cheap Heart, save the third
@@ -621,7 +624,10 @@ export class OverlayService {
         const triple = priced.get(option)?.some(set => set.length === 2);
         if (triple && (this.table.get(option, partner)?.chaos ?? Infinity) * 2 < live.get(option)!.chaos) continue;
         searching(`searching live ${i + 1}/${pairs.length}`);
-        let third = this.thirds(option, partner, mods).find(m => [[option, partner], [option, m], [partner, m]].every(([a, b]) => (this.table.get(a!, b!)?.offers ?? 0) >= OFFERS_FOR_THREE));
+        const again = unanswered(option);
+        const plenty = (m: PoolMod) => [[option, partner], [option, m], [partner, m]].every(([a, b]) => (this.table.get(a!, b!)?.offers ?? 0) >= OFFERS_FOR_THREE);
+        const next = (m: PoolMod) => !asked.some(a => a.option === option && a.set.includes(partner) && a.set.includes(m)) && (plenty(m) || (this.table.getTriple([option, partner, m])?.offers ?? 0) >= MIN_OFFERS);
+        let third = this.thirds(option, partner, mods).find(again ? next : plenty);
         // Another three only while there is room for more than the two.
         if (third && thin() && !(await affords([option, partner, third].map(m => shown(m).filter))).ok) third = undefined;
         await price(option, third ? [partner, third] : [partner]);
