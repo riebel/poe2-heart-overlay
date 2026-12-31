@@ -12,7 +12,7 @@ import { buildPool, type PoolMod } from '../src/heart-pool.js';
 import { PairTable } from '../src/heart-table.js';
 import { money, OverlayService, shares, toTags, type Market, type OverlayMessage, type Tag } from '../src/overlay-service.js';
 import { parseRates } from '../src/rates.js';
-import { CAREFUL_PACE_MS, PACE_MS, sellerSample, TableFiller } from '../src/table-filler.js';
+import { CAREFUL_PACE_MS, helperPace, PACE_MS, sellerSample, serverPace, TableFiller } from '../src/table-filler.js';
 import { reportSchema, TableRequests } from '../src/table-requests.js';
 import { TableWork } from '../src/table-work.js';
 import { CLOUDFLARE, CLOUDFLARE_SERVER, RateLimiter } from '../src/rate-limit.js';
@@ -1215,7 +1215,7 @@ test('a server or network error does not slow the table down', async () => {
   for (const error of [new TradeError('UPSTREAM_HTTP_ERROR', 'HTTP 502', undefined, 502), new TradeError('NETWORK_ERROR', 'offline')]) {
     const all = await setup(() => error), server = onServer(all);
     assert.equal(await server.step(), 300000);
-    assert.equal((server as any).pace, PACE_MS);
+    assert.equal((server as any).slowed, 1);
     await all.done();
   }
 });
@@ -1415,7 +1415,7 @@ test('the server never stops: nothing due means the oldest price again, a lock o
   refused = false;
   const trade = (all.service as any).service, { status } = trade;
   trade.status = async () => ({ ...await status(), refused: true });
-  assert.equal(await server.step(), 2 * PACE_MS * 0.98);
+  assert.equal(await server.step(), 2 * CAREFUL_PACE_MS * 0.98);
   // The pause shrinks again, but the first pace never comes back.
   for (let i = 0; i < 100; i++) { clock.now += PACE_MS; await server.step(); }
   assert.equal(await server.step(), CAREFUL_PACE_MS);
@@ -1475,6 +1475,27 @@ test('without an exchange rate there is no verdict on the omen', async () => {
   const { tags: [tag] } = last(sent);
   assert.deepEqual([tag!.title, tag!.best, tag!.note], ['Worth it?', false, 'some prices missing']);
   assert.match(tag!.detail, /costs \?$/);
+  await done();
+});
+test('server and helper follow the limit for six hours that the trade site names, down and up again', async () => {
+  const { table, clock, done } = await setup(() => ({ total: 100, divine: 1 }));
+  let limit = 600, next = 600;
+  const status = () => ({ requestsLeft: { search: 20, fetch: 40 }, refused: true, groups: { search: 'p' }, policies: { p: [{ limit: 30, count: 1, periodMs: 300000, resetAt: 0 }, { limit, count: 1, periodMs: 6 * HOUR, resetAt: clock.now + HOUR }] } });
+  // The answer to a search names the new limit.
+  const trade = { status: async () => status(), search: async () => { limit = next; return { totalMatches: 0, listings: [] }; } } as any;
+  const filler = (pace?: typeof helperPace) => new TableFiller(trade, async () => rates, new TableWork(table), 'Season', () => clock.now, pace), server = filler(), helper = filler(helperPace);
+  const steps = async () => [await server.step(), await helper.step()];
+  assert.deepEqual(await steps(), [CAREFUL_PACE_MS, 75000]);
+  next = 300;
+  const [slow, half] = await steps();
+  // All day long the server stays below the share at which it would stop, the helper takes less than half.
+  assert.ok(6 * HOUR / slow! < 0.95 * 300 && 6 * HOUR / slow! > 0.9 * 300 && half === 150000);
+  next = 600;
+  assert.deepEqual(await steps(), [CAREFUL_PACE_MS, 75000]);
+  // More room never makes them faster than the short limits allow, and without a known limit they keep to those.
+  next = 6000;
+  assert.deepEqual(await steps(), [CAREFUL_PACE_MS, 75000]);
+  assert.deepEqual([serverPace, helperPace].map(pace => pace({ groups: {}, policies: {}, refused: true })), [CAREFUL_PACE_MS, 75000]);
   await done();
 });
 test('with one search left in the six hours the server still probes', async () => {

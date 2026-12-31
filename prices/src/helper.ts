@@ -13,12 +13,10 @@ import { readSearches } from './other-searches.js';
 import { CLOUDFLARE, RateLimiter } from './rate-limit.js';
 import { NinjaRates } from './rates.js';
 import { StateStore } from './state.js';
-import { TableFiller } from './table-filler.js';
+import { helperPace, TableFiller } from './table-filler.js';
 import { TradeService } from './trade.js';
 import { USER_AGENT } from './user-agent.js';
 
-/** Eight searches in ten minutes: five of the thirteen (CLOUDFLARE) stay free for a game started all of a sudden. The overlay does not know about the helper. */
-const PACE_MS = 75000;
 const RETRY_MS = 60000;
 
 const folder = resolve(process.env.HEART_DATA_DIR ?? '.');
@@ -41,7 +39,7 @@ async function run(): Promise<void> {
     if (!table) return;
     const { league } = table;
     const ninja = new NinjaRates(), work = new RemoteWork(webPost(settings.server, settings.key), league);
-    const filler = new TableFiller(new TradeService(http, league), () => ninja.get(league), work, league, undefined, () => PACE_MS, catalog);
+    const filler = new TableFiller(new TradeService(http, league), () => ninja.get(league), work, league, undefined, helperPace, catalog);
     work.first.push(...refreshJobs(old, table.entries, catalog));
     if (work.first.length) console.error(`Old prices shown for the own Hearts: ${work.first.length} to look up again`);
     const watched = [...settings.others, ...(settings.overlay ? [join(settings.overlay, 'rate-state.json')] : [])];
@@ -54,7 +52,7 @@ async function run(): Promise<void> {
     const own = loggedSets(log, catalog), all = own.length;
     let unknown = 0;
     // Paused and resumed again and again it still keeps its pace.
-    await pause(Math.max(0, ...(limiter.state.searches ?? []).map(at => at + PACE_MS - Date.now())));
+    await pause(Math.max(0, ...(limiter.state.searches ?? []).map(at => at + helperPace(limiter.status()) - Date.now())));
     while (!stop.signal.aborted && !work.over) {
       if (own.length) {
         try {
@@ -66,7 +64,7 @@ async function run(): Promise<void> {
       if (busy > Date.now()) { say(`Waiting until ${clock(busy)}: another program is searching`); await pause(Math.min(RETRY_MS, busy - Date.now())); continue; }
       const wait = await filler.step(stop.signal), handedIn = `${work.handedIn} price${work.handedIn === 1 ? '' : 's'} handed in`;
       // Longer than its pace: a refusal or no connection.
-      say(wait > PACE_MS ? `Waiting until ${clock(Date.now() + wait)} · ${handedIn}` : `Helping · ${handedIn}`);
+      say(wait > helperPace(limiter.status()) ? `Waiting until ${clock(Date.now() + wait)} · ${handedIn}` : `Helping · ${handedIn}`);
       await pause(Math.max(1000, wait));
     }
   } finally { await http.close(); }

@@ -13,7 +13,7 @@ import { USER_AGENT } from './user-agent.js';
 import { buildPool } from './heart-pool.js';
 import { PairTable } from './heart-table.js';
 import { NinjaRates } from './rates.js';
-import { paceFor, TableFiller } from './table-filler.js';
+import { serverPace, TableFiller } from './table-filler.js';
 import { HelperDesk, isHelper, MAX_HELPER_BYTES } from './table-helper.js';
 import { MAX_REPORT_BYTES, reportSchema, TableRequests } from './table-requests.js';
 import { TableWork } from './table-work.js';
@@ -89,14 +89,17 @@ try {
     reply(200, { league, entries: table.since(Number.isFinite(since) ? since : 0) });
   });
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done); });
-  console.log(`Table for ${league}, one search every ${paceFor(http.limiter.status().refused) / 1000} s, port ${port}`);
+  const pace = () => `one search every ${Math.round(serverPace(http.limiter.status()) / 1000)} s`;
+  let checked = Date.now(), shown = '', paced = pace();
+  console.log(`Table for ${league}, ${paced}, port ${port}`);
 
-  let checked = Date.now(), shown = '';
   while (!stop.signal.aborted) {
     const wait = await filler.step(stop.signal);
     if (stop.signal.aborted) break;
     const progress = work.progress((await rates())?.chaosPerDivine) + (desk.taken ? ` · ${desk.taken} from the helper` : '');
     if (progress !== shown) console.log(shown = progress);
+    // The trade site has changed its limit.
+    if (pace() !== paced) console.log(`From now on ${paced = pace()}`);
     await delay(Math.max(1000, wait), undefined, { signal: stop.signal }).catch(() => {});
     if (Date.now() - checked < LEAGUE_CHECK_MS || stop.signal.aborted) continue;
     checked = Date.now();

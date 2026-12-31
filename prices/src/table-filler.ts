@@ -7,7 +7,7 @@ import type { Rates, RateSource } from './rates.js';
 import type { Job, Work } from './table-work.js';
 import type { SearchResult, TradeService } from './trade.js';
 
-/** From one search to the next: 540 of the 600 the trade site allows in six hours, and 15 in ten minutes (CLOUDFLARE_SERVER in rate-limit.ts). */
+/** From one search to the next at least: 15 in ten minutes (CLOUDFLARE_SERVER in rate-limit.ts). */
 export const PACE_MS = 40000;
 /** For good after the first refusal: just under the 13 in ten minutes after which Cloudflare may refuse (CLOUDFLARE). */
 export const CAREFUL_PACE_MS = 47000;
@@ -20,11 +20,29 @@ const OUTAGE_MS = 5 * 60000;
 const LONG_WINDOW_SHARE = 0.95, LONG_WINDOW_MS = 3600000;
 const PROBE_MS = 20 * 60000;
 
+type Status = Awaited<ReturnType<TradeService['status']>>;
+export type Pace = (status: Pick<Status, 'policies' | 'groups' | 'refused'>) => number;
+/**
+ * The pace that spreads this share of the long quota window evenly over it, 0 while its limit is unknown. The trade site names the limit with every answer
+ * and changes it without notice: 600 searches in six hours, since 30 Dec 2026 300. So the pace follows by itself, in both directions.
+ */
+export const evenPace = ({ policies, groups }: Parameters<Pace>[0], share: number): number =>
+  Math.max(0, ...(policies[groups.search ?? ''] ?? []).filter(w => w.periodMs > LONG_WINDOW_MS).map(w => Math.ceil(w.periodMs / (w.limit * share))));
+/** Just below LONG_WINDOW_SHARE: at that it would stop and only probe. */
+const SERVER_SHARE = 0.94;
+export const serverPace: Pace = status => Math.max(paceFor(status.refused), evenPace(status, SERVER_SHARE));
+/** Eight searches in ten minutes: five of the thirteen (CLOUDFLARE) stay free for a game started all of a sudden. */
+const HELPER_PACE_MS = 75000;
+/** The other half of the long window is for the overlay and the player's own price checks. */
+const HELPER_SHARE = 0.48;
+export const helperPace: Pace = status => Math.max(HELPER_PACE_MS, evenPace(status, HELPER_SHARE));
+
 export class TableFiller {
-  private pace: number;
+  /** Doubled by a lock, back to 1 bit by bit. Apart from the pace itself, so that a new limit counts at once. */
+  private slowed = 1;
   private lastSearch = 0;
   constructor(private readonly trade: Pick<TradeService, 'search' | 'status'>, private readonly rates: RateSource, private readonly work: Work, private readonly league: string,
-    private readonly now = Date.now, private readonly least = paceFor, private readonly entries: StatEntry[] = []) { this.pace = least(false); }
+    private readonly now = Date.now, private readonly least: Pace = serverPace, private readonly entries: StatEntry[] = []) {}
 
   /** One search. Returns how long to wait before the next one. */
   async step(signal?: AbortSignal): Promise<number> {
@@ -37,13 +55,13 @@ export class TableFiller {
       if (error.code === 'RATE_LIMIT_WAIT' || error.code === 'SERVER_BUSY') return (error.retryAfterSeconds ?? 20) * 1000;
       // An outage is no refusal: try again soon, at the same pace.
       if (error.code === 'NETWORK_ERROR' || (error.status ?? 0) >= 500) return Math.max(OUTAGE_MS, (error.retryAfterSeconds ?? 0) * 1000);
-      this.pace = Math.min(MAX_PACE_MS, this.pace * 2);
+      this.slowed = Math.min(MAX_PACE_MS / PACE_MS, this.slowed * 2);
       return Math.max(60000, (error.retryAfterSeconds ?? 600) * 1000);
     }
   }
 
   private async fill(signal?: AbortSignal): Promise<number> {
-    const { requestsLeft, policies, groups, refused } = await this.trade.status();
+    const { requestsLeft, policies, groups } = await this.trade.status();
     const crowded = (policies[groups.search ?? ''] ?? []).some(w => w.periodMs > LONG_WINDOW_MS && w.resetAt > this.now() && w.count >= w.limit * LONG_WINDOW_SHARE);
     // The last one of a short window is kept. In the long one it would wait for hours, so it goes to the search that finds out.
     if (requestsLeft.search < (crowded ? 1 : 2)) return 20000;
@@ -52,7 +70,7 @@ export class TableFiller {
     if (!rates) return 60000;
     const job = await this.work.next(rates.chaosPerDivine);
     if (!job) return 60000;
-    try { return await this.search(job, rates, refused, signal); }
+    try { return await this.search(job, rates, signal); }
     catch (error) {
       // Stopped, or no room for a search: not the fault of this combination.
       await this.work.failed(job, !!signal?.aborted || (error instanceof TradeError && error.code === 'RATE_LIMIT_WAIT'));
@@ -60,14 +78,16 @@ export class TableFiller {
     }
   }
 
-  private async search(job: Job, rates: Rates, refused: boolean, signal?: AbortSignal): Promise<number> {
+  private async search(job: Job, rates: Rates, signal?: AbortSignal): Promise<number> {
     const start = this.lastSearch = this.now();
     // One seller may have all of the cheapest offers: then the next ones too, until there is a price.
     const price = (result: SearchResult) => marketPrice(result, rates.chaosPer), result = await this.trade.search(this.league, job.filters, signal, r => price(r) !== undefined);
     const sample = sellerSample(job, result, rates, this.entries);
     await this.work.done(job, { at: this.now(), offers: result.totalMatches, chaos: price(result), ...(sample.length && this.entries.length ? { sample } : {}) });
-    this.pace = Math.max(this.least(refused), this.pace * 0.98);
-    return Math.max(1000, start + this.pace - this.now());
+    this.slowed = Math.max(1, this.slowed * 0.98);
+    // By the limit this very answer named.
+    const least = this.least(await this.trade.status());
+    return Math.max(1000, start + Math.max(least, Math.min(MAX_PACE_MS, least * this.slowed)) - this.now());
   }
 }
 

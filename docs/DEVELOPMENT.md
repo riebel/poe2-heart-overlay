@@ -35,7 +35,7 @@ Run `HeartOverlay.exe --check-hover overlay-log.jsonl report.json` on a copy of 
 
 ## Price table server
 
-One search every 40 seconds, after a first refusal by the trade site every 47 seconds for good (`refusedAt` in `rate-state.json`), around the clock, with a quota of its own. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
+One search every 40 seconds at most, after a first refusal by the trade site every 47 seconds for good (`refusedAt` in `rate-state.json`), around the clock, with a quota of its own. The pace also spreads 94% of the trade site's limit for six hours evenly (`serverPace` in `prices/src/table-filler.ts`). The site names that limit with every answer, so a change counts from the next search on and is written to the log: 300 searches make it 77 seconds, 600 allow the 47. It needs Node.js 22 or newer and one file, `prices/dist/table-server.mjs` (`npm run build`):
 
 - `table-server.mjs` to `/opt/heart-table/`
 - `server/heart-table.service` to `/etc/systemd/system/`; it keeps its prices in `/var/lib/heart-table`
@@ -54,7 +54,7 @@ Changes to the modifiers, the table or the search limits have to be brought ther
 A second computer of the operator can search part of the table with its own quota while no Path of Exile runs on it. `./build-helper.ps1` builds `release/HeartHelper`; it is not part of the releases. `HeartHelper.exe` is an icon next to the clock (double-click: pause) that starts `prices/src/helper.ts` ten minutes after the game has ended and stops it within a second or two when the game starts.
 
 - The server hands out every combination, to itself too, and reserves it for five minutes (`prices/src/table-work.ts`), so nothing is searched twice. A stopped helper gives its combination back.
-- One search every 75 seconds: five of the thirteen searches in ten minutes stay free for a game started all of a sudden. The overlay knows nothing about the helper and does not count its searches.
+- One search every 75 seconds at most: five of the thirteen searches in ten minutes stay free for a game started all of a sudden. It also takes no more than about half of the limit for six hours (`helperPace`), by the limit the trade site names at the time: 300 searches make it 150 seconds. The overlay knows nothing about the helper and does not count its searches.
 - It waits until ten minutes after the last search of the overlay and of the programs named in `others`.
 - It names every three modifiers of the finished Hearts in the overlay's log; the server queues those without a price, behind what players ask for. Fifty per round: nginx refuses a dozen messages in a row.
 - At each start it first looks up again the prices of three modifiers that the overlay had to show at reveal 4 in the last seven days although they were 48 hours old or more, each once per showing (`shownOld` in `prices/src/helper-link.ts`). The server keeps only those fresh that are worth 2 divines or belong to a valuable pair.
