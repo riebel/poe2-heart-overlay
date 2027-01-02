@@ -1616,7 +1616,7 @@ test('the option to take is never called a bad fit, nor a best fit when it clash
   assert.deepEqual(shown(''), [['Ø 19c · bad fit', true], ['Ø 19c', false], ['Ø 21c', false]]);
   assert.deepEqual([shown('fit')[2], shown('hope')[2], shown('chance')[2]], [['Ø 21c', false], ['Ø 21c', false], ['Ø 21c · best chance', false]]);
 });
-test('before reveal 4 a bad fit loses to an option that is nearly as good', () => {
+test('a bad fit loses to an option that is nearly as good, in every reveal', () => {
   // 26 Dec 2026, 01:13: Armour and Spell Crit taken, the minions had 20c on average, the others 19c, all three the same chance.
   const pick = (values: number[], percents = [18, 18, 18], names = ['ES to Ailment', 'Life Recoup', 'Minion Speed'], slot = 3) =>
     choose({ pool, get: () => undefined }, names.map((n, i) => ({ mod: by(n), chaos: values[i]!, shown: money(values[i]!, 25), chance: percents[i]! })), ['Armour', 'Spell Crit'].map(by), slot, null);
@@ -1631,6 +1631,17 @@ test('before reveal 4 a bad fit loses to an option that is nearly as good', () =
   // Nothing better to take, or the best one is no bad fit: the highest number wins as before.
   assert.deepEqual(pick([19, 19, 20], undefined, ['Minion Res', 'Minion Revive', 'Minion Speed']), { index: 2, reason: '' });
   assert.deepEqual(pick([20, 19, 19]), { index: 0, reason: '' });
+  // Final prices have no chance beside them.
+  const final = (values: number[]) => pick(values, [], undefined, 4);
+  assert.deepEqual([final([18.4, 19.4, 20]), final([17, 17, 20])], [{ index: 1, reason: 'fit' }, { index: 2, reason: '' }]);
+});
+test('reveal 4: the highest price on the screen gets the frame, even when it is close', () => {
+  // 2 Jan 2027: Extra Lightning for 39 divines had the frame as a "close call", Extra Fire stood below it with 40.
+  const table = { pool, get: (a: { short: string }) => ({ at: 0, offers: 100, chaos: a.short === 'Extra Lightning' ? 400 : 200 }) };
+  const pick = (divines: number[]) => choose(table, ['Extra Lightning', 'Extra Fire', 'Minion Regen'].map((n, i) => ({ mod: by(n), chaos: divines[i]! * 18, shown: money(divines[i]! * 18, 18) })), [by('Extra Cold')], 4, null);
+  assert.deepEqual(pick([39, 40, 1]), { index: 1, reason: '' });
+  // The same number: the other rules decide, here the dearer modifier.
+  assert.equal(pick([39.8, 40.1, 1]).index, 0);
 });
 const rich4 = [{ slot: 1, text: 'Gain 9% of Damage as Extra Chaos Damage' }, { slot: 2, text: 'Gain 1 Rage on Melee Hit' }, { slot: 3, text: '6% increased Stun Threshold' }];
 test('reveal 4 looks first at three modifiers whose table price leads', async () => {

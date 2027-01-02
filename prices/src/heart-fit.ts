@@ -101,17 +101,16 @@ export type Choice = { index: number; reason: '' | 'fit' | 'chance' | 'hope' | '
 export type Candidate = { mod: PoolMod; chaos: number; shown: string; chance?: number; asPriced?: () => number };
 /** How far one prefix must lift the Heart above its average value to be what the Heart hopes for at reveal 4. */
 const HOPE = 2;
-/** The option to take: value first. Before reveal 4 only the same number on the screen counts as equal, or the frame would contradict it,
- * except that a bad fit loses to an option that is no bad fit, nearly as high and has no lower chance;
- * final prices are equal when they are near each other. Then, unless the chances differ, an average that is clearly higher with the prices of Hearts to reforge, what fits the taken modifiers, then the higher chance on the screen, then a clearly higher price of the modifier itself, then how widely it is used,
+/** The option to take: value first. Only the same number on the screen counts as equal, or the frame would contradict it: 39 divines had it next to 40 (2 Jan 2027).
+ * The exception is a bad fit: it loses to an option that is no bad fit, nearly as high and has no lower chance. Then, unless the chances differ, an average that is clearly higher with the prices of Hearts to reforge, what fits the taken modifiers, then the higher chance on the screen, then a clearly higher price of the modifier itself, then how widely it is used,
  * then what fits the prefix hoped for at reveal 4, then small price differences and what is played. A small price difference still decides, but reads "close call" (not "all equal": a bad fit may be out already):
  * "best price" for 19 against 16 chaos looked like a dearer Heart (26 Dec 2026). So does a small lead in the chance, also over an option that is out by its average:
  * "best chance" stood on 32.1% next to 32.2% (26 Dec 2026). */
 export function choose(table: Pick<PairTable, 'get' | 'pool'>, options: Candidate[], taken: PoolMod[], slot: number, meta: Meta | null): Choice {
   const rows = options.map((o, index) => ({ ...o, index, fit: fit(o.mod, taken).score })), top = rows.reduce((a, b) => b.chaos > a.chaos ? b : a);
-  let left = rows.filter(r => slot < 4 ? r.shown === top.shown : r.chaos >= top.chaos * NEAR);
+  let left = rows.filter(r => r.shown === top.shown);
   const clashes = (r: typeof rows[number]) => fit(r.mod, taken).bad !== undefined;
-  if (slot < 4 && left.every(clashes)) {
+  if (left.every(clashes)) {
     const least = Math.max(...left.map(r => r.chance ?? 0)), others = rows.filter(r => !clashes(r) && r.chaos >= top.chaos * NEAR && (r.chance ?? 0) >= least);
     // The chip says why the highest number did not win.
     if (others.length) return { index: others[choose(table, others, taken, slot, meta).index]!.index, reason: 'fit' };
